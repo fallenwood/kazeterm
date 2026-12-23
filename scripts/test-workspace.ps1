@@ -132,65 +132,92 @@ try {
     $failed = $false
     try { & (Join-Path $PSScriptRoot 'package-terminal.ps1') -Runtime linux-x64 -PublishDirectory $publish -OutputDirectory $output } catch { $failed = $true }
     Assert-True $failed 'A Windows executable must not be packaged as Linux'
-    $linuxPublish = Join-Path $directory 'linux-publish'
-    $null = New-Item -ItemType Directory -Force -Path $linuxPublish
-    Set-Content -LiteralPath (Join-Path $linuxPublish 'kazeterm') -Value 'executable'
-    Set-Content -LiteralPath (Join-Path $linuxPublish 'kazeterm.dbg') -Value 'debug'
-    Set-Content -LiteralPath (Join-Path $linuxPublish 'kazeterm.debug') -Value 'debug'
-    Set-Content -LiteralPath (Join-Path $linuxPublish 'keep.dbg.txt') -Value 'keep'
-    & (Join-Path $PSScriptRoot 'package-terminal.ps1') -Runtime linux-x64 -PublishDirectory $linuxPublish -OutputDirectory $output -Tag 'feature/topic'
-    $linuxZip = [IO.Compression.ZipFile]::OpenRead((Join-Path $output 'kazeterm-linux-x64-feature-topic.zip'))
-    try {
-      Assert-True ($null -ne $linuxZip.GetEntry('kazeterm.desktop')) 'Missing Linux desktop entry'
-      Assert-True ($null -ne $linuxZip.GetEntry('kazeterm.png')) 'Missing Linux application icon'
-      Assert-True ($null -ne $linuxZip.GetEntry('LICENSE-CascadiaCodeNF')) 'Missing Linux font license'
-      Assert-True ($null -ne $linuxZip.GetEntry('keep.dbg.txt')) 'Non-symbol Linux file was excluded'
-      Assert-NoDebugSymbols $linuxZip
-    } finally { $linuxZip.Dispose() }
-    $linuxTar = Join-Path $output 'kazeterm-linux-x64-feature-topic.tar.gz'
-    $linuxEntries = & tar -tzf $linuxTar
-    if ($LASTEXITCODE -ne 0) { throw "tar failed (exit $LASTEXITCODE)" }
-    Assert-True (@($linuxEntries | Where-Object { $_ -match '\.(pdb|dbg|debug|dsym|dwarf|sym)(/|$)' }).Count -eq 0) 'Linux tar contains debug symbols'
-    Assert-True ($linuxEntries -contains './keep.dbg.txt') 'Linux tar excluded a non-symbol file'
-    Assert-True (Test-Path -LiteralPath (Join-Path $linuxPublish 'kazeterm.dbg')) 'Packaging removed Linux source debug symbols'
+    foreach ($runtime in @('linux-x64', 'linux-arm64')) {
+      $arch = $runtime.Substring(6)
+      $linuxPublish = Join-Path $directory "$runtime-publish"
+      $linuxNative = Join-Path $linuxPublish "runtimes/$runtime/native"
+      $null = New-Item -ItemType Directory -Force -Path $linuxNative
+      Set-Content -LiteralPath (Join-Path $linuxPublish 'kazeterm') -Value 'executable'
+      Set-Content -LiteralPath (Join-Path $linuxNative 'libSkiaSharp.so') -Value 'native'
+      Set-Content -LiteralPath (Join-Path $linuxPublish 'kazeterm.dbg') -Value 'debug'
+      Set-Content -LiteralPath (Join-Path $linuxPublish 'kazeterm.debug') -Value 'debug'
+      Set-Content -LiteralPath (Join-Path $linuxPublish 'keep.dbg.txt') -Value 'keep'
+      & (Join-Path $PSScriptRoot 'package-terminal.ps1') -Runtime $runtime -PublishDirectory $linuxPublish -OutputDirectory $output -Tag 'feature/topic'
+      $linuxZip = [IO.Compression.ZipFile]::OpenRead((Join-Path $output "kazeterm-linux-$arch-feature-topic.zip"))
+      try {
+        $entry = $linuxZip.GetEntry('kazeterm')
+        Assert-True ($null -ne $entry) 'Missing Linux executable'
+        Assert-True ((($entry.ExternalAttributes -shr 16) -band 0x1ff) -eq 0x1ed) 'Linux ZIP executable permissions are incorrect'
+        Assert-True ($null -ne $linuxZip.GetEntry('kazeterm.desktop')) 'Missing Linux desktop entry'
+        Assert-True ($null -ne $linuxZip.GetEntry('kazeterm.png')) 'Missing Linux application icon'
+        Assert-True ($null -ne $linuxZip.GetEntry('LICENSE-CascadiaCodeNF')) 'Missing Linux font license'
+        Assert-True ($null -ne $linuxZip.GetEntry('keep.dbg.txt')) 'Non-symbol Linux file was excluded'
+        Assert-True ($null -ne $linuxZip.GetEntry("runtimes/$runtime/native/libSkiaSharp.so")) 'Missing Linux native asset'
+        Assert-NoDebugSymbols $linuxZip
+      } finally { $linuxZip.Dispose() }
+      $linuxTar = Join-Path $output "kazeterm-linux-$arch-feature-topic.tar.gz"
+      $linuxEntries = & tar -tzf $linuxTar
+      if ($LASTEXITCODE -ne 0) { throw "tar failed (exit $LASTEXITCODE)" }
+      Assert-True (@($linuxEntries | Where-Object { $_ -match '\.(pdb|dbg|debug|dsym|dwarf|sym)(/|$)' }).Count -eq 0) 'Linux tar contains debug symbols'
+      Assert-True ($linuxEntries -contains './keep.dbg.txt') 'Linux tar excluded a non-symbol file'
+      $linuxModes = & tar -tvzf $linuxTar
+      if ($LASTEXITCODE -ne 0) { throw "tar failed (exit $LASTEXITCODE)" }
+      Assert-True (@($linuxModes | Where-Object { $_ -match '^-rwxr-xr-x .* \./kazeterm$' }).Count -eq 1) 'Linux tar executable permissions are incorrect'
+      Assert-True (Test-Path -LiteralPath (Join-Path $linuxPublish 'kazeterm.dbg')) 'Packaging removed Linux source debug symbols'
+    }
   }
   Invoke-RegressionTest 'macOS includes a Finder bundle and a flat updater ZIP' {
-    $publish = Join-Path $directory 'mac-publish'
-    $output = Join-Path $directory 'mac-dists'
-    $native = Join-Path $publish 'runtimes/osx-arm64/native'
-    $null = New-Item -ItemType Directory -Force -Path $native
-    Set-Content -LiteralPath (Join-Path $publish 'kazeterm') -Value 'executable'
-    Set-Content -LiteralPath (Join-Path $native 'libSkiaSharp.dylib') -Value 'native'
-    $dwarf = Join-Path $publish 'kazeterm.dSYM/Contents/Resources/DWARF'
-    $null = New-Item -ItemType Directory -Force -Path $dwarf
-    Set-Content -LiteralPath (Join-Path $dwarf 'kazeterm') -Value 'debug'
-    Set-Content -LiteralPath (Join-Path $publish 'kazeterm.pdb') -Value 'debug'
-    Set-Content -LiteralPath (Join-Path $native 'libSkiaSharp.dylib.dSYM') -Value 'debug'
-    & (Join-Path $PSScriptRoot 'package-terminal.ps1') -Runtime osx-arm64 -PublishDirectory $publish -OutputDirectory $output -Tag wip
-    $zip = [IO.Compression.ZipFile]::OpenRead((Join-Path $output 'kazeterm-macos-arm64-wip.zip'))
-    try {
-      Assert-True ($null -ne $zip.GetEntry('kazeterm')) 'Missing flat executable for the updater'
-      Assert-License $zip 'LICENSE'
-      Assert-True ($null -ne $zip.GetEntry('kazeterm.png')) 'Missing application icon'
-      Assert-True ($null -ne $zip.GetEntry('LICENSE-CascadiaCodeNF')) 'Missing bundled font license'
-      Assert-NoDebugSymbols $zip
-    } finally { $zip.Dispose() }
-    $flatTar = Join-Path $output 'kazeterm-macos-arm64-wip.tar.gz'
-    $flatEntries = & tar -tzf $flatTar
-    if ($LASTEXITCODE -ne 0) { throw "tar failed (exit $LASTEXITCODE)" }
-    Assert-True ($flatEntries -contains './LICENSE') 'Missing license in flat tar archive'
-    Assert-True (@($flatEntries | Where-Object { $_ -match '\.(pdb|dbg|debug|dsym|dwarf|sym)(/|$)' }).Count -eq 0) 'macOS flat tar contains debug symbols'
-    $tar = Join-Path $output 'kazeterm-macos-arm64-wip-app.tar.gz'
-    $entries = & tar -tzf $tar
-    if ($LASTEXITCODE -ne 0) { throw "tar failed (exit $LASTEXITCODE)" }
-    Assert-True ($entries -contains 'Kazeterm.app/Contents/Info.plist') 'Missing Finder bundle metadata'
-    Assert-True ($entries -contains 'Kazeterm.app/Contents/MacOS/kazeterm') 'Missing Finder bundle executable'
-    Assert-True ($entries -contains 'Kazeterm.app/Contents/MacOS/runtimes/osx-arm64/native/libSkiaSharp.dylib') 'Missing Finder bundle native asset'
-    Assert-True ($entries -contains 'Kazeterm.app/Contents/MacOS/LICENSE') 'Missing Finder bundle license'
-    Assert-True ($entries -contains 'Kazeterm.app/Contents/MacOS/LICENSE-CascadiaCodeNF') 'Missing Finder bundle font license'
-    Assert-True ($entries -contains 'Kazeterm.app/Contents/MacOS/kazeterm.png') 'Missing Finder bundle application icon'
-    Assert-True (@($entries | Where-Object { $_ -match '\.(pdb|dbg|debug|dsym|dwarf|sym)(/|$)' }).Count -eq 0) 'Finder bundle contains debug symbols'
-    Assert-True (Test-Path -LiteralPath (Join-Path $dwarf 'kazeterm')) 'Packaging removed the source dSYM bundle'
+    foreach ($runtime in @('osx-x64', 'osx-arm64')) {
+      $arch = $runtime.Substring(4)
+      $publish = Join-Path $directory "$runtime-publish"
+      $output = Join-Path $directory "$runtime-dists"
+      $native = Join-Path $publish "runtimes/$runtime/native"
+      $null = New-Item -ItemType Directory -Force -Path $native
+      Set-Content -LiteralPath (Join-Path $publish 'kazeterm') -Value 'executable'
+      Set-Content -LiteralPath (Join-Path $native 'libSkiaSharp.dylib') -Value 'native'
+      $dwarf = Join-Path $publish 'kazeterm.dSYM/Contents/Resources/DWARF'
+      $null = New-Item -ItemType Directory -Force -Path $dwarf
+      Set-Content -LiteralPath (Join-Path $dwarf 'kazeterm') -Value 'debug'
+      Set-Content -LiteralPath (Join-Path $publish 'kazeterm.pdb') -Value 'debug'
+      Set-Content -LiteralPath (Join-Path $native 'libSkiaSharp.dylib.dSYM') -Value 'debug'
+      & (Join-Path $PSScriptRoot 'package-terminal.ps1') -Runtime $runtime -PublishDirectory $publish -OutputDirectory $output -Tag wip
+      $zip = [IO.Compression.ZipFile]::OpenRead((Join-Path $output "kazeterm-macos-$arch-wip.zip"))
+      try {
+        $entry = $zip.GetEntry('kazeterm')
+        Assert-True ($null -ne $entry) 'Missing flat executable for the updater'
+        Assert-True ((($entry.ExternalAttributes -shr 16) -band 0x1ff) -eq 0x1ed) 'Flat ZIP executable permissions are incorrect'
+        Assert-License $zip 'LICENSE'
+        Assert-True ($null -ne $zip.GetEntry('kazeterm.png')) 'Missing application icon'
+        Assert-True ($null -ne $zip.GetEntry('LICENSE-CascadiaCodeNF')) 'Missing bundled font license'
+        Assert-NoDebugSymbols $zip
+      } finally { $zip.Dispose() }
+      $flatTar = Join-Path $output "kazeterm-macos-$arch-wip.tar.gz"
+      $flatEntries = & tar -tzf $flatTar
+      if ($LASTEXITCODE -ne 0) { throw "tar failed (exit $LASTEXITCODE)" }
+      Assert-True ($flatEntries -contains './LICENSE') 'Missing license in flat tar archive'
+      Assert-True (@($flatEntries | Where-Object { $_ -match '\.(pdb|dbg|debug|dsym|dwarf|sym)(/|$)' }).Count -eq 0) 'macOS flat tar contains debug symbols'
+      $flatModes = & tar -tvzf $flatTar
+      if ($LASTEXITCODE -ne 0) { throw "tar failed (exit $LASTEXITCODE)" }
+      Assert-True (@($flatModes | Where-Object { $_ -match '^-rwxr-xr-x .* \./kazeterm$' }).Count -eq 1) 'Flat tar executable permissions are incorrect'
+      $tar = Join-Path $output "kazeterm-macos-$arch-wip-app.tar.gz"
+      $entries = & tar -tzf $tar
+      if ($LASTEXITCODE -ne 0) { throw "tar failed (exit $LASTEXITCODE)" }
+      Assert-True ($entries -contains 'Kazeterm.app/Contents/Info.plist') 'Missing Finder bundle metadata'
+      Assert-True ($entries -contains 'Kazeterm.app/Contents/MacOS/kazeterm') 'Missing Finder bundle executable'
+      Assert-True ($entries -contains "Kazeterm.app/Contents/MacOS/runtimes/$runtime/native/libSkiaSharp.dylib") 'Missing Finder bundle native asset'
+      Assert-True ($entries -contains 'Kazeterm.app/Contents/MacOS/LICENSE') 'Missing Finder bundle license'
+      Assert-True ($entries -contains 'Kazeterm.app/Contents/MacOS/LICENSE-CascadiaCodeNF') 'Missing Finder bundle font license'
+      Assert-True ($entries -contains 'Kazeterm.app/Contents/MacOS/kazeterm.png') 'Missing Finder bundle application icon'
+      Assert-True ($entries -contains 'Kazeterm.app/Contents/Resources/kazeterm.icns') 'Missing Finder bundle icon'
+      Assert-True (@($entries | Where-Object { $_ -match '\.(pdb|dbg|debug|dsym|dwarf|sym)(/|$)' }).Count -eq 0) 'Finder bundle contains debug symbols'
+      $bundleModes = & tar -tvzf $tar
+      if ($LASTEXITCODE -ne 0) { throw "tar failed (exit $LASTEXITCODE)" }
+      Assert-True (@($bundleModes | Where-Object { $_ -match '^-rwxr-xr-x .* Kazeterm\.app/Contents/MacOS/kazeterm$' }).Count -eq 1) 'Finder bundle executable permissions are incorrect'
+      $plist = & tar -xOzf $tar 'Kazeterm.app/Contents/Info.plist'
+      if ($LASTEXITCODE -ne 0) { throw "tar failed (exit $LASTEXITCODE)" }
+      Assert-True (($plist -join "`n").Contains('<key>CFBundleIconFile</key><string>kazeterm</string>')) 'Finder bundle does not select its icon'
+      Assert-True (Test-Path -LiteralPath (Join-Path $dwarf 'kazeterm')) 'Packaging removed the source dSYM bundle'
+    }
   }
 } finally {
   Remove-Item -LiteralPath $directory -Recurse -Force

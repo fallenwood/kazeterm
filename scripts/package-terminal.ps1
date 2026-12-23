@@ -2,7 +2,7 @@
 <# Packages an already published standalone terminal, including its native runtime assets. #>
 [CmdletBinding()]
 param(
-  [Parameter(Mandatory)][ValidateSet('win-x64', 'win-arm64', 'linux-x64', 'linux-arm64', 'osx-arm64')][string]$Runtime,
+  [Parameter(Mandatory)][ValidateSet('win-x64', 'win-arm64', 'linux-x64', 'linux-arm64', 'osx-x64', 'osx-arm64')][string]$Runtime,
   [string]$PublishDirectory = (Join-Path (Split-Path -Parent $PSScriptRoot) "artifacts/terminal-$Runtime"),
   [string]$OutputDirectory = (Join-Path (Split-Path -Parent $PSScriptRoot) 'dists'),
   [string]$Tag = 'wip'
@@ -11,7 +11,43 @@ param(
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
+function Write-UnixTar {
+  param([string]$Root, [string]$RootName, [string]$Output, [string]$Executable)
+  $file = [IO.File]::Create($Output)
+  try {
+    $gzip = [IO.Compression.GZipStream]::new($file, [IO.Compression.CompressionLevel]::Optimal)
+    try {
+      $tar = [System.Formats.Tar.TarWriter]::new($gzip, [System.Formats.Tar.TarEntryFormat]::Pax, $true)
+      try {
+        $directory = [System.Formats.Tar.PaxTarEntry]::new([System.Formats.Tar.TarEntryType]::Directory, "$RootName/")
+        $directory.Mode = [IO.UnixFileMode]::UserRead -bor [IO.UnixFileMode]::UserWrite -bor [IO.UnixFileMode]::UserExecute -bor [IO.UnixFileMode]::GroupRead -bor [IO.UnixFileMode]::GroupExecute -bor [IO.UnixFileMode]::OtherRead -bor [IO.UnixFileMode]::OtherExecute
+        $tar.WriteEntry($directory)
+        foreach ($item in @(Get-ChildItem -LiteralPath $Root -Recurse -Force | Sort-Object FullName)) {
+          $name = "$RootName/$([IO.Path]::GetRelativePath($Root, $item.FullName).Replace('\', '/'))"
+          $entryType = if ($item.PSIsContainer) { [System.Formats.Tar.TarEntryType]::Directory } else { [System.Formats.Tar.TarEntryType]::RegularFile }
+          $entry = [System.Formats.Tar.PaxTarEntry]::new($entryType, $name)
+          $entry.Mode = [IO.UnixFileMode]::UserRead -bor [IO.UnixFileMode]::GroupRead -bor [IO.UnixFileMode]::OtherRead
+          if ($item.PSIsContainer) {
+            $entry.Mode = $directory.Mode
+          } elseif ($item.FullName -eq $Executable) {
+            $entry.Mode = $directory.Mode
+          } else {
+            $entry.Mode = $entry.Mode -bor [IO.UnixFileMode]::UserWrite
+          }
+          if ($item.PSIsContainer) {
+            $tar.WriteEntry($entry)
+          } else {
+            $entry.DataStream = [IO.File]::OpenRead($item.FullName)
+            try { $tar.WriteEntry($entry) } finally { $entry.DataStream.Dispose() }
+          }
+        }
+      } finally { $tar.Dispose() }
+    } finally { $gzip.Dispose() }
+  } finally { $file.Dispose() }
+}
+
 $windows = $Runtime.StartsWith('win-', [StringComparison]::Ordinal)
+$macos = $Runtime.StartsWith('osx-', [StringComparison]::Ordinal)
 $executable = if ($windows) { 'kazeterm.exe' } else { 'kazeterm' }
 $publish = (Resolve-Path -LiteralPath $PublishDirectory).Path
 if (-not (Test-Path -LiteralPath (Join-Path $publish $executable) -PathType Leaf)) { throw "Published executable not found: $executable" }
@@ -19,6 +55,7 @@ $root = Split-Path -Parent $PSScriptRoot
 $license = Join-Path $root 'LICENSE'
 $fontLicense = Join-Path $root 'assets/fonts/LICENSE'
 $icon = Join-Path $root 'assets/icons/kazeterm.png'
+$macIcon = Join-Path $root 'assets/icons/kazeterm.icns'
 $stage = Join-Path ([IO.Path]::GetTempPath()) "kazeterm-package-$([guid]::NewGuid())"
 $null = New-Item -ItemType Directory -Force -Path $stage
 $null = New-Item -ItemType Directory -Force -Path $OutputDirectory
@@ -42,16 +79,22 @@ try {
   }
   if (Test-Path -LiteralPath $zip) { Remove-Item -LiteralPath $zip }
   [IO.Compression.ZipFile]::CreateFromDirectory($stage, $zip, [IO.Compression.CompressionLevel]::Optimal, $false)
+  if (-not $windows) {
+    $archive = [IO.Compression.ZipFile]::Open($zip, [IO.Compression.ZipArchiveMode]::Update)
+    try {
+      $entry = $archive.GetEntry($executable)
+      $entry.ExternalAttributes = (0x81ed -shl 16) -bor 0x20
+    } finally { $archive.Dispose() }
+  }
   Write-Host $zip
 
   if (-not $windows) {
     $tar = Join-Path $output "$base.tar.gz"
-    & tar -czf $tar -C $stage .
-    if ($LASTEXITCODE -ne 0) { throw "tar failed (exit $LASTEXITCODE)" }
+    Write-UnixTar -Root $stage -RootName '.' -Output $tar -Executable (Join-Path $stage $executable)
     Write-Host $tar
   }
 
-  if ($Runtime.StartsWith('osx-', [StringComparison]::Ordinal)) {
+  if ($macos) {
     $bundleRoot = Join-Path ([IO.Path]::GetTempPath()) "kazeterm-bundle-$([guid]::NewGuid())"
     $bundle = Join-Path $bundleRoot 'Kazeterm.app'
     $contents = Join-Path $bundle 'Contents'
@@ -82,6 +125,9 @@ try {
         & iconutil -c icns $iconset -o $icns
         if ($LASTEXITCODE -ne 0) { throw "iconutil failed (exit $LASTEXITCODE)" }
         $iconKey = '<key>CFBundleIconFile</key><string>kazeterm</string>'
+      } elseif (Test-Path -LiteralPath $macIcon -PathType Leaf) {
+        Copy-Item -LiteralPath $macIcon -Destination $icns -Force
+        $iconKey = '<key>CFBundleIconFile</key><string>kazeterm</string>'
       }
       $plist = @"
 <?xml version="1.0" encoding="UTF-8"?>
@@ -100,8 +146,7 @@ $iconKey
 "@
       Set-Content -LiteralPath (Join-Path $contents 'Info.plist') -Value $plist -Encoding utf8
       $appTar = Join-Path $output "$base-app.tar.gz"
-      & tar -czf $appTar -C $bundleRoot Kazeterm.app
-      if ($LASTEXITCODE -ne 0) { throw "tar failed (exit $LASTEXITCODE)" }
+      Write-UnixTar -Root $bundle -RootName 'Kazeterm.app' -Output $appTar -Executable (Join-Path $mac $executable)
       Write-Host $appTar
     } finally {
       Remove-Item -LiteralPath $bundleRoot -Recurse -Force

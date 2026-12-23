@@ -59,6 +59,52 @@ public sealed class TerminalPublishTests
     }
 
     [Fact]
+    public void MacOSCrossBuildUsesThePackageAndGeneratesSystemLinkerStubs()
+    {
+        using var packages = JsonDocument.Parse(RunMsbuild("src/Kaze.Terminal/Kaze.Terminal.csproj", "-getItem:PackageReference", "-p:RuntimeIdentifier=osx-x64"));
+        var references = packages.RootElement.GetProperty("Items").GetProperty("PackageReference").EnumerateArray().ToArray();
+        if (OperatingSystem.IsMacOS())
+        {
+            Assert.DoesNotContain(references, item => item.GetProperty("Identity").GetString() == "Fallenwood.PublishAotCross");
+            return;
+        }
+
+        var cross = Assert.Single(references, item => item.GetProperty("Identity").GetString() == "Fallenwood.PublishAotCross");
+        Assert.Equal("all", cross.GetProperty("PrivateAssets").GetString());
+
+        var directory = Path.Combine(Path.GetTempPath(), "kaze-macos-sdk-" + Guid.NewGuid().ToString("N"), "sdk with spaces");
+        Directory.CreateDirectory(directory);
+        try
+        {
+            RunMsbuild("src/Kaze.Terminal/Kaze.Terminal.csproj", "-t:PrepareKazetermMacOSCrossSdk", "-p:RuntimeIdentifier=osx-x64",
+                "-p:KazetermMacOSCrossSdk=" + directory + Path.DirectorySeparatorChar);
+            foreach (var framework in new[] { "CoreFoundation", "CryptoKit", "Foundation", "Network", "Security", "GSS" })
+            {
+                var stub = Path.Combine(directory, "System", "Library", "Frameworks", framework + ".framework", framework + ".tbd");
+                var content = File.ReadAllText(stub);
+                Assert.Contains($"install-name: /System/Library/Frameworks/{framework}.framework/Versions/A/{framework}", content);
+                Assert.Contains("targets: [ x86_64-macos, arm64-macos ]", content);
+            }
+            foreach (var (library, installName) in new[]
+            {
+                ("libobjc", "/usr/lib/libobjc.A.dylib"),
+                ("libicucore", "/usr/lib/libicucore.A.dylib"),
+                ("swift/libswiftCore", "/usr/lib/swift/libswiftCore.dylib"),
+                ("swift/libswiftFoundation", "/usr/lib/swift/libswiftFoundation.dylib")
+            })
+            {
+                var stub = Path.Combine(directory, "usr", "lib", library.Replace('/', Path.DirectorySeparatorChar) + ".tbd");
+                var content = File.ReadAllText(stub);
+                Assert.Contains("install-name: " + installName, content);
+            }
+        }
+        finally
+        {
+            Directory.Delete(Path.GetDirectoryName(directory)!, true);
+        }
+    }
+
+    [Fact]
     public void FrameworkDependentPublishKeepsOnlyTheHostRuntimeAndGenericAssets()
     {
         var directory = Path.Combine(Path.GetTempPath(), "kaze-publish-filter-" + Guid.NewGuid().ToString("N"));
@@ -82,6 +128,7 @@ public sealed class TerminalPublishTests
                     <ResolvedFileToPublish Include="linux-musl-x64"><RelativePath>runtimes/linux-musl-x64/native/lib.so</RelativePath></ResolvedFileToPublish>
                     <ResolvedFileToPublish Include="linux"><RelativePath>runtimes/linux/native/generic.so</RelativePath></ResolvedFileToPublish>
                     <ResolvedFileToPublish Include="osx"><RelativePath>runtimes/osx/native/generic.dylib</RelativePath></ResolvedFileToPublish>
+                    <ResolvedFileToPublish Include="osx-x64"><RelativePath>runtimes/osx-x64/native/lib.dylib</RelativePath></ResolvedFileToPublish>
                     <ResolvedFileToPublish Include="osx-arm64"><RelativePath>runtimes/osx-arm64/native/lib.dylib</RelativePath></ResolvedFileToPublish>
                     <ResolvedFileToPublish Include="unix"><RelativePath>runtimes/unix/native/generic.so</RelativePath></ResolvedFileToPublish>
                     <ResolvedFileToPublish Include="any"><RelativePath>runtimes/any/native/generic</RelativePath></ResolvedFileToPublish>
@@ -100,6 +147,7 @@ public sealed class TerminalPublishTests
                 ("win-x64", new[] { "app.dll", "runtimes/win-x64/native/conpty.dll", "runtimes/win/native/generic.dll", "runtimes/any/native/generic", "runtimes/win-x64/native/backslash.dll" }),
                 ("linux-x64", new[] { "app.dll", "runtimes/linux-x64/native/lib.so", "runtimes/linux/native/generic.so", "runtimes/unix/native/generic.so", "runtimes/any/native/generic" }),
                 ("linux-musl-x64", new[] { "app.dll", "runtimes/linux-musl-x64/native/lib.so", "runtimes/linux/native/generic.so", "runtimes/unix/native/generic.so", "runtimes/any/native/generic" }),
+                ("osx-x64", new[] { "app.dll", "runtimes/osx/native/generic.dylib", "runtimes/osx-x64/native/lib.dylib", "runtimes/unix/native/generic.so", "runtimes/any/native/generic" }),
                 ("osx-arm64", new[] { "app.dll", "runtimes/osx/native/generic.dylib", "runtimes/osx-arm64/native/lib.dylib", "runtimes/unix/native/generic.so", "runtimes/any/native/generic" })
             })
             {

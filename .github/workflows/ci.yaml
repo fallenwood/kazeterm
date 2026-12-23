@@ -21,14 +21,25 @@ jobs:
         include:
           - os: ubuntu-latest
             runtime: linux-x64
+            native: true
           - os: ubuntu-24.04-arm
             runtime: linux-arm64
+            native: true
           - os: windows-latest
             runtime: win-x64
           - os: windows-11-arm
             runtime: win-arm64
+          - os: windows-11-arm
+            runtime: linux-x64
+          - os: windows-11-arm
+            runtime: linux-arm64
+          - os: windows-latest
+            runtime: osx-x64
+          - os: windows-latest
+            runtime: osx-arm64
           - os: macos-latest
             runtime: osx-arm64
+            native: true
     permissions:
       contents: write
     steps:
@@ -84,6 +95,7 @@ jobs:
         run: ./scripts/package-terminal.ps1 -Runtime ${{ matrix.runtime }} -Tag $env:KAZETERM_PACKAGE_TAG
 
       - name: Upload release assets
+        if: ${{ matrix.native != true }}
         uses: softprops/action-gh-release@b4309332981a82ec1c5618f44dd2e27cc8bfbfda # v3.0.0
         with:
           tag_name: ${{ env.KAZETERM_RELEASE_TAG }}

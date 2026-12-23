@@ -1,0 +1,34 @@
+<Project>
+  <ItemGroup>
+    <_KazetermMacOSFramework Include="CoreFoundation;CryptoKit;Foundation;Network;Security;GSS" />
+    <_KazetermMacOSLibrary Include="objc"><InstallName>/usr/lib/libobjc.A.dylib</InstallName></_KazetermMacOSLibrary>
+    <_KazetermMacOSLibrary Include="icucore"><InstallName>/usr/lib/libicucore.A.dylib</InstallName></_KazetermMacOSLibrary>
+    <_KazetermMacOSLibrary Include="swiftCore"><InstallName>/usr/lib/swift/libswiftCore.dylib</InstallName><Subdirectory>swift/</Subdirectory></_KazetermMacOSLibrary>
+    <_KazetermMacOSLibrary Include="swiftFoundation"><InstallName>/usr/lib/swift/libswiftFoundation.dylib</InstallName><Subdirectory>swift/</Subdirectory></_KazetermMacOSLibrary>
+  </ItemGroup>
+
+  <!-- The SDK's Apple link flags expect Xcode. These minimal, independently defined TBDs
+       identify system dylibs without copying an Apple SDK; dynamic lookup resolves their symbols at runtime. -->
+  <Target Name="PrepareKazetermMacOSCrossSdk" BeforeTargets="SetupOSSpecificProps"
+          Condition="'$(SysRoot)' == '$(KazetermMacOSCrossSdk)'">
+    <MakeDir Directories="$(SysRoot)System/Library/Frameworks/%(_KazetermMacOSFramework.Identity).framework;$(SysRoot)usr/lib/swift" />
+    <WriteLinesToFile File="$(SysRoot)System/Library/Frameworks/%(_KazetermMacOSFramework.Identity).framework/%(_KazetermMacOSFramework.Identity).tbd"
+                      Lines="--- !tapi-tbd;tbd-version: 4;targets: [ x86_64-macos, arm64-macos ];install-name: /System/Library/Frameworks/%(_KazetermMacOSFramework.Identity).framework/Versions/A/%(_KazetermMacOSFramework.Identity);exports: []"
+                      Overwrite="true" WriteOnlyWhenDifferent="true" />
+    <WriteLinesToFile File="$(SysRoot)usr/lib/%(_KazetermMacOSLibrary.Subdirectory)lib%(_KazetermMacOSLibrary.Identity).tbd"
+                      Lines="--- !tapi-tbd;tbd-version: 4;targets: [ x86_64-macos, arm64-macos ];install-name: %(_KazetermMacOSLibrary.InstallName);exports: []"
+                      Overwrite="true" WriteOnlyWhenDifferent="true" />
+  </Target>
+
+  <Target Name="ConfigureKazetermMacOSCrossLinker" AfterTargets="OverwriteTargetTriple" BeforeTargets="LinkNative"
+          DependsOnTargets="OverwriteTargetTriple">
+    <ItemGroup>
+      <LinkerArg Remove="--target=x86_64-apple-macos$(AppleMinOSVersion);--target=arm64-apple-macos$(AppleMinOSVersion);--target=$(TargetTriple)" />
+      <LinkerArg Include="--target=$(TargetTriple).$(AppleMinOSVersion)" />
+      <LinkerArg Include="-mmacosx-version-min=$(AppleMinOSVersion)" />
+      <LinkerArg Remove="-L/usr/lib/swift" Condition="'$(SysRoot)' == '$(KazetermMacOSCrossSdk)'" />
+      <LinkerArg Include="-F&quot;$(SysRoot)System/Library/Frameworks&quot;;-L&quot;$(SysRoot)usr/lib&quot;;-L&quot;$(SysRoot)usr/lib/swift&quot;;-Wl,-undefined,dynamic_lookup"
+                  Condition="'$(SysRoot)' == '$(KazetermMacOSCrossSdk)'" />
+    </ItemGroup>
+  </Target>
+</Project>

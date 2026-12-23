@@ -16,14 +16,25 @@ jobs:
         include:
           - os: ubuntu-latest
             runtime: linux-x64
+            native: true
           - os: ubuntu-24.04-arm
             runtime: linux-arm64
+            native: true
           - os: windows-latest
             runtime: win-x64
           - os: windows-11-arm
             runtime: win-arm64
+          - os: windows-11-arm
+            runtime: linux-x64
+          - os: windows-11-arm
+            runtime: linux-arm64
+          - os: windows-latest
+            runtime: osx-x64
+          - os: windows-latest
+            runtime: osx-arm64
           - os: macos-latest
             runtime: osx-arm64
+            native: true
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
@@ -71,3 +82,15 @@ jobs:
 
       - name: Publish NativeAOT
         run: dotnet publish src/Kaze.Terminal/Kaze.Terminal.csproj -c Release -r ${{ matrix.runtime }} --self-contained true -o artifacts/terminal-${{ matrix.runtime }}
+
+      - name: Pack Windows cross-built Unix packages
+        if: runner.os == 'Windows' && (startsWith(matrix.runtime, 'osx-') || startsWith(matrix.runtime, 'linux-'))
+        shell: pwsh
+        run: ./scripts/package-terminal.ps1 -Runtime ${{ matrix.runtime }} -Tag pr
+
+      - name: Upload Windows cross-built Unix packages
+        if: runner.os == 'Windows' && (startsWith(matrix.runtime, 'osx-') || startsWith(matrix.runtime, 'linux-'))
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: terminal-${{ matrix.runtime }}-windows-cross
+          path: dists/*
