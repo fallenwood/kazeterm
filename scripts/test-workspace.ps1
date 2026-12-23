@@ -131,6 +131,30 @@ try {
       }
     }
   }
+  Invoke-RegressionTest 'Unix cross-builds install and use Zig from Windows' {
+    $cross = "startsWith(matrix.runtime, 'linux-') || startsWith(matrix.runtime, 'osx-')"
+    $zigVersion = ''
+    foreach ($name in @('ci', 'pr')) {
+      $workflow = Get-Content -LiteralPath (Join-Path $PSScriptRoot "../.github/workflows/$name.yaml") -Raw
+      foreach ($lineEnding in @("`n", "`r`n")) {
+        $normalized = $workflow -replace '\r?\n', $lineEnding
+        $setup = [regex]::Matches($normalized, '(?m)^[ \t]+- name: Install Zig for Unix cross-builds\r?\n[ \t]+if: ([^\r\n]+)\r?\n[ \t]+uses: mlugg/setup-zig@([0-9a-f]{40})(?:[ \t]+#[^\r\n]*)?\r?\n[ \t]+with:\r?\n[ \t]+version: ([^\r\n]+)')
+        Assert-True ($setup.Count -eq 1) "$name workflow must install Zig once for Unix cross-builds"
+        Assert-True ($setup[0].Groups[1].Value.Trim() -eq $cross) "$name workflow must restrict Zig installation to Unix cross-builds"
+        $version = $setup[0].Groups[3].Value.Trim()
+        Assert-True ($version -match '^\d+\.\d+\.\d+$') "$name workflow must pin a stable Zig version"
+        if ($zigVersion -eq '') { $zigVersion = $version }
+        Assert-True ($version -eq $zigVersion) "$name workflow must use the same Zig version as the other workflow"
+        $verify = [regex]::Matches($normalized, '(?m)^[ \t]+- name: Verify Zig\r?\n[ \t]+if: ([^\r\n]+)\r?\n[ \t]+run: zig version[ \t]*\r?$')
+        Assert-True ($verify.Count -eq 1) "$name workflow must verify Zig once"
+        Assert-True ($verify[0].Groups[1].Value.Trim() -eq $cross) "$name workflow must restrict Zig verification to Unix cross-builds"
+        $publish = [regex]::Match($normalized, '(?m)^[ \t]+- name: Publish NativeAOT\r?\n[ \t]+run: ([^\r\n]+)')
+        Assert-True $publish.Success "$name workflow must publish NativeAOT"
+        Assert-True ($setup[0].Index -lt $verify[0].Index -and $verify[0].Index -lt $publish.Index) "$name workflow must install and verify Zig before publication"
+        Assert-True ($publish.Groups[1].Value.Contains('-p:UseExternalZig=' + '${{ ' + $cross + ' }}')) "$name workflow must use external Zig only for Unix cross-builds"
+      }
+    }
+  }
   Invoke-RegressionTest 'Package includes the executable and native assets and sanitizes tags' {
     $publish = Join-Path $directory 'publish'
     $output = Join-Path $directory 'dists'
@@ -253,4 +277,4 @@ if ($script:Failures -gt 0) {
   [Console]::Error.WriteLine("$script:Failures workspace checker test(s) failed.")
   exit 1
 }
-Write-Host 'All 7 workspace and packaging regression tests passed.'
+Write-Host 'All 8 workspace and packaging regression tests passed.'

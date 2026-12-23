@@ -70,6 +70,12 @@ jobs:
           name: coverage-cobertura
           path: coverage/**/coverage.cobertura.xml
 
+      - name: Install Zig for Unix cross-builds
+        if: startsWith(matrix.runtime, 'linux-') || startsWith(matrix.runtime, 'osx-')
+        uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2.2.1
+        with:
+          version: 0.17.1
+
       - name: Publish NativeAOT
         run: dotnet publish src/Kaze.Terminal/Kaze.Terminal.csproj -c Release -r ${{ matrix.runtime }} --self-contained true -o artifacts/terminal-${{ matrix.runtime }}
 
