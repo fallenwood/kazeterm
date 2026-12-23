@@ -190,10 +190,13 @@ public sealed partial class TerminalUiTests
         Assert.Equal("1234", app.State.settingValue);
     }
 
-    [Fact]
-    public void CloseConfirmationFitsTheMinimumWindowWithoutAnInputField()
+    [Theory]
+    [InlineData(null)]
+    [InlineData(TerminalConfiguration.DefaultFontFamily)]
+    public void CloseConfirmationFitsTheMinimumWindowWithoutAnInputField(string? font)
     {
         using var app = MouseApplication();
+        app.config.UiFontFamily = font;
         using var bitmap = new SKBitmap(400, 300);
         using var canvas = new SKCanvas(bitmap);
         app.Close();
@@ -203,7 +206,10 @@ public sealed partial class TerminalUiTests
         var apply = app.State.overlayRects.Single(value => value.Label == TerminalIds.Apply).Rect;
         Assert.True(cancel.Left > 16 && cancel.Right < apply.Left && apply.Right < 384);
         Assert.True(cancel.Top > 0 && apply.Bottom < 300);
-        Assert.True(app.State.font.MeasureText(TerminalStrings.CloseWindowDescription) < 328);
+        using var descriptionFont = TerminalUiComponent.FitFont(app.State.font, TerminalStrings.CloseWindowDescription, 328);
+        Assert.True((descriptionFont ?? app.State.font).MeasureText(TerminalStrings.CloseWindowDescription) <= 328);
+        Assert.True(HasMenuColor(bitmap, new SKRect(36, 110, 364, 130), app.State.Palette.Foreground));
+        Assert.False(HasMenuColor(bitmap, new SKRect(365, 110, 380, 130), app.State.Palette.Foreground));
         Assert.True(app.State.font.MeasureText(TerminalStrings.CloseWindow) < apply.Width - 20);
         Assert.DoesNotContain(app.State.overlayRects, value => value.Label == TerminalIds.Input);
     }

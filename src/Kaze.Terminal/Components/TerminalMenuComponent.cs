@@ -69,7 +69,7 @@ internal sealed class TerminalMenuComponent(Application app) : TerminalUiCompone
         }
         const int margin = 4;
         const int minimumWidth = 260;
-        const int maximumWidth = 640;
+        var maximumWidth = this.State.menu == "profiles" ? 720 : 640;
         const int textInset = 34;
         const int rightInset = 10;
         const int hintGap = 12;

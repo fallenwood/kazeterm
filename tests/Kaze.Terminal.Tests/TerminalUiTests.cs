@@ -333,10 +333,13 @@ public sealed partial class TerminalUiTests
         Assert.True(close.Right < bounds.Width);
     }
 
-    [Fact]
-    public void SettingsUseSeparateCardsAndReadableCompactNavigation()
+    [Theory]
+    [InlineData(null)]
+    [InlineData(TerminalConfiguration.DefaultFontFamily)]
+    public void SettingsUseSeparateCardsAndReadableCompactNavigation(string? font)
     {
         using var application = MouseApplication();
+        application.config.UiFontFamily = font;
         application.ui.Settings.ToggleSettings();
         application.ui.Settings.SelectPage(TerminalSettingsPage.Updates);
         using var bitmap = new SKBitmap(800, 600);
@@ -359,14 +362,32 @@ public sealed partial class TerminalUiTests
         var keybindings = application.State.settingsRects.Single(value => value.Label == TerminalIds.PagePrefix + (int)TerminalSettingsPage.Keybindings).Rect;
         var notifications = application.State.settingsRects.Single(value => value.Label == TerminalIds.PagePrefix + (int)TerminalSettingsPage.Notifications).Rect;
         var open = application.State.settingsRects.Single(value => value.Label == TerminalIds.OpenConfigFile).Rect;
-        Assert.Equal(TerminalStrings.Keybindings, TerminalChrome.Ellipsis(application.State.smallFont, TerminalStrings.Keybindings, keybindings.Right - 24));
-        Assert.Equal(TerminalStrings.Notifications, TerminalChrome.Ellipsis(application.State.smallFont, TerminalStrings.Notifications, notifications.Right - 24));
-        Assert.Equal(TerminalStrings.OpenConfigFile, TerminalChrome.Ellipsis(application.State.smallFont, TerminalStrings.OpenConfigFile, open.Width - 8));
+        AssertNavigationText(TerminalStrings.Keybindings, keybindings.Right - 24);
+        AssertNavigationText(TerminalStrings.Notifications, notifications.Right - 24);
+        using var openFont = TerminalUiComponent.FitFont(application.State.smallFont, TerminalStrings.OpenConfigFile, open.Width - 8);
+        Assert.True((openFont ?? application.State.smallFont).MeasureText(TerminalStrings.OpenConfigFile) <= open.Width - 8);
+        var openForeground = TerminalChrome.ControlForeground(palette, palette.Chrome, 4.5);
+        Assert.True(HasMenuColor(compactBitmap, new SKRect(open.Left + 4, open.Top + 6, open.Right - 4, open.Bottom - 6), openForeground));
+        Assert.False(HasMenuColor(compactBitmap, new SKRect(open.Right - 3, open.Top + 6, 117, open.Bottom - 6), openForeground));
         var compactSearch = application.State.settingsRects.Single(value => value.Label == TerminalIds.SettingsSearch).Rect;
         Assert.True(compactSearch.Top < keybindings.Top);
         Assert.True(compactSearch.Right < application.State.settingsSidebarWidth);
         var compactToggle = application.State.settingsRects.Single(value => value.Label == TerminalIds.AutoUpdate).Rect;
         Assert.Equal(palette.Muted, compactBitmap.GetPixel((int)compactToggle.Right - 40, (int)compactToggle.Top + 16));
+
+        void AssertNavigationText(string text, float available)
+        {
+            var rendered = TerminalChrome.Ellipsis(application.State.smallFont, text, available);
+            if (application.State.smallFont.MeasureText(text) <= available)
+            {
+                Assert.Equal(text, rendered);
+            }
+            else
+            {
+                Assert.EndsWith("…", rendered);
+            }
+            Assert.True(application.State.smallFont.MeasureText(rendered) <= available);
+        }
     }
 
     [Fact]

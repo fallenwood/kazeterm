@@ -254,10 +254,13 @@ public sealed partial class TerminalUiTests
         Assert.Equal(dropdown, app.State.dropdownHit);
     }
 
-    [Fact]
-    public void ProfileMenusFitLongNamesAndKeepTheirHitsInsideTheWindow()
+    [Theory]
+    [InlineData(null)]
+    [InlineData(TerminalConfiguration.DefaultFontFamily)]
+    public void ProfileMenusFitLongNamesAndKeepTheirHitsInsideTheWindow(string? font)
     {
         using var app = MouseApplication();
+        app.config.UiFontFamily = font;
         string[] names = ["Visual Studio 2025 Community Developer Command Prompt", "Visual Studio 2025 Community Developer Command Prompt (x86)", "Visual Studio 2025 Community Developer PowerShell"];
         app.config.Profiles = names.Select(name => new TerminalProfile { Name = name, Shell = "kaze-missing-shell" }).ToList();
         app.ui.Menu.ShowMenu("profiles", new SKPoint(42, 38), false);

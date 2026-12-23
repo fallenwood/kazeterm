@@ -932,7 +932,7 @@ internal sealed class TerminalSettingsComponent(Application app) : TerminalUiCom
         var openForeground = openHovered ? openColors.Foreground : TerminalChrome.ControlForeground(palette, palette.Chrome, 4.5);
         if (!compact) this.Icon(canvas, TerminalIcon.File, open.Left + 8, open.Top + 8, 15, openForeground);
         var openTextX = compact ? open.Left + 4 : open.Left + 32;
-        this.Text(canvas, TerminalChrome.Ellipsis(this.State.smallFont, TerminalStrings.OpenConfigFile, open.Right - openTextX - (compact ? 4 : 8)), openTextX, open.Top + 21, openForeground, this.State.smallFont);
+        this.FitText(canvas, TerminalStrings.OpenConfigFile, openTextX, open.Top + 21, open.Right - openTextX - (compact ? 4 : 8), openForeground, this.State.smallFont);
     }
 
     private void DrawSettingsSearch(SKCanvas canvas, float sidebarWidth, TerminalChromePalette palette)

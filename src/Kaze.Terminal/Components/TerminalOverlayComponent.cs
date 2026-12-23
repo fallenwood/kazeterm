@@ -28,7 +28,7 @@ internal sealed class TerminalOverlayComponent(Application app) : TerminalUiComp
         this.Text(canvas, this.State.overlay == TerminalIds.About ? TerminalStrings.ApplicationName : TerminalStrings.Label(this.State.overlay ?? ""), card.Left + cardInset, card.Top + 34, palette.Foreground);
         if (close)
         {
-            this.Text(canvas, TerminalStrings.CloseWindowDescription, card.Left + cardInset, card.Top + 65, palette.Foreground);
+            this.FitText(canvas, TerminalStrings.CloseWindowDescription, card.Left + cardInset, card.Top + 65, cardWidth - cardInset * 2, palette.Foreground, this.State.font);
         }
         else if (this.State.overlay == TerminalIds.About) { this.Text(canvas, TerminalStrings.AboutDescription, card.Left + cardInset, card.Top + 65, palette.Muted); this.Text(canvas, TerminalStrings.AboutFeatures, card.Left + cardInset, card.Top + 89, palette.Muted, this.State.smallFont); }
         else
