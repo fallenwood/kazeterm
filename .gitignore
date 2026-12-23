@@ -10,4 +10,4 @@ dists/
 coverage/
 *.log
 .claude/
-wiki/
+/wiki/
