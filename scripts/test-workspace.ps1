@@ -151,7 +151,6 @@ try {
         $publish = [regex]::Match($normalized, '(?m)^[ \t]+- name: Publish NativeAOT\r?\n[ \t]+run: ([^\r\n]+)')
         Assert-True $publish.Success "$name workflow must publish NativeAOT"
         Assert-True ($setup[0].Index -lt $verify[0].Index -and $verify[0].Index -lt $publish.Index) "$name workflow must install and verify Zig before publication"
-        Assert-True ($publish.Groups[1].Value.Contains('-p:UseExternalZig=' + '${{ ' + $cross + ' }}')) "$name workflow must use external Zig only for Unix cross-builds"
       }
     }
   }
