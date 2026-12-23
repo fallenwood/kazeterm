@@ -1,7 +1,7 @@
 namespace Kaze.Terminal.Tests;
 
 using Silk.NET.WebGPU;
-using Silk.NET.Windowing.Glfw;
+using Silk.NET.Windowing;
 using Kaze.Rendering;
 using Kaze.Terminal.VT;
 
@@ -69,15 +69,42 @@ public sealed class TerminalBackendTests
     [Fact]
     public void StandaloneApplicationUsesTheExplicitBackendAndRejectsInvalidValues()
     {
-        GlfwWindowing.RegisterPlatform();
-        using var application = new Application(new LaunchOptions { Backend = "wgpu", Restore = false }, configuration: new TerminalConfiguration());
+        using var application = HeadlessWindow.Application(new LaunchOptions { Backend = "wgpu", Restore = false }, configuration: new TerminalConfiguration());
         Assert.Equal(GraphicsBackend.Wgpu, application.graphicsBackend);
         if (OperatingSystem.IsWindows())
         {
-            using var direct = new Application(new LaunchOptions { Backend = "directx12", Restore = false }, configuration: new TerminalConfiguration());
+            using var direct = HeadlessWindow.Application(new LaunchOptions { Backend = "directx12", Restore = false }, configuration: new TerminalConfiguration());
             Assert.Equal(GraphicsBackend.D3D12, direct.graphicsBackend);
         }
-        Assert.Throws<ArgumentException>(() => new Application(new LaunchOptions { Backend = "invalid", Restore = false }, configuration: new TerminalConfiguration()));
+        Assert.Throws<ArgumentException>(() => HeadlessWindow.Application(new LaunchOptions { Backend = "invalid", Restore = false }, configuration: new TerminalConfiguration()));
+    }
+
+    [Fact]
+    public void HeadlessWindowsUseTheApplicationOptionsAndReuseTheFactoryForNewWindows()
+    {
+        var options = new List<WindowOptions>();
+        IWindow Create(WindowOptions windowOptions)
+        {
+            options.Add(windowOptions);
+            return HeadlessWindow.Create(windowOptions);
+        }
+
+        using var application = new Application(new LaunchOptions { Restore = false }, configuration: new TerminalConfiguration { Width = 900, Height = 600 }, windowFactory: Create);
+        using var next = application.NewWindow(initialize: false);
+        Assert.Equal(2, options.Count);
+        Assert.All(options, value =>
+        {
+            Assert.Equal(TerminalStrings.ApplicationName, value.Title);
+            Assert.Equal(new Silk.NET.Maths.Vector2D<int>(900, 600), value.Size);
+            Assert.Equal(GraphicsAPI.None, value.API);
+            Assert.Equal(WindowBorder.Resizable, value.WindowBorder);
+            Assert.False(value.IsVisible);
+            Assert.False(value.IsEventDriven);
+            Assert.False(value.ShouldSwapAutomatically);
+        });
+        Assert.False(application.IsInitialized);
+        Assert.False(next.IsInitialized);
+        Assert.Same(application.manager, next.manager);
     }
 
     [Theory]

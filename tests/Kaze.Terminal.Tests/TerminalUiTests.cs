@@ -4,7 +4,6 @@ using Kaze.Terminal.UI;
 using Kaze.Terminal.VT;
 using Kaze.UI.Framework.Components;
 using Silk.NET.Input;
-using Silk.NET.Windowing.Glfw;
 using SkiaSharp;
 
 public sealed partial class TerminalUiTests
@@ -12,15 +11,14 @@ public sealed partial class TerminalUiTests
     [Fact]
     public async Task StandaloneReloadMarshalsToPrimaryAndUpdatesAllWindowsWithoutSavingLocalEdits()
     {
-        GlfwWindowing.RegisterPlatform();
         var directory = Directory.CreateTempSubdirectory("kaze-ui-watch-");
         try
         {
             var path = Path.Combine(directory.FullName, "main.toml");
             File.WriteAllText(path, "[font]\nfamily = 'Initial'\n[tab]\nvertical = false\n");
             var options = new LaunchOptions { Config = path, Restore = false };
-            using var first = new Application(options);
-            using var second = new Application(options, first.manager, first.config);
+            using var first = HeadlessWindow.Application(options);
+            using var second = HeadlessWindow.Application(options, first.manager, first.config);
             Assert.Same(first.config, second.config);
             Assert.Same(first.manager.ConfigurationWatcher, second.manager.ConfigurationWatcher);
             var pane = first.layout.Add(shell: "missing-shell").Active!;
@@ -196,8 +194,7 @@ public sealed partial class TerminalUiTests
     [Fact]
     public void StandaloneApplicationWiresTheRealComponentsAndSettingsHits()
     {
-        GlfwWindowing.RegisterPlatform();
-        using var application = new Application(new LaunchOptions { Restore = false }, configuration: new TerminalConfiguration());
+        using var application = HeadlessWindow.Application(new LaunchOptions { Restore = false }, configuration: new TerminalConfiguration());
         using var bitmap = new SKBitmap(800, 600);
         using var canvas = new SKCanvas(bitmap);
         var bounds = new UiRect(0, 0, 800, 600);

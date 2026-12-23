@@ -95,7 +95,7 @@ public sealed partial class TerminalUiTests
     public void TabDragTransfersOnReleaseAndKeepsTheLivePane()
     {
         using var source = MouseApplication();
-        using var target = new Application(new LaunchOptions { Restore = false }, source.manager, source.config);
+        using var target = HeadlessWindow.Application(new LaunchOptions { Restore = false }, source.manager, source.config);
         var tab = source.layout.Add(shell: "kaze-missing-shell", title: "Transfer");
         var pane = tab.Active;
         var existing = target.layout.Add(shell: "kaze-missing-shell", title: "Existing");

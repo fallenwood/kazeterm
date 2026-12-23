@@ -4,7 +4,6 @@ using System.Numerics;
 using System.Reflection;
 using Silk.NET.Input;
 using Silk.NET.Windowing;
-using Silk.NET.Windowing.Glfw;
 using Kaze.Terminal.UI;
 using Kaze.Terminal.VT;
 using Kaze.UI.Framework.Components;
@@ -1106,8 +1105,7 @@ public sealed partial class TerminalUiTests
 
     private static Application MouseApplication(string? config = null)
     {
-        GlfwWindowing.RegisterPlatform();
-        var app = new Application(new LaunchOptions { Restore = false, Config = config }, configuration: new TerminalConfiguration());
+        var app = HeadlessWindow.Application(new LaunchOptions { Restore = false, Config = config }, configuration: new TerminalConfiguration());
         app.services.RefreshSshProfiles(Path.Combine(Path.GetTempPath(), $"kaze-missing-ssh-{Guid.NewGuid():N}"), "ssh");
         return app;
     }

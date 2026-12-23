@@ -46,13 +46,15 @@ internal sealed partial class Application : IDisposable
     private float lastWindowOpacity = 1;
     private float minimumScale;
     private bool closeRequested;
+    private readonly Func<WindowOptions, IWindow>? windowFactory;
     internal readonly ConcurrentQueue<Action> actions = new();
     internal nint WindowHandle => this.window.Native?.Win32.GetValueOrDefault().Hwnd ?? 0;
     internal string? ClipboardText => TerminalClipboard.Read(this.keyboard, this.window.Handle);
 
-    public Application(LaunchOptions options, TerminalWindowManager? manager = null, TerminalConfiguration? configuration = null)
+    public Application(LaunchOptions options, TerminalWindowManager? manager = null, TerminalConfiguration? configuration = null, Func<WindowOptions, IWindow>? windowFactory = null)
     {
         this.options = options;
+        this.windowFactory = windowFactory;
         this.graphicsBackend = options.ResolveBackend(KazeEnvironment.Backend(), OperatingSystem.IsWindows());
         this.manager = manager ?? new TerminalWindowManager();
         try { this.config = configuration ?? TerminalConfiguration.Load(options.Config); }
@@ -70,7 +72,7 @@ internal sealed partial class Application : IDisposable
         this.layout = new TerminalLayout(message => { this.State.error = message; this.Invalidate(); }, () => this.ClipboardText);
         this.layout.Changed += this.Invalidate;
         this.layout.Output += (tab, pane, data) => this.manager.Primary?.services.Publish(tab, data);
-        this.window = Window.Create(WindowOptions.Default with
+        this.window = (windowFactory ?? Window.Create)(WindowOptions.Default with
         {
             Title = TerminalStrings.ApplicationName, Size = new Vector2D<int>(this.config.Width, this.config.Height), API = GraphicsAPI.None,
             VSync = true, WindowBorder = WindowBorder.Resizable, IsEventDriven = false, ShouldSwapAutomatically = false, IsVisible = false
@@ -366,7 +368,7 @@ internal sealed partial class Application : IDisposable
     {
         if (tab is not null && !this.layout.Tabs.Contains(tab)) return this;
         var options = new LaunchOptions { Restore = false, Backend = this.options.Backend, Config = this.options.Config, Shell = this.options.Shell, Directory = this.options.Directory, Profile = this.options.Profile };
-        var application = new Application(options, this.manager, this.config);
+        var application = new Application(options, this.manager, this.config, this.windowFactory);
         var windowPosition = this.window.Position;
         var offset = TerminalDisplayScale.Pixels(36, this.LayoutScale) * (this.manager.Count - 1);
         application.requestedPosition = position is { } requested ? new Vector2D<int>(requested.X, requested.Y) : new Vector2D<int>(windowPosition.X + offset, windowPosition.Y + offset);

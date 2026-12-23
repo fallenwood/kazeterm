@@ -2,7 +2,6 @@ namespace Kaze.Terminal.Tests;
 
 using System.Globalization;
 using Silk.NET.Input;
-using Silk.NET.Windowing.Glfw;
 using Kaze.Terminal.UI;
 using Kaze.Terminal.VT;
 using Kaze.UI.Framework.Components;
@@ -177,8 +176,7 @@ public sealed partial class TerminalUiTests
             watcher.Save();
             Assert.Empty(config.ConfigurationConflicts);
 
-            GlfwWindowing.RegisterPlatform();
-            using var app = new Application(new LaunchOptions { Config = path, Restore = false });
+            using var app = HeadlessWindow.Application(new LaunchOptions { Config = path, Restore = false });
             app.ui.Settings.ToggleSettings();
             app.ui.Settings.SelectPage(TerminalSettingsPage.Appearance);
             app.ui.Settings.Setting(TerminalIds.UiFontFamily);

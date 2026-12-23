@@ -1,6 +1,5 @@
 namespace Kaze.Terminal.Tests;
 
-using Silk.NET.Windowing.Glfw;
 using Kaze.Terminal.VT;
 
 public sealed class TerminalFrameSchedulerTests
@@ -63,8 +62,7 @@ public sealed class TerminalFrameSchedulerTests
     [Fact]
     public void ApplicationInvalidationStillWakesQueuedActionsWithoutAnIdleRenderLoop()
     {
-        GlfwWindowing.RegisterPlatform();
-        using var application = new Application(new LaunchOptions { Restore = false }, configuration: new TerminalConfiguration { Bell = false });
+        using var application = HeadlessWindow.Application(new LaunchOptions { Restore = false }, configuration: new TerminalConfiguration { Bell = false });
         var tab = application.layout.Add(shell: "kaze-missing-shell");
         application.frames.Rendered(1000, false);
         application.dirty = 0;
@@ -83,8 +81,7 @@ public sealed class TerminalFrameSchedulerTests
     [Fact]
     public void TerminalOutputStillInvalidatesWhenCursorBlinkingIsDisabled()
     {
-        GlfwWindowing.RegisterPlatform();
-        using var application = new Application(new LaunchOptions { Restore = false }, configuration: new TerminalConfiguration { BlinkingCursor = false });
+        using var application = HeadlessWindow.Application(new LaunchOptions { Restore = false }, configuration: new TerminalConfiguration { BlinkingCursor = false });
         var tab = application.layout.Add(shell: "kaze-missing-shell");
         application.frames.Rendered(1000, false);
         application.dirty = 0;
