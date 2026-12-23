@@ -2,6 +2,7 @@ namespace Kaze.Terminal.VT;
 
 using System.IO.Pipes;
 using System.Net.Sockets;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
@@ -21,7 +22,17 @@ public sealed class TerminalRemoteControl(string name, Func<TerminalRemoteReques
     internal const string DefaultName = "kaze-terminal";
     private readonly CancellationTokenSource cancellation = new();
     public event Action<string>? Event;
-    public static string SocketPath(string name) => Path.Combine(Path.GetTempPath(), "kaze-terminal-" + Environment.UserName, name + ".sock");
+    public static string SocketPath(string name) => SocketPath(name, Path.GetTempPath(), Environment.UserName);
+
+    internal static string SocketPath(string name, string temporaryDirectory, string user)
+    {
+        const int maximum = 103;
+        var owner = Encoding.UTF8.GetByteCount(user) <= 14 ? user : Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(user)))[..12];
+        var directory = "kaze-terminal-" + owner;
+        var longest = new string('a', 64) + ".sock";
+        if (Encoding.UTF8.GetByteCount(Path.Combine(temporaryDirectory, directory, longest)) > maximum) temporaryDirectory = "/tmp";
+        return Path.Combine(temporaryDirectory, directory, name + ".sock");
+    }
 
     public void Start()
     {

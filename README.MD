@@ -92,6 +92,8 @@ pwsh -NoProfile -File scripts/check-workspace.ps1
 pwsh -NoProfile -File scripts/test-workspace.ps1
 ```
 
+Invariant globalization is enabled for all projects in `Directory.Build.props`; the application and tests use the invariant culture and English resources.
+
 Focused tests and coverage:
 
 ```powershell

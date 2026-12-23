@@ -922,17 +922,17 @@ internal sealed class TerminalSettingsComponent(Application app) : TerminalUiCom
         this.Icon(canvas, TerminalIcon.ArrowLeft, back.Left + 8, back.Top + 8, 16, palette.Foreground);
         this.DrawSettingsSearch(canvas, width, palette);
         this.State.settingsNavigationRect = new SKRect(0, TerminalChrome.SettingsNavigationTop, width, rect.Bottom - 52);
-        var open = new SKRect(10, rect.Bottom - 38, this.State.settingsSidebarWidth - 10, rect.Bottom - 6);
+        var compact = width < 180;
+        var open = new SKRect(compact ? 6 : 10, rect.Bottom - 38, this.State.settingsSidebarWidth - (compact ? 6 : 10), rect.Bottom - 6);
         this.State.settingsRects.Add((TerminalIds.OpenConfigFile, open));
         TerminalChrome.Line(canvas, 10, open.Top - 2, open.Right, open.Top - 2, palette.Border);
         var openHovered = open.Contains(this.State.hover);
         var openColors = TerminalChrome.SubtleButtonColors(palette, openHovered, this.State.Pressed(open));
         TerminalChrome.Button(canvas, open, openColors, 5);
         var openForeground = openHovered ? openColors.Foreground : TerminalChrome.ControlForeground(palette, palette.Chrome, 4.5);
-        var compact = width < 180;
         if (!compact) this.Icon(canvas, TerminalIcon.File, open.Left + 8, open.Top + 8, 15, openForeground);
-        var openTextX = compact ? open.Left + 8 : open.Left + 32;
-        this.Text(canvas, TerminalChrome.Ellipsis(this.State.smallFont, TerminalStrings.OpenConfigFile, open.Right - openTextX - (compact ? 0 : 8)), openTextX, open.Top + 21, openForeground, this.State.smallFont);
+        var openTextX = compact ? open.Left + 4 : open.Left + 32;
+        this.Text(canvas, TerminalChrome.Ellipsis(this.State.smallFont, TerminalStrings.OpenConfigFile, open.Right - openTextX - (compact ? 4 : 8)), openTextX, open.Top + 21, openForeground, this.State.smallFont);
     }
 
     private void DrawSettingsSearch(SKCanvas canvas, float sidebarWidth, TerminalChromePalette palette)

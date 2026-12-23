@@ -13,7 +13,9 @@ public sealed class TerminalLocalizationTests
         var previous = CultureInfo.CurrentUICulture;
         try
         {
-            CultureInfo.CurrentUICulture = CultureInfo.GetCultureInfo("fr-FR");
+            CultureInfo.CurrentUICulture = AppContext.TryGetSwitch("System.Globalization.Invariant", out var invariant) && invariant
+                ? CultureInfo.InvariantCulture
+                : CultureInfo.GetCultureInfo("fr-FR");
             foreach (var field in typeof(TerminalIds).GetFields(BindingFlags.Public | BindingFlags.Static))
             {
                 var key = (string)field.GetRawConstantValue()!;
@@ -29,6 +31,14 @@ public sealed class TerminalLocalizationTests
             Assert.Equal("block", TerminalStrings.Label("block"));
         }
         finally { CultureInfo.CurrentUICulture = previous; }
+    }
+
+    [Fact]
+    public void InvariantGlobalizationIsEnabledForTheTestHost()
+    {
+        Assert.True(AppContext.TryGetSwitch("System.Globalization.Invariant", out var invariant));
+        Assert.True(invariant);
+        Assert.Equal(CultureInfo.InvariantCulture, CultureInfo.CurrentCulture);
     }
 
     [Fact]

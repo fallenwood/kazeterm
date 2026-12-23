@@ -1085,6 +1085,23 @@ public sealed class TerminalFeatureTests
     }
 
     [Fact]
+    public void RemoteSocketPathFitsUnixLimitsForLongTemporaryDirectoriesAndNames()
+    {
+        var name = new string('n', 64);
+        var temporary = "/tmp/" + new string('t', 75);
+        var path = TerminalRemoteControl.SocketPath(name, temporary, "vbox");
+        Assert.Equal(Path.Combine("/tmp", "kaze-terminal-vbox", name + ".sock"), path);
+        Assert.True(Encoding.UTF8.GetByteCount(path) <= 103);
+        var shortTemporary = "/tmp/kaze";
+        Assert.Equal(Path.Combine(shortTemporary, "kaze-terminal-vbox", name + ".sock"), TerminalRemoteControl.SocketPath(name, shortTemporary, "vbox"));
+        var longUser = new string('u', 100);
+        var userPath = TerminalRemoteControl.SocketPath(name, "/tmp", longUser);
+        Assert.True(Encoding.UTF8.GetByteCount(userPath) <= 103);
+        Assert.Equal(userPath, TerminalRemoteControl.SocketPath(name, "/tmp", longUser));
+        Assert.NotEqual(userPath, TerminalRemoteControl.SocketPath(name, "/tmp", longUser + "2"));
+    }
+
+    [Fact]
     public async Task UpdateManifestRequiresHttpsAndDigestAndDownloadsOnlyVerifiedBytes()
     {
         var bytes = new byte[] { 1, 2, 3 };

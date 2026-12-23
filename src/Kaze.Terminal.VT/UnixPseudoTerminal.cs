@@ -5,6 +5,10 @@ using System.Runtime.InteropServices;
 
 internal sealed partial class UnixPseudoTerminal(string shell, string[] arguments, string directory, int columns, int rows, IReadOnlyDictionary<string, string>? environment = null) : IPseudoTerminal
 {
+    // The spawn structures are opaque: 512 bytes accommodates Linux libc; Darwin stores a pointer.
+    private const int SpawnStorageSize = 512;
+    private const short LinuxSetSessionId = 0x80;
+    private const short DarwinSetSessionId = 0x0400;
     private int master = -1;
     private int pid;
     private int running;
@@ -54,46 +58,60 @@ internal sealed partial class UnixPseudoTerminal(string shell, string[] argument
         RegisterLibraryResolver();
         var pointers = new List<nint>();
         var argv = nint.Zero;
+        var envp = nint.Zero;
         nint shellPointer = 0;
         nint directoryPointer = 0;
-        nint term = 0;
-        nint termValue = 0;
-        nint color = 0;
-        nint colorValue = 0;
-        var extra = new List<nint>();
+        nint name = 0;
+        nint actions = 0;
+        nint attributes = 0;
+        var slave = -1;
+        var actionsInitialized = false;
+        var attributesInitialized = false;
         try
         {
             shellPointer = Marshal.StringToCoTaskMemUTF8(shell);
             directoryPointer = Marshal.StringToCoTaskMemUTF8(directory);
-            term = Marshal.StringToCoTaskMemUTF8("TERM");
-            termValue = Marshal.StringToCoTaskMemUTF8("xterm-256color");
-            color = Marshal.StringToCoTaskMemUTF8("COLORTERM");
-            colorValue = Marshal.StringToCoTaskMemUTF8("truecolor");
-            if (environment is not null)
-            {
-                foreach (var pair in environment)
-                {
-                    extra.Add(Marshal.StringToCoTaskMemUTF8(pair.Key));
-                    extra.Add(Marshal.StringToCoTaskMemUTF8(pair.Value));
-                }
-            }
             pointers.Add(shellPointer);
             foreach (var argument in arguments) pointers.Add(Marshal.StringToCoTaskMemUTF8(argument));
             pointers.Add(0);
-            argv = Marshal.AllocHGlobal(pointers.Count * sizeof(nint));
-            for (var index = 0; index < pointers.Count; index++) ((nint*)argv)[index] = pointers[index];
-            var size = new Native.Size((ushort)rows, (ushort)columns);
-            this.pid = Native.ForkPty(out this.master, 0, 0, ref size);
-            if (this.pid < 0) throw new Win32Exception(Marshal.GetLastPInvokeError());
-            if (this.pid == 0)
+            argv = AllocatePointers(pointers);
+            var variables = new Dictionary<string, string>(StringComparer.Ordinal);
+            foreach (System.Collections.DictionaryEntry entry in Environment.GetEnvironmentVariables()) variables[(string)entry.Key] = (string)entry.Value!;
+            variables["TERM"] = "xterm-256color";
+            variables["COLORTERM"] = "truecolor";
+            if (environment is not null)
+                foreach (var (key, value) in environment) variables[key] = value;
+            var values = new List<nint>();
+            foreach (var (key, value) in variables)
             {
-                Native.Chdir((byte*)directoryPointer);
-                Native.SetEnv((byte*)term, (byte*)termValue, 1);
-                Native.SetEnv((byte*)color, (byte*)colorValue, 1);
-                for (var index = 0; index < extra.Count; index += 2) Native.SetEnv((byte*)extra[index], (byte*)extra[index + 1], 1);
-                Native.ExecVp((byte*)shellPointer, (byte**)argv);
-                Native.Exit(127);
+                if (key.Length == 0 || key.Contains('=')) continue;
+                values.Add(Marshal.StringToCoTaskMemUTF8(key + "=" + value));
             }
+            values.Add(0);
+            envp = AllocatePointers(values);
+            pointers.AddRange(values);
+
+            var size = new Native.Size((ushort)rows, (ushort)columns);
+            name = Marshal.AllocHGlobal(256);
+            if (Native.OpenPty(out var master, out var openedSlave, name, 0, ref size) < 0) throw new Win32Exception(Marshal.GetLastPInvokeError());
+            this.master = master;
+            slave = openedSlave;
+            actions = Marshal.AllocHGlobal(SpawnStorageSize);
+            attributes = Marshal.AllocHGlobal(SpawnStorageSize);
+            CheckSpawn(Native.ActionsInit(actions));
+            actionsInitialized = true;
+            CheckSpawn(Native.AttributesInit(attributes));
+            attributesInitialized = true;
+            CheckSpawn(Native.SetFlags(attributes, OperatingSystem.IsMacOS() ? DarwinSetSessionId : LinuxSetSessionId));
+            CheckSpawn(Native.AddChdir(actions, directoryPointer));
+            if (this.master > 2) CheckSpawn(Native.AddClose(actions, this.master));
+            if (slave > 2) CheckSpawn(Native.AddClose(actions, slave));
+            // Reopen the slave after setsid so it becomes the child's controlling terminal.
+            CheckSpawn(Native.AddOpen(actions, 0, name, 2, 0));
+            CheckSpawn(Native.AddDup(actions, 0, 1));
+            CheckSpawn(Native.AddDup(actions, 0, 2));
+            CheckSpawn(Native.Spawn(out var pid, shellPointer, actions, attributes, argv, envp));
+            this.pid = pid;
 
             Volatile.Write(ref this.running, 1);
             new Thread(this.ReadLoop) { IsBackground = true, Name = "Kaze terminal reader" }.Start();
@@ -105,16 +123,30 @@ internal sealed partial class UnixPseudoTerminal(string shell, string[] argument
         }
         finally
         {
+            if (actionsInitialized) Native.ActionsDestroy(actions);
+            if (attributesInitialized) Native.AttributesDestroy(attributes);
+            if (actions != 0) Marshal.FreeHGlobal(actions);
+            if (attributes != 0) Marshal.FreeHGlobal(attributes);
+            if (slave >= 0) Native.Close(slave);
+            if (name != 0) Marshal.FreeHGlobal(name);
             if (argv != 0) Marshal.FreeHGlobal(argv);
+            if (envp != 0) Marshal.FreeHGlobal(envp);
             foreach (var pointer in pointers) if (pointer != 0 && pointer != shellPointer) Marshal.FreeCoTaskMem(pointer);
             if (shellPointer != 0) Marshal.FreeCoTaskMem(shellPointer);
             if (directoryPointer != 0) Marshal.FreeCoTaskMem(directoryPointer);
-            if (term != 0) Marshal.FreeCoTaskMem(term);
-            if (termValue != 0) Marshal.FreeCoTaskMem(termValue);
-            if (color != 0) Marshal.FreeCoTaskMem(color);
-            if (colorValue != 0) Marshal.FreeCoTaskMem(colorValue);
-            foreach (var pointer in extra) Marshal.FreeCoTaskMem(pointer);
         }
+    }
+
+    private static void CheckSpawn(int result)
+    {
+        if (result != 0) throw new Win32Exception(result);
+    }
+
+    private static unsafe nint AllocatePointers(List<nint> pointers)
+    {
+        var buffer = Marshal.AllocHGlobal(pointers.Count * sizeof(nint));
+        for (var index = 0; index < pointers.Count; index++) ((nint*)buffer)[index] = pointers[index];
+        return buffer;
     }
 
     public unsafe void Write(byte[] data)
@@ -231,10 +263,17 @@ internal sealed partial class UnixPseudoTerminal(string shell, string[] argument
     {
         [StructLayout(LayoutKind.Sequential)] internal readonly record struct Size(ushort Rows, ushort Columns, ushort X = 0, ushort Y = 0);
         [StructLayout(LayoutKind.Sequential)] internal struct Poll { public int Descriptor; public short Events, EventsReturned; }
-        [LibraryImport("terminal_util", EntryPoint = "forkpty", SetLastError = true)] internal static partial int ForkPty(out int master, nint name, nint termios, ref Size size);
-        [LibraryImport("terminal_libc", EntryPoint = "execvp", SetLastError = true)] internal static unsafe partial int ExecVp(byte* file, byte** argv);
-        [LibraryImport("terminal_libc", EntryPoint = "chdir", SetLastError = true)] internal static unsafe partial int Chdir(byte* path);
-        [LibraryImport("terminal_libc", EntryPoint = "setenv", SetLastError = true)] internal static unsafe partial int SetEnv(byte* name, byte* value, int overwrite);
+        [LibraryImport("terminal_util", EntryPoint = "openpty", SetLastError = true)] internal static partial int OpenPty(out int master, out int slave, nint name, nint termios, ref Size size);
+        [LibraryImport("terminal_libc", EntryPoint = "posix_spawn_file_actions_init")] internal static partial int ActionsInit(nint actions);
+        [LibraryImport("terminal_libc", EntryPoint = "posix_spawn_file_actions_destroy")] internal static partial int ActionsDestroy(nint actions);
+        [LibraryImport("terminal_libc", EntryPoint = "posix_spawnattr_init")] internal static partial int AttributesInit(nint attributes);
+        [LibraryImport("terminal_libc", EntryPoint = "posix_spawnattr_destroy")] internal static partial int AttributesDestroy(nint attributes);
+        [LibraryImport("terminal_libc", EntryPoint = "posix_spawnattr_setflags")] internal static partial int SetFlags(nint attributes, short flags);
+        [LibraryImport("terminal_libc", EntryPoint = "posix_spawn_file_actions_addchdir_np")] internal static partial int AddChdir(nint actions, nint directory);
+        [LibraryImport("terminal_libc", EntryPoint = "posix_spawn_file_actions_addclose")] internal static partial int AddClose(nint actions, int descriptor);
+        [LibraryImport("terminal_libc", EntryPoint = "posix_spawn_file_actions_addopen")] internal static partial int AddOpen(nint actions, int descriptor, nint path, int flags, uint mode);
+        [LibraryImport("terminal_libc", EntryPoint = "posix_spawn_file_actions_adddup2")] internal static partial int AddDup(nint actions, int from, int to);
+        [LibraryImport("terminal_libc", EntryPoint = "posix_spawnp")] internal static partial int Spawn(out int pid, nint file, nint actions, nint attributes, nint argv, nint envp);
         [LibraryImport("terminal_libc", EntryPoint = "read", SetLastError = true)] internal static unsafe partial nint Read(int descriptor, byte* data, nuint size);
         [LibraryImport("terminal_libc", EntryPoint = "write", SetLastError = true)] internal static unsafe partial nint Write(int descriptor, byte* data, nuint size);
         [LibraryImport("terminal_libc", EntryPoint = "ioctl", SetLastError = true)] internal static partial int Ioctl(int descriptor, nuint request, ref Size size);
@@ -242,6 +281,5 @@ internal sealed partial class UnixPseudoTerminal(string shell, string[] argument
         [LibraryImport("terminal_libc", EntryPoint = "waitpid", SetLastError = true)] internal static partial int WaitPid(int pid, out int status, int options);
         [LibraryImport("terminal_libc", EntryPoint = "kill", SetLastError = true)] internal static partial int Kill(int pid, int signal);
         [LibraryImport("terminal_libc", EntryPoint = "close", SetLastError = true)] internal static partial int Close(int descriptor);
-        [LibraryImport("terminal_libc", EntryPoint = "_exit")] internal static partial void Exit(int code);
     }
 }

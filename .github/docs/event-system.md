@@ -17,6 +17,6 @@ kazeterm --remote my-terminal --command close --target <tab-id>
 kazeterm --remote my-terminal --command events
 ```
 
-`--target` accepts a tab ID or display title. `move` takes a zero-based destination window index in `--text`; `split` uses `down` or defaults to a right split. `events` streams tab ID followed by base64 output. The standalone terminal uses a named pipe on Windows and a Unix-domain socket on Linux/macOS. The protocol is line-delimited JSON; `TerminalRemoteRequest` defines `command`, `target`, and `text`.
+`--target` accepts a tab ID or display title. `move` takes a zero-based destination window index in `--text`; `split` uses `down` or defaults to a right split. `events` streams tab ID followed by base64 output. The standalone terminal uses a named pipe on Windows and a Unix-domain socket on Linux/macOS. Unix sockets use a per-user directory under the temporary directory, falling back to `/tmp` when that path would exceed the platform limit. The protocol is line-delimited JSON; `TerminalRemoteRequest` defines `command`, `target`, and `text`.
 
 The remote server runs in the primary application window. It is not enabled by default and is not a network service. See `src/Kaze.Terminal.VT/TerminalRemoteControl.cs` and `src/Kaze.Terminal/Components/TerminalServices.cs`.

@@ -341,4 +341,27 @@ public sealed class TerminalTests
         Assert.Contains("KAZE_INPUT", output.ToString());
         Assert.Empty(errors);
     }
+
+    [Fact]
+    public async Task UnixShellUsesItsWorkingDirectoryEnvironmentAndControllingTerminal()
+    {
+        if (!OperatingSystem.IsLinux() && !OperatingSystem.IsMacOS()) return;
+        var directory = Directory.CreateTempSubdirectory("kaze-pty-");
+        try
+        {
+            File.WriteAllText(Path.Combine(directory.FullName, "marker"), "KAZE_DIRECTORY");
+            var errors = new List<string>();
+            using var session = new TerminalSession(directory.FullName, report: errors.Add, environment: new Dictionary<string, string> { ["KAZE_PTY_TEST"] = "ready" });
+            var exited = new TaskCompletionSource<int>();
+            session.Exited += code => exited.TrySetResult(code);
+            session.Start("/bin/sh", ["-c", "test -t 0 && test -t 1 && test -t 2 && stty size < /dev/tty && cat marker && printf '\\n%s:%s\\n' \"$KAZE_PTY_TEST\" \"$TERM\""]);
+            Assert.Equal(0, await exited.Task.WaitAsync(TimeSpan.FromSeconds(10)));
+            Assert.Empty(errors);
+            var output = session.Buffer.GetText();
+            Assert.Contains("24 80", output);
+            Assert.Contains("KAZE_DIRECTORY", output);
+            Assert.Contains("ready:xterm-256color", output);
+        }
+        finally { directory.Delete(true); }
+    }
 }

@@ -47,7 +47,7 @@ internal sealed class TerminalMenuComponent(Application app) : TerminalUiCompone
 
     private static ProfileGroup Group(TerminalProfile profile)
     {
-        var shell = Path.GetFileNameWithoutExtension(profile.Shell);
+        var shell = Path.GetFileNameWithoutExtension(profile.Shell.Replace('\\', '/'));
         if (shell.Equals("docker", StringComparison.OrdinalIgnoreCase) || shell.Equals("podman", StringComparison.OrdinalIgnoreCase) ||
             profile.Name.StartsWith("docker ", StringComparison.OrdinalIgnoreCase) || profile.Name.StartsWith("podman ", StringComparison.OrdinalIgnoreCase)) return ProfileGroup.Container;
         if (shell.Equals("ssh", StringComparison.OrdinalIgnoreCase) || profile.Name.StartsWith("SSH ", StringComparison.OrdinalIgnoreCase)) return ProfileGroup.Ssh;
