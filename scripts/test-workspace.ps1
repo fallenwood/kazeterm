@@ -105,6 +105,29 @@ try {
     Assert-True (@($violations | Where-Object { $_ -like '*undeclared solution member*' }).Count -gt 0) ($violations -join '; ')
     Assert-True (@($violations | Where-Object { $_ -like '*pin .NET 11*' }).Count -gt 0) ($violations -join '; ')
   }
+  Invoke-RegressionTest 'Build workflows use Windows hosts and cross-build Unix on Windows ARM64' {
+    $expected = @{
+      'win-x64' = 'windows-latest'
+      'win-arm64' = 'windows-11-arm'
+      'linux-x64' = 'windows-11-arm'
+      'linux-arm64' = 'windows-11-arm'
+      'osx-x64' = 'windows-11-arm'
+      'osx-arm64' = 'windows-11-arm'
+    }
+    foreach ($name in @('ci', 'pr')) {
+      $workflow = Get-Content -LiteralPath (Join-Path $PSScriptRoot "../.github/workflows/$name.yaml") -Raw
+      $rows = [regex]::Matches($workflow, '(?m)^[ \t]+- os: ([^\r\n]+)\r?\n[ \t]+runtime: ([^\r\n]+)')
+      Assert-True ($rows.Count -eq $expected.Count) "$name workflow has unexpected build hosts or targets"
+      foreach ($row in $rows) {
+        $runnerHost = $row.Groups[1].Value.Trim()
+        $runtime = $row.Groups[2].Value.Trim()
+        Assert-True ($expected.ContainsKey($runtime)) "$name workflow has an unexpected target: $runtime"
+        Assert-True ($runnerHost -eq $expected[$runtime]) "$name workflow builds $runtime on $runnerHost"
+      }
+      $coverage = [regex]::Matches($workflow, "(?m)^[ \t]+if: matrix\.runtime == 'win-x64'$")
+      Assert-True ($coverage.Count -eq 2) "$name workflow must collect and upload coverage once on Windows"
+    }
+  }
   Invoke-RegressionTest 'Package includes the executable and native assets and sanitizes tags' {
     $publish = Join-Path $directory 'publish'
     $output = Join-Path $directory 'dists'
@@ -227,4 +250,4 @@ if ($script:Failures -gt 0) {
   [Console]::Error.WriteLine("$script:Failures workspace checker test(s) failed.")
   exit 1
 }
-Write-Host 'All 6 workspace and packaging regression tests passed.'
+Write-Host 'All 7 workspace and packaging regression tests passed.'
