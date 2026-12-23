@@ -69,6 +69,10 @@ jobs:
         with:
           version: 0.17.1
 
+      - name: Verify Zig
+        if: startsWith(matrix.runtime, 'linux-') || startsWith(matrix.runtime, 'osx-')
+        run: zig version
+
       - name: Publish NativeAOT
         run: dotnet publish src/Kaze.Terminal/Kaze.Terminal.csproj -c Release -r ${{ matrix.runtime }} --self-contained true -o artifacts/terminal-${{ matrix.runtime }}
 
