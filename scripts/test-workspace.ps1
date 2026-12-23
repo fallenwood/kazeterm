@@ -116,16 +116,19 @@ try {
     }
     foreach ($name in @('ci', 'pr')) {
       $workflow = Get-Content -LiteralPath (Join-Path $PSScriptRoot "../.github/workflows/$name.yaml") -Raw
-      $rows = [regex]::Matches($workflow, '(?m)^[ \t]+- os: ([^\r\n]+)\r?\n[ \t]+runtime: ([^\r\n]+)')
-      Assert-True ($rows.Count -eq $expected.Count) "$name workflow has unexpected build hosts or targets"
-      foreach ($row in $rows) {
-        $runnerHost = $row.Groups[1].Value.Trim()
-        $runtime = $row.Groups[2].Value.Trim()
-        Assert-True ($expected.ContainsKey($runtime)) "$name workflow has an unexpected target: $runtime"
-        Assert-True ($runnerHost -eq $expected[$runtime]) "$name workflow builds $runtime on $runnerHost"
+      foreach ($lineEnding in @("`n", "`r`n")) {
+        $normalized = $workflow -replace '\r?\n', $lineEnding
+        $rows = [regex]::Matches($normalized, '(?m)^[ \t]+- os: ([^\r\n]+)\r?\n[ \t]+runtime: ([^\r\n]+)')
+        Assert-True ($rows.Count -eq $expected.Count) "$name workflow has unexpected build hosts or targets"
+        foreach ($row in $rows) {
+          $runnerHost = $row.Groups[1].Value.Trim()
+          $runtime = $row.Groups[2].Value.Trim()
+          Assert-True ($expected.ContainsKey($runtime)) "$name workflow has an unexpected target: $runtime"
+          Assert-True ($runnerHost -eq $expected[$runtime]) "$name workflow builds $runtime on $runnerHost"
+        }
+        $coverage = [regex]::Matches($normalized, "(?m)^[ \t]+if: matrix\.runtime == 'win-x64'[ \t]*\r?$")
+        Assert-True ($coverage.Count -eq 2) "$name workflow must collect and upload coverage once on Windows"
       }
-      $coverage = [regex]::Matches($workflow, "(?m)^[ \t]+if: matrix\.runtime == 'win-x64'$")
-      Assert-True ($coverage.Count -eq 2) "$name workflow must collect and upload coverage once on Windows"
     }
   }
   Invoke-RegressionTest 'Package includes the executable and native assets and sanitizes tags' {
