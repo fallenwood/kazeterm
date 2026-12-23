@@ -13,6 +13,8 @@ internal static class NativeWindowChrome
     private const uint SwpNoSize = 0x0001;
     private const uint SwpNoZOrder = 0x0004;
     private const uint SwpFrameChanged = 0x0020;
+    private const int MonitorDefaultToNull = 0;
+    private const int MonitorDefaultToNearest = 2;
     private const uint WmNcPaint = 0x0085;
     private const uint WmNcCalcSize = 0x0083;
     private const uint WmNclButtonDown = 0x00A1;
@@ -24,6 +26,49 @@ internal static class NativeWindowChrome
     internal enum ResizeEdge
     {
         None = 0, Left = 10, Right = 11, Top = 12, TopLeft = 13, TopRight = 14, Bottom = 15, BottomLeft = 16, BottomRight = 17
+    }
+
+    internal sealed class WindowMonitor
+    {
+        private nint maximized;
+
+        internal void PositionChanged(nint hwnd)
+        {
+            if (IsIconic(hwnd) || !IsZoomed(hwnd))
+            {
+                return;
+            }
+
+            var visible = VisibleMonitor(hwnd);
+            if (visible != 0)
+            {
+                this.maximized = visible;
+            }
+        }
+
+        internal nint Find(nint hwnd, nint proposed = 0)
+        {
+            var minimized = IsIconic(hwnd);
+            var visible = VisibleMonitor(hwnd);
+            var restored = minimized && this.maximized == 0 ? RestoredMonitor(hwnd) : 0;
+            return SelectMonitor(visible, this.maximized, restored, minimized, proposed);
+        }
+
+        internal static nint SelectMonitor(nint visible, nint maximized, nint restored, bool minimized, nint proposed = 0)
+        {
+            if (minimized)
+            {
+                // Windows moves an iconic window off-screen; its nearest monitor is not necessarily its original monitor.
+                return maximized != 0 ? maximized : restored != 0 ? restored : visible;
+            }
+
+            if (visible != 0 && proposed != 0)
+            {
+                return proposed;
+            }
+
+            return visible != 0 ? visible : maximized != 0 ? maximized : restored;
+        }
     }
 
     internal static nint WindowStyleForFramelessWindow(nint style)
@@ -111,14 +156,14 @@ internal static class NativeWindowChrome
         ApplyMaximizedWorkArea(hwnd);
     }
 
-    public static void ApplyMaximizedBounds(nint hwnd, nint minMaxInfo)
+    public static void ApplyMaximizedBounds(nint hwnd, nint minMaxInfo, WindowMonitor windowMonitor)
     {
         if (!OperatingSystem.IsWindows() || hwnd == 0 || minMaxInfo == 0)
         {
             return;
         }
 
-        var monitorInfo = GetMonitorInfoForWindow(hwnd);
+        var monitorInfo = GetMonitorInfoForWindow(hwnd, windowMonitor);
         var bounds = MaximizeBounds(monitorInfo.Monitor, monitorInfo.Work);
         var info = Marshal.PtrToStructure<MinMaxInfo>(minMaxInfo);
         info.MaxPosition = bounds.Position;
@@ -130,20 +175,29 @@ internal static class NativeWindowChrome
         => (new NativePoint(work.Left - monitor.Left, work.Top - monitor.Top),
             new NativePoint(work.Right - work.Left, work.Bottom - work.Top));
 
-    public static void EnforceMaximizedWorkArea(nint hwnd, nint windowPosition)
+    public static void EnforceMaximizedWorkArea(nint hwnd, nint windowPosition, WindowMonitor windowMonitor)
     {
         if (!OperatingSystem.IsWindows() || hwnd == 0 || windowPosition == 0 || !IsZoomed(hwnd))
         {
             return;
         }
 
-        var monitorInfo = GetMonitorInfoForWindow(hwnd);
+        var position = Marshal.PtrToStructure<WindowPosition>(windowPosition);
+        var bounds = new NativeRect(position.X, position.Y, position.X + position.Width, position.Y + position.Height);
+        // The off-screen minimize position can arrive before Windows sets the iconic style.
+        var proposed = (position.Flags & SwpNoMove) == 0 && position.Width > 0 && position.Height > 0 ? MonitorFromRect(ref bounds, MonitorDefaultToNull) : 0;
+        var visible = (position.Flags & SwpNoMove) != 0 || proposed != 0;
+        if (!ShouldEnforceMaximizedWorkArea(IsIconic(hwnd), IsZoomed(hwnd), position.Flags, visible))
+        {
+            return;
+        }
+
+        var monitorInfo = GetMonitorInfoForWindow(hwnd, windowMonitor, proposed);
         if (monitorInfo.Work.Right <= monitorInfo.Work.Left || monitorInfo.Work.Bottom <= monitorInfo.Work.Top)
         {
             return;
         }
 
-        var position = Marshal.PtrToStructure<WindowPosition>(windowPosition);
         position.X = monitorInfo.Work.Left;
         position.Y = monitorInfo.Work.Top;
         position.Width = monitorInfo.Work.Right - monitorInfo.Work.Left;
@@ -151,11 +205,34 @@ internal static class NativeWindowChrome
         Marshal.StructureToPtr(position, windowPosition, false);
     }
 
-    private static MonitorInfo GetMonitorInfoForWindow(nint hwnd)
+    internal static bool ShouldEnforceMaximizedWorkArea(bool minimized, bool maximized, uint flags, bool visible)
+        => !minimized && maximized && (flags & (SwpNoMove | SwpNoSize)) != (SwpNoMove | SwpNoSize) && visible;
+
+    private static nint VisibleMonitor(nint hwnd)
+        => GetWindowRect(hwnd, out var bounds) ? MonitorFromRect(ref bounds, MonitorDefaultToNull) : 0;
+
+    private static nint RestoredMonitor(nint hwnd)
     {
-        var monitor = MonitorFromWindow(hwnd, 2);
+        var placement = new WindowPlacement { Length = Marshal.SizeOf<WindowPlacement>() };
+        return GetWindowPlacement(hwnd, ref placement) ? MonitorFromRect(ref placement.NormalPosition, MonitorDefaultToNull) : 0;
+    }
+
+    private static MonitorInfo GetMonitorInfoForWindow(nint hwnd, WindowMonitor? windowMonitor = null, nint proposed = 0)
+    {
+        var monitor = windowMonitor?.Find(hwnd, proposed) ?? 0;
+        if (monitor == 0)
+        {
+            monitor = MonitorFromWindow(hwnd, MonitorDefaultToNearest);
+        }
+
         var info = new MonitorInfo { Size = Marshal.SizeOf<MonitorInfo>() };
-        return GetMonitorInfo(monitor, ref info) ? info : new MonitorInfo
+        if (monitor != 0 && GetMonitorInfo(monitor, ref info))
+        {
+            return info;
+        }
+
+        monitor = MonitorFromWindow(hwnd, MonitorDefaultToNearest);
+        return monitor != 0 && GetMonitorInfo(monitor, ref info) ? info : new MonitorInfo
         {
             Monitor = new NativeRect(),
             Work = new NativeRect()
@@ -266,6 +343,17 @@ internal static class NativeWindowChrome
     }
 
     [StructLayout(LayoutKind.Sequential)]
+    private struct WindowPlacement
+    {
+        public int Length;
+        public int Flags;
+        public int ShowCommand;
+        public NativePoint MinPosition;
+        public NativePoint MaxPosition;
+        public NativeRect NormalPosition;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
     private struct DwmMargins
     {
         public DwmMargins(int value)
@@ -298,7 +386,13 @@ internal static class NativeWindowChrome
     private static extern bool IsZoomed(nint hwnd);
 
     [DllImport("user32.dll")]
+    private static extern bool IsIconic(nint hwnd);
+
+    [DllImport("user32.dll")]
     private static extern bool GetWindowRect(nint hwnd, out NativeRect rect);
+
+    [DllImport("user32.dll", EntryPoint = "GetWindowPlacement")]
+    private static extern bool GetWindowPlacement(nint hwnd, ref WindowPlacement placement);
 
     [DllImport("user32.dll")]
     private static extern int GetSystemMetrics(int index);
@@ -308,6 +402,9 @@ internal static class NativeWindowChrome
 
     [DllImport("user32.dll")]
     private static extern nint MonitorFromWindow(nint window, int flags);
+
+    [DllImport("user32.dll")]
+    private static extern nint MonitorFromRect(ref NativeRect rect, int flags);
 
     [DllImport("user32.dll", EntryPoint = "GetMonitorInfoW")]
     private static extern bool GetMonitorInfo(nint monitor, ref MonitorInfo info);

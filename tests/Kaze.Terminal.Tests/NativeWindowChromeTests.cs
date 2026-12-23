@@ -1,0 +1,199 @@
+namespace Kaze.Terminal.Tests;
+
+using System.Runtime.InteropServices;
+using Silk.NET.Maths;
+using Silk.NET.Windowing;
+using Silk.NET.Windowing.Glfw;
+
+public sealed class NativeWindowChromeTests
+{
+    [Fact]
+    public void MaximizedBoundsUseTheWorkAreaRelativeToItsOwnMonitor()
+    {
+        var primary = new NativeWindowChrome.NativeRect(0, 0, 1920, 1080);
+        var left = new NativeWindowChrome.NativeRect(-2560, 0, 0, 1440);
+        var right = new NativeWindowChrome.NativeRect(1920, 100, 4480, 1540);
+        var primaryWork = new NativeWindowChrome.NativeRect(0, 0, 1920, 1040);
+        var leftWork = new NativeWindowChrome.NativeRect(-2560, 48, 0, 1440);
+        var rightWork = new NativeWindowChrome.NativeRect(1920, 100, 4480, 1500);
+
+        AssertBounds(primary, primaryWork, 0, 0, 1920, 1040);
+        AssertBounds(left, leftWork, 0, 48, 2560, 1392);
+        AssertBounds(right, rightWork, 0, 0, 2560, 1400);
+    }
+
+    [Fact]
+    public void MinimizedWindowKeepsItsMaximizedMonitorInsteadOfTheNearestOffscreenMonitor()
+    {
+        const nint primary = 1;
+        const nint left = 2;
+        const nint restored = 3;
+        Assert.Equal(primary, NativeWindowChrome.WindowMonitor.SelectMonitor(primary, 0, 0, false));
+        Assert.Equal(primary, NativeWindowChrome.WindowMonitor.SelectMonitor(primary, primary, 0, false));
+        Assert.Equal(primary, NativeWindowChrome.WindowMonitor.SelectMonitor(left, primary, restored, true));
+        Assert.Equal(primary, NativeWindowChrome.WindowMonitor.SelectMonitor(0, primary, restored, true));
+        Assert.Equal(primary, NativeWindowChrome.WindowMonitor.SelectMonitor(0, primary, 0, false));
+        Assert.Equal(restored, NativeWindowChrome.WindowMonitor.SelectMonitor(left, 0, restored, true));
+        Assert.Equal(left, NativeWindowChrome.WindowMonitor.SelectMonitor(left, 0, 0, true));
+        Assert.Equal(left, NativeWindowChrome.WindowMonitor.SelectMonitor(left, primary, 0, false));
+        Assert.Equal(left, NativeWindowChrome.WindowMonitor.SelectMonitor(primary, primary, 0, false, left));
+        Assert.Equal(primary, NativeWindowChrome.WindowMonitor.SelectMonitor(primary, primary, 0, true, left));
+        Assert.Equal(primary, NativeWindowChrome.WindowMonitor.SelectMonitor(0, primary, 0, false, left));
+    }
+
+    [Fact]
+    public void PositionChangesDoNotForceTheWorkAreaWhileMinimizedOrOffscreen()
+    {
+        const uint noMove = 0x0002;
+        const uint noSize = 0x0001;
+        const uint frameChanged = 0x0020;
+        Assert.True(NativeWindowChrome.ShouldEnforceMaximizedWorkArea(false, true, frameChanged, true));
+        Assert.True(NativeWindowChrome.ShouldEnforceMaximizedWorkArea(false, true, noMove, true));
+        Assert.True(NativeWindowChrome.ShouldEnforceMaximizedWorkArea(false, true, noSize, true));
+        Assert.False(NativeWindowChrome.ShouldEnforceMaximizedWorkArea(true, true, frameChanged, true));
+        Assert.False(NativeWindowChrome.ShouldEnforceMaximizedWorkArea(true, true, frameChanged, false));
+        Assert.False(NativeWindowChrome.ShouldEnforceMaximizedWorkArea(false, false, frameChanged, true));
+        Assert.False(NativeWindowChrome.ShouldEnforceMaximizedWorkArea(false, true, noMove | noSize, true));
+        Assert.False(NativeWindowChrome.ShouldEnforceMaximizedWorkArea(false, true, frameChanged, false));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void WindowsTaskbarRestoreReturnsAMaximizedWindowToItsOriginalMonitor(bool glfw)
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        var monitors = new List<(nint Handle, NativeWindowChrome.NativeRect Work, bool Primary)>();
+        MonitorCallback callback = (handle, _, _, _) =>
+        {
+            var info = new MonitorInfo { Size = Marshal.SizeOf<MonitorInfo>() };
+            if (GetMonitorInfo(handle, ref info))
+            {
+                monitors.Add((handle, info.Work, (info.Flags & 1) != 0));
+            }
+            return true;
+        };
+        if (!EnumDisplayMonitors(0, 0, callback, 0) || monitors.Count == 0)
+        {
+            return;
+        }
+
+        IWindow? window = null;
+        nint hwnd;
+        if (glfw)
+        {
+            GlfwWindowing.RegisterPlatform();
+            window = Window.Create(WindowOptions.Default with
+            {
+                Title = "Kazeterm window chrome test", Size = new Vector2D<int>(500, 400), API = GraphicsAPI.None,
+                WindowBorder = WindowBorder.Resizable, IsVisible = false
+            });
+            window.Initialize();
+            hwnd = window.Native?.Win32.GetValueOrDefault().Hwnd ?? 0;
+        }
+        else
+        {
+            hwnd = CreateWindowEx(0, "STATIC", "Kazeterm window chrome test", 0x00CF0000, 0, 0, 500, 400, 0, 0, 0, 0);
+        }
+
+        Assert.NotEqual(0, hwnd);
+        try
+        {
+            using var hook = WindowsInputMethod.TryCreate(hwnd, true);
+            Assert.NotNull(hook);
+            NativeWindowChrome.HideSystemCaption(hwnd);
+            _ = ShowWindow(hwnd, 4);
+            foreach (var monitor in monitors.OrderByDescending(value => value.Primary))
+            {
+                var work = monitor.Work;
+                var x = work.Left + 80;
+                var y = work.Top + 80;
+                Assert.True(SetWindowPos(hwnd, 0, x, y, 500, 400, 0x0014));
+                NativeWindowChrome.ToggleMaximize(hwnd);
+                Assert.True(IsZoomed(hwnd));
+                AssertMonitor(hwnd, monitor.Handle, work);
+
+                NativeWindowChrome.Minimize(hwnd);
+                Assert.True(IsIconic(hwnd));
+                _ = ShowWindow(hwnd, 9);
+                Assert.False(IsIconic(hwnd));
+                Assert.True(IsZoomed(hwnd));
+                AssertMonitor(hwnd, monitor.Handle, work);
+
+                NativeWindowChrome.ToggleMaximize(hwnd);
+                Assert.False(IsZoomed(hwnd));
+            }
+        }
+        finally
+        {
+            if (window is not null)
+            {
+                window.Dispose();
+            }
+            else
+            {
+                _ = DestroyWindow(hwnd);
+            }
+        }
+        GC.KeepAlive(callback);
+    }
+
+    private static void AssertBounds(NativeWindowChrome.NativeRect monitor, NativeWindowChrome.NativeRect work, int x, int y, int width, int height)
+    {
+        var (position, size) = NativeWindowChrome.MaximizeBounds(monitor, work);
+        Assert.Equal((x, y), (position.X, position.Y));
+        Assert.Equal((width, height), (size.X, size.Y));
+    }
+
+    private static void AssertMonitor(nint hwnd, nint monitor, NativeWindowChrome.NativeRect work)
+    {
+        Assert.Equal(monitor, MonitorFromWindow(hwnd, 2));
+        Assert.True(GetWindowRect(hwnd, out var bounds));
+        Assert.Equal((work.Left, work.Top, work.Right, work.Bottom), (bounds.Left, bounds.Top, bounds.Right, bounds.Bottom));
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct MonitorInfo
+    {
+        public int Size;
+        public NativeWindowChrome.NativeRect Monitor;
+        public NativeWindowChrome.NativeRect Work;
+        public int Flags;
+    }
+
+    private delegate bool MonitorCallback(nint monitor, nint dc, nint rect, nint data);
+
+    [DllImport("user32.dll", EntryPoint = "CreateWindowExW", CharSet = CharSet.Unicode)]
+    private static extern nint CreateWindowEx(uint extendedStyle, string className, string title, uint style, int x, int y, int width, int height, nint parent, nint menu, nint instance, nint parameter);
+
+    [DllImport("user32.dll")]
+    private static extern bool DestroyWindow(nint hwnd);
+
+    [DllImport("user32.dll")]
+    private static extern bool ShowWindow(nint hwnd, int command);
+
+    [DllImport("user32.dll")]
+    private static extern bool SetWindowPos(nint hwnd, nint insertAfter, int x, int y, int width, int height, uint flags);
+
+    [DllImport("user32.dll")]
+    private static extern bool IsZoomed(nint hwnd);
+
+    [DllImport("user32.dll")]
+    private static extern bool IsIconic(nint hwnd);
+
+    [DllImport("user32.dll")]
+    private static extern bool GetWindowRect(nint hwnd, out NativeWindowChrome.NativeRect rect);
+
+    [DllImport("user32.dll")]
+    private static extern nint MonitorFromWindow(nint hwnd, int flags);
+
+    [DllImport("user32.dll", EntryPoint = "GetMonitorInfoW")]
+    private static extern bool GetMonitorInfo(nint monitor, ref MonitorInfo info);
+
+    [DllImport("user32.dll")]
+    private static extern bool EnumDisplayMonitors(nint dc, nint clip, MonitorCallback callback, nint data);
+}

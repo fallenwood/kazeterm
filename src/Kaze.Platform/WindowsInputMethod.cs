@@ -9,6 +9,7 @@ internal sealed class WindowsInputMethod : IDisposable
     private const uint WmImeEndComposition = 0x010E;
     private const uint WmGetMinMaxInfo = 0x0024;
     private const uint WmWindowPosChanging = 0x0046;
+    private const uint WmWindowPosChanged = 0x0047;
     private const uint WmNcHitTest = 0x0084;
     private const uint CompositionFormPoint = 0x0002;
     private const uint CandidateFormPosition = 0x0002;
@@ -17,6 +18,7 @@ internal sealed class WindowsInputMethod : IDisposable
     private readonly nint originalWindowProcedure;
     private readonly WindowProcedure windowProcedure;
     private readonly bool useEntireClientArea;
+    private readonly NativeWindowChrome.WindowMonitor windowMonitor = new();
     private Point caretPosition;
     private bool hasCaretPosition;
     private bool disposed;
@@ -82,11 +84,15 @@ internal sealed class WindowsInputMethod : IDisposable
         var result = CallWindowProc(this.originalWindowProcedure, handle, message, word, line);
         if (message == WmGetMinMaxInfo)
         {
-            NativeWindowChrome.ApplyMaximizedBounds(handle, line);
+            NativeWindowChrome.ApplyMaximizedBounds(handle, line, this.windowMonitor);
         }
         else if (message == WmWindowPosChanging)
         {
-            NativeWindowChrome.EnforceMaximizedWorkArea(handle, line);
+            NativeWindowChrome.EnforceMaximizedWorkArea(handle, line, this.windowMonitor);
+        }
+        else if (message == WmWindowPosChanged)
+        {
+            this.windowMonitor.PositionChanged(handle);
         }
 
         if (message == WmImeEndComposition)
