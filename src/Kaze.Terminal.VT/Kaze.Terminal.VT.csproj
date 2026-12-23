@@ -1,0 +1,37 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <IsAotCompatible>true</IsAotCompatible>
+    <PackageId>Kaze.Terminal.VT</PackageId>
+    <Description>Cross-platform terminal emulation and pseudo-terminal sessions for Kazeterm and other .NET hosts.</Description>
+    <Version>0.1.0</Version>
+    <PackageLicenseExpression>BSD-3-Clause</PackageLicenseExpression>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+  </PropertyGroup>
+  <PropertyGroup>
+    <ConPtyRuntimeIdentifier>$(NETCoreSdkRuntimeIdentifier)</ConPtyRuntimeIdentifier>
+    <ConPtyRuntimeIdentifier Condition="'$(RuntimeIdentifier)' != ''">$(RuntimeIdentifier)</ConPtyRuntimeIdentifier>
+  </PropertyGroup>
+  <ItemGroup>
+    <None Include="README.md" Pack="true" PackagePath="/" />
+    <None Include="../../LICENSE" Link="LICENSE" Pack="true" PackagePath="/" />
+    <EmbeddedResource Update="TerminalStrings.resx" LogicalName="Kaze.Terminal.VT.TerminalStrings.resources" />
+    <PackageReference Include="Microsoft.Windows.Console.ConPTY" GeneratePathProperty="true" />
+    <PackageReference Include="Tomlyn" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(ConPtyRuntimeIdentifier)' == 'win-x64'">
+    <None Include="$(PkgMicrosoft_Windows_Console_ConPTY)\runtimes\win-x64\native\conpty.dll" Link="runtimes\win-x64\native\conpty.dll" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <None Include="$(PkgMicrosoft_Windows_Console_ConPTY)\build\native\runtimes\x64\OpenConsole.exe" Link="runtimes\win-x64\native\OpenConsole.exe" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(ConPtyRuntimeIdentifier)' == 'win-arm64'">
+    <None Include="$(PkgMicrosoft_Windows_Console_ConPTY)\runtimes\win-arm64\native\conpty.dll" Link="runtimes\win-arm64\native\conpty.dll" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <None Include="$(PkgMicrosoft_Windows_Console_ConPTY)\build\native\runtimes\arm64\OpenConsole.exe" Link="runtimes\win-arm64\native\OpenConsole.exe" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(ConPtyRuntimeIdentifier)' == 'win-x86'">
+    <None Include="$(PkgMicrosoft_Windows_Console_ConPTY)\runtimes\win-x86\native\conpty.dll" Link="runtimes\win-x86\native\conpty.dll" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <None Include="$(PkgMicrosoft_Windows_Console_ConPTY)\build\native\runtimes\x86\OpenConsole.exe" Link="runtimes\win-x86\native\OpenConsole.exe" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

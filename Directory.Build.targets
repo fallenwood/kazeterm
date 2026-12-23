@@ -1,0 +1,69 @@
+<Project>
+  <!-- The SDK does not pass RuntimeIdentifier to project references; ConPTY needs the selected architecture. -->
+  <PropertyGroup>
+    <ConPtyReferenceRuntime>$(ConPtyRuntimeIdentifier)</ConPtyReferenceRuntime>
+    <ConPtyReferenceRuntime Condition="'$(RuntimeIdentifier)' != ''">$(RuntimeIdentifier)</ConPtyReferenceRuntime>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(ConPtyReferenceRuntime)' != ''">
+    <ProjectReference Update="@(ProjectReference)" AdditionalProperties="ConPtyRuntimeIdentifier=$(ConPtyReferenceRuntime);%(ProjectReference.AdditionalProperties)" />
+  </ItemGroup>
+
+  <!-- The SDK adds transitive references after evaluation; they must receive the same global properties as direct references. -->
+  <Target Name="SetConPtyRuntimeForTransitiveProjectReferences" AfterTargets="IncludeTransitiveProjectReferences"
+          Condition="'$(ConPtyReferenceRuntime)' != ''">
+    <ItemGroup>
+      <ProjectReference Update="@(ProjectReference)"
+          Condition="!$([System.String]::Copy('%(ProjectReference.AdditionalProperties)').Contains('ConPtyRuntimeIdentifier='))"
+          AdditionalProperties="ConPtyRuntimeIdentifier=$(ConPtyReferenceRuntime);%(ProjectReference.AdditionalProperties)" />
+    </ItemGroup>
+  </Target>
+
+  <PropertyGroup Condition="'$(MSBuildProjectName)' == 'Kaze.Terminal'">
+    <PublishNativeRuntime>$(NETCoreSdkRuntimeIdentifier)</PublishNativeRuntime>
+    <PublishNativeRuntime Condition="'$(RuntimeIdentifier)' != ''">$(RuntimeIdentifier)</PublishNativeRuntime>
+    <PublishNativePlatform Condition="$([System.String]::Copy('$(PublishNativeRuntime)').StartsWith('win'))">win</PublishNativePlatform>
+    <PublishNativePlatform Condition="$([System.String]::Copy('$(PublishNativeRuntime)').StartsWith('linux'))">linux</PublishNativePlatform>
+    <PublishNativePlatform Condition="$([System.String]::Copy('$(PublishNativeRuntime)').StartsWith('osx'))">osx</PublishNativePlatform>
+    <PublishNativeFallbacks>any</PublishNativeFallbacks>
+    <PublishNativeFallbacks Condition="'$(PublishNativePlatform)' != ''">$(PublishNativeFallbacks)|$(PublishNativePlatform)</PublishNativeFallbacks>
+    <PublishNativeFallbacks Condition="'$(PublishNativePlatform)' == 'linux' Or '$(PublishNativePlatform)' == 'osx'">$(PublishNativeFallbacks)|unix</PublishNativeFallbacks>
+  </PropertyGroup>
+
+  <!-- Framework-dependent publishing without a RID otherwise copies native assets for every platform. -->
+  <Target Name="FilterPublishRuntimes" AfterTargets="ComputeFilesToPublish" BeforeTargets="CopyFilesToPublishDirectory"
+          Condition="'$(MSBuildProjectName)' == 'Kaze.Terminal' And '$(RuntimeIdentifier)' == '' And '$(NETCoreSdkRuntimeIdentifier)' != ''">
+    <ItemGroup>
+      <PublishRuntimeFile Include="@(ResolvedFileToPublish)" Condition="'%(ResolvedFileToPublish.RelativePath)' != ''">
+        <RuntimePath>$([System.String]::Copy('%(ResolvedFileToPublish.RelativePath)').Replace('\', '/'))</RuntimePath>
+      </PublishRuntimeFile>
+      <StalePublishRuntimeFile Include="@(PublishRuntimeFile)"
+          Condition="$([System.Text.RegularExpressions.Regex]::IsMatch('%(PublishRuntimeFile.RuntimePath)', '^runtimes/[^/]+/')) And
+                     $([System.Text.RegularExpressions.Regex]::IsMatch('%(PublishRuntimeFile.RuntimePath)', '^runtimes/($(PublishNativeRuntime)|$(PublishNativeFallbacks))/')) == 'false'" />
+      <ResolvedFileToPublish Remove="@(StalePublishRuntimeFile)" />
+    </ItemGroup>
+  </Target>
+
+  <Target Name="RemoveStalePublishRuntimes" AfterTargets="CopyFilesToPublishDirectory"
+          Condition="'$(MSBuildProjectName)' == 'Kaze.Terminal' And '$(PublishNativeRuntime)' != ''">
+    <ItemGroup>
+      <PublishPackageRuntimeFile Include="$(PublishDir)runtimes/**/native/conpty.dll;$(PublishDir)runtimes/**/native/OpenConsole.exe;$(PublishDir)runtimes/**/native/glfw3.dll;$(PublishDir)runtimes/**/native/libglfw.*;$(PublishDir)runtimes/**/native/libHarfBuzzSharp.*;$(PublishDir)runtimes/**/native/libSkiaSharp.*;$(PublishDir)runtimes/**/native/wgpu_native.dll;$(PublishDir)runtimes/**/native/libwgpu_native.*" />
+      <PublishPackageRuntimeFile Update="@(PublishPackageRuntimeFile)">
+        <NativeDirectory>$([System.IO.Path]::GetDirectoryName('%(PublishPackageRuntimeFile.FullPath)'))</NativeDirectory>
+        <RuntimeDirectory>$([System.IO.Path]::GetDirectoryName($([System.IO.Path]::GetDirectoryName('%(PublishPackageRuntimeFile.FullPath)'))))</RuntimeDirectory>
+      </PublishPackageRuntimeFile>
+      <PublishPackageRuntimeFile Update="@(PublishPackageRuntimeFile)">
+        <RuntimeFolder>$([System.IO.Path]::GetFileName('%(PublishPackageRuntimeFile.RuntimeDirectory)'))</RuntimeFolder>
+      </PublishPackageRuntimeFile>
+      <StalePackageRuntimeFile Include="@(PublishPackageRuntimeFile)"
+          Condition="'%(PublishPackageRuntimeFile.RuntimeFolder)' != '' And
+                     $([System.Text.RegularExpressions.Regex]::IsMatch('%(PublishPackageRuntimeFile.RuntimeFolder)', '^($(PublishNativeRuntime)|$(PublishNativeFallbacks))$')) == 'false'" />
+      <StalePackageNativeDirectory Include="@(StalePackageRuntimeFile->'%(NativeDirectory)'->Distinct())" />
+      <StalePackageRuntimeDirectory Include="@(StalePackageRuntimeFile->'%(RuntimeDirectory)'->Distinct())" />
+    </ItemGroup>
+    <Delete Files="@(StalePackageRuntimeFile)" Condition="Exists('%(StalePackageRuntimeFile.Identity)')" />
+    <RemoveDir Directories="@(StalePackageNativeDirectory)"
+        Condition="Exists('%(StalePackageNativeDirectory.Identity)') And $([System.IO.Directory]::GetFiles('%(StalePackageNativeDirectory.Identity)').Length) == 0 And $([System.IO.Directory]::GetDirectories('%(StalePackageNativeDirectory.Identity)').Length) == 0" />
+    <RemoveDir Directories="@(StalePackageRuntimeDirectory)"
+        Condition="Exists('%(StalePackageRuntimeDirectory.Identity)') And $([System.IO.Directory]::GetFiles('%(StalePackageRuntimeDirectory.Identity)').Length) == 0 And $([System.IO.Directory]::GetDirectories('%(StalePackageRuntimeDirectory.Identity)').Length) == 0" />
+  </Target>
+</Project>

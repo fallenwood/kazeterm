@@ -1,0 +1,118 @@
+namespace Kaze.Terminal.Tests;
+
+using Silk.NET.WebGPU;
+using Silk.NET.Windowing.Glfw;
+using Kaze.Rendering;
+using Kaze.Terminal.VT;
+
+public sealed class TerminalBackendTests
+{
+    [Fact]
+    public void KazeEnvironmentNamesWinOverLegacyNames()
+    {
+        var canonical = "KAZE_RENAME_TEST_" + Guid.NewGuid().ToString("N");
+        var legacy = "SILKY_RENAME_TEST_" + Guid.NewGuid().ToString("N");
+        try
+        {
+            Environment.SetEnvironmentVariable(legacy, "legacy");
+            Assert.Equal("legacy", KazeEnvironment.Read(canonical, legacy));
+            Environment.SetEnvironmentVariable(canonical, "canonical");
+            Assert.Equal("canonical", KazeEnvironment.Read(canonical, legacy));
+            Environment.SetEnvironmentVariable(canonical, "");
+            Assert.Equal("legacy", KazeEnvironment.Read(canonical, legacy));
+            Environment.SetEnvironmentVariable(legacy, null);
+            Assert.Null(KazeEnvironment.Read(canonical, legacy));
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable(canonical, null);
+            Environment.SetEnvironmentVariable(legacy, null);
+        }
+    }
+
+    [Theory]
+    [InlineData(null, true, true)]
+    [InlineData("", true, true)]
+    [InlineData("d3d12", true, true)]
+    [InlineData("directx12", true, true)]
+    [InlineData("Direct3D12", true, true)]
+    [InlineData("WGpu", true, false)]
+    [InlineData(null, false, false)]
+    [InlineData("", false, false)]
+    [InlineData("wgpu", false, false)]
+    public void BackendDefaultsAndNamesAreConsistentAcrossHosts(string? value, bool windows, bool direct)
+    {
+        Assert.Equal(direct ? GraphicsBackend.D3D12 : GraphicsBackend.Wgpu, GraphicsBackendOptions.Resolve(value, windows));
+    }
+
+    [Theory]
+    [InlineData("d3d12", false)]
+    [InlineData("directx12", false)]
+    [InlineData("direct3d12", false)]
+    [InlineData("unknown", false)]
+    [InlineData("unknown", true)]
+    public void UnsupportedOrUnknownBackendsAreRejected(string value, bool windows)
+    {
+        Assert.Throws<ArgumentException>(() => GraphicsBackendOptions.Resolve(value, windows));
+    }
+
+    [Fact]
+    public void StandaloneBackendArgumentOverridesTheEnvironment()
+    {
+        Assert.Equal(GraphicsBackend.Wgpu, new LaunchOptions().ResolveBackend("wgpu", true));
+        Assert.Equal(GraphicsBackend.D3D12, new LaunchOptions { Backend = "directx12" }.ResolveBackend("wgpu", true));
+        Assert.Equal(GraphicsBackend.Wgpu, new LaunchOptions { Backend = "wgpu" }.ResolveBackend("directx12", true));
+        Assert.Equal(GraphicsBackend.Wgpu, new LaunchOptions().ResolveBackend(null, false));
+        Assert.Throws<ArgumentException>(() => new LaunchOptions().ResolveBackend("directx12", false));
+    }
+
+    [Fact]
+    public void StandaloneApplicationUsesTheExplicitBackendAndRejectsInvalidValues()
+    {
+        GlfwWindowing.RegisterPlatform();
+        using var application = new Application(new LaunchOptions { Backend = "wgpu", Restore = false }, configuration: new TerminalConfiguration());
+        Assert.Equal(GraphicsBackend.Wgpu, application.graphicsBackend);
+        if (OperatingSystem.IsWindows())
+        {
+            using var direct = new Application(new LaunchOptions { Backend = "directx12", Restore = false }, configuration: new TerminalConfiguration());
+            Assert.Equal(GraphicsBackend.D3D12, direct.graphicsBackend);
+        }
+        Assert.Throws<ArgumentException>(() => new Application(new LaunchOptions { Backend = "invalid", Restore = false }, configuration: new TerminalConfiguration()));
+    }
+
+    [Theory]
+    [InlineData(TextureFormat.Bgra8UnormSrgb, TextureFormat.Bgra8Unorm)]
+    [InlineData(TextureFormat.Rgba8UnormSrgb, TextureFormat.Rgba8Unorm)]
+    public void WgpuPrefersTheMatchingUnormFormatToPreserveSkiaColors(TextureFormat preferred, TextureFormat unorm)
+    {
+        Assert.Equal(unorm, WgpuSurfaceColor.SelectFormat(preferred, [preferred, unorm]));
+        Assert.Equal(unorm, WgpuSurfaceColor.SelectFormat(preferred, [unorm, preferred]));
+        Assert.Equal(preferred, WgpuSurfaceColor.SelectFormat(preferred, [preferred]));
+        Assert.Equal(preferred, WgpuSurfaceColor.SelectFormat(preferred, []));
+    }
+
+    [Fact]
+    public void WgpuDoesNotChangeAUnormPreferenceOrSwitchChannelOrder()
+    {
+        Assert.Equal(TextureFormat.Bgra8Unorm, WgpuSurfaceColor.SelectFormat(TextureFormat.Bgra8Unorm, [TextureFormat.Rgba8Unorm, TextureFormat.Bgra8UnormSrgb]));
+        Assert.Equal(TextureFormat.Rgba8Unorm, WgpuSurfaceColor.SelectFormat(TextureFormat.Rgba8Unorm, [TextureFormat.Bgra8Unorm]));
+        Assert.Equal(TextureFormat.Bgra8UnormSrgb, WgpuSurfaceColor.SelectFormat(TextureFormat.Bgra8UnormSrgb, [TextureFormat.Rgba8Unorm]));
+        Assert.Equal(TextureFormat.Rgba8UnormSrgb, WgpuSurfaceColor.SelectFormat(TextureFormat.Rgba8UnormSrgb, [TextureFormat.Bgra8Unorm]));
+    }
+
+    [Theory]
+    [InlineData(TextureFormat.Bgra8Unorm, false)]
+    [InlineData(TextureFormat.Rgba8Unorm, false)]
+    [InlineData(TextureFormat.Bgra8UnormSrgb, true)]
+    [InlineData(TextureFormat.Rgba8UnormSrgb, true)]
+    public void WgpuDecodesSkiaColorsOnlyWhenTheSurfaceEncodesSrgb(TextureFormat format, bool srgb)
+    {
+        Assert.Equal(srgb, WgpuSurfaceColor.IsSrgb(format));
+        var shader = WgpuSurfaceRenderer.ShaderFor(format);
+        Assert.Equal(srgb, shader.Contains("return vec4f(srgb_to_linear(color.rgb), color.a);", StringComparison.Ordinal));
+        Assert.Equal(!srgb, shader.Contains("return color;", StringComparison.Ordinal));
+        Assert.Contains("rgb <= vec3f(0.04045)", shader, StringComparison.Ordinal);
+        Assert.Contains("rgb / 12.92", shader, StringComparison.Ordinal);
+        Assert.Contains("pow((rgb + vec3f(0.055)) / 1.055, vec3f(2.4))", shader, StringComparison.Ordinal);
+    }
+}

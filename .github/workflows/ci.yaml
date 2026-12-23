@@ -9,28 +9,26 @@ env:
   KAZETERM_RELEASE_TAG: ${{ github.ref_type == 'tag' && github.ref_name || 'wip' }}
   KAZETERM_PACKAGE_TAG: ${{ github.ref_name }}
 
+permissions:
+  contents: read
+
 jobs:
   build-release:
-    name: Build ${{ matrix.target }} on ${{ matrix.os }}
+    name: Build ${{ matrix.runtime }} on ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
     strategy:
       matrix:
         include:
           - os: ubuntu-latest
-            arch: X64
-            target: x86_64-unknown-linux-gnu
+            runtime: linux-x64
           - os: ubuntu-24.04-arm
-            arch: ARM64
-            target: aarch64-unknown-linux-gnu
+            runtime: linux-arm64
+          - os: windows-latest
+            runtime: win-x64
           - os: windows-11-arm
-            arch: ARM64
-            target: aarch64-pc-windows-msvc
-          - os: windows-11-arm
-            arch: X64
-            target: x86_64-pc-windows-msvc
+            runtime: win-arm64
           - os: macos-latest
-            arch: ARM64
-            target: aarch64-apple-darwin
+            runtime: osx-arm64
     permissions:
       contents: write
     steps:
@@ -38,34 +36,19 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Set rust vesrion
-        run: rustup override set 1.97.0
-
-      - name: Add Rust target
-        run: rustup target add ${{ matrix.target }}
-
-      - name: Cache
-        uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae # zizmor: ignore[cache-poisoning] v5.0.5
+      - uses: actions/setup-dotnet@v5
         with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            target
-          key: ${{ runner.os }}-${{ matrix.target }}-cargo-${{ hashFiles('**/Cargo.lock') }}
+          dotnet-version: 11.0.x
 
-      - name: Setup
+      - name: Setup Linux build dependencies
         if: runner.os == 'Linux'
         run: |
-          sudo apt-get update -y && sudo apt install -y \
-            clang \
-            llvm \
-            libfontconfig-dev \
-            libxcb1-dev \
-            libxkbcommon-dev \
-            libxkbcommon-x11-dev \
-            zstd
+          sudo apt-get update -y && sudo apt-get install -y \
+            clang zlib1g-dev libfontconfig1-dev libgl1-mesa-dev \
+            libx11-dev libxcursor-dev libxi-dev libxinerama-dev libxrandr-dev \
+            libwayland-dev libxkbcommon-dev
 
-      - name: Test workspace boundary checker
+      - name: Test workspace and packaging scripts
         shell: pwsh
         run: ./scripts/test-workspace.ps1
 
@@ -73,74 +56,36 @@ jobs:
         shell: pwsh
         run: ./scripts/check-workspace.ps1
 
+      - name: Restore
+        run: dotnet restore Kazeterm.slnx
+
       - name: Build
-        run: cargo build --target ${{ matrix.target }} --workspace --profile=release-fast
+        run: dotnet build Kazeterm.slnx --no-restore -c Release
 
-      - name: Install cargo-llvm-cov
-        if: runner.os != 'Windows'
-        run: cargo install cargo-llvm-cov --locked
+      - name: Test
+        run: dotnet test Kazeterm.slnx --no-build -c Release
 
-      - name: Run tests
-        if: runner.os == 'Windows' && matrix.arch == 'X64'
-        run: cargo test --target ${{ matrix.target }} --workspace --all-features
-
-      - name: Run coverage (tests included)
-        if: runner.os != 'Windows'
-        run: |
-          mkdir -p ./coverage
-          cargo llvm-cov --target ${{ matrix.target }} --workspace --all-features --lcov --output-path coverage/lcov.info
+      - name: Coverage
+        if: runner.os == 'Linux' && matrix.runtime == 'linux-x64'
+        run: dotnet test Kazeterm.slnx --no-build -c Release --collect:"XPlat Code Coverage" --results-directory coverage -- DataCollectionRunSettings.DataCollectors.DataCollector.Configuration.Format=cobertura
 
       - name: Upload coverage artifact
+        if: runner.os == 'Linux' && matrix.runtime == 'linux-x64'
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
-        if: runner.os == 'Linux' && runner.arch == 'X64'
         with:
-          name: coverage-lcov
-          path: coverage/lcov.info
+          name: coverage-cobertura
+          path: coverage/**/coverage.cobertura.xml
+
+      - name: Publish NativeAOT
+        run: dotnet publish src/Kaze.Terminal/Kaze.Terminal.csproj -c Release -r ${{ matrix.runtime }} --self-contained true -o artifacts/terminal-${{ matrix.runtime }}
 
       - name: Pack
-        if: runner.os == 'Windows'
         shell: pwsh
-        run: |
-          mkdir ./dists
-          mv target\${{ matrix.target }}\release-fast\kazeterm.exe ./kazeterm.exe
-          $variant = "${{ runner.os}}-${{ matrix.arch }}".ToLower()
-          7z a ./dists/kazeterm-$variant-$env:KAZETERM_PACKAGE_TAG.7z ./kazeterm.exe
+        run: ./scripts/package-terminal.ps1 -Runtime ${{ matrix.runtime }} -Tag $env:KAZETERM_PACKAGE_TAG
 
-      - name: Pack
-        if: runner.os == 'Linux'
-        shell: pwsh
-        run: |
-          mkdir -p ./dists
-          $packDir = Join-Path (Resolve-Path .).Path "pack/linux"
-          New-Item -ItemType Directory -Force -Path $packDir | Out-Null
-          $variant = "${{ runner.os}}-${{ matrix.arch }}".ToLower()
-          Copy-Item ./target/${{ matrix.target }}/release-fast/kazeterm $packDir
-          tar --zstd -cf ./dists/kazeterm-$variant-$env:KAZETERM_PACKAGE_TAG.tar.zstd -C $packDir .
-
-      - name: Install cargo-bundle
-        if: runner.os == 'macOS'
-        run: cargo install cargo-bundle --locked
-
-      - name: Bundle macOS DMG
-        if: runner.os == 'macOS'
-        run: cargo bundle --target ${{ matrix.target }} --profile=release-fast --format=osx -p kazeterm
-
-      - name: Pack
-        if: runner.os == 'macOS'
-        shell: pwsh
-        run: |
-          mkdir -p ./dists
-          $binPackDir = Join-Path (Resolve-Path .).Path "pack/macos-bin"
-          New-Item -ItemType Directory -Force -Path $binPackDir | Out-Null
-          $variant = "${{ runner.os}}-${{ matrix.arch }}".ToLower()
-          Copy-Item ./target/${{ matrix.target }}/release-fast/kazeterm $binPackDir
-          tar -czf ./dists/kazeterm-$variant-$env:KAZETERM_PACKAGE_TAG.tar.gz -C $binPackDir .
-          tar -czf ./dists/kazeterm-$variant-$env:KAZETERM_PACKAGE_TAG-dmg.tar.gz -C ./target/${{ matrix.target }}/release-fast/bundle/osx Kazeterm.app
-
-      - name: Upload release asset
-        uses: softprops/action-gh-release@b4309332981a82ec1c5618f44dd2e27cc8bfbfda # zizmor: ignore[superfluous-actions] v3.0.0
+      - name: Upload release assets
+        uses: softprops/action-gh-release@b4309332981a82ec1c5618f44dd2e27cc8bfbfda # v3.0.0
         with:
           tag_name: ${{ env.KAZETERM_RELEASE_TAG }}
           prerelease: ${{ env.KAZETERM_RELEASE_TAG == 'wip' }}
-          files: |
-            ./dists/*
+          files: ./dists/*

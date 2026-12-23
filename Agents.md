@@ -2,89 +2,50 @@
 
 ## Repository
 
-Kazeterm is a Rust 2024, GPUI-based terminal emulator. Keep changes small, preserve cross-platform behavior, and treat source files plus `Cargo.toml` as authoritative when older documentation disagrees.
+Kazeterm is a C# / .NET 11 standalone terminal in the Kaze workspace. Preserve the Kaze project and namespace names. The executable is `kazeterm`. Keep changes focused and preserve cross-platform behavior.
 
-### Workspace layout
+## Workspace layout
 
-- `apps/kazeterm` (`kazeterm`): executable composition root, GPUI windows/components, updater, workspace persistence, and UI-tree reconciliation.
-- `crates/kazeterm-ui-tree`: serializable UI state, actions, reducer, and diffs. High-level UI mutations should flow through `UIAction` and `UITreeStore` when an action already exists.
-- `crates/terminal/view` (`terminal`): GPUI terminal state, input, rendering, search, selection, image storage, scrollbar, and minimap.
-- `crates/terminal/core` (`terminal-kernel`): headless backend/session contracts, PTY process information, OSC protocols, and shared terminal types.
-- `crates/terminal/backends/alacritty` (`terminal-kernel-alacritty`): cross-platform Alacritty session factory.
-- `crates/terminal/backends/vte` (`terminal-kernel-vte`): Linux-only VTE backend; builds an empty crate on other targets.
-- `crates/config`: nested config types, defaults, imports, validation, themes, profiles, keybindings, and migrations.
-- `crates/themeing`: GPUI theme/settings bridge.
-- `crates/kazeterm-event-system`: JSON event protocol and event dispatch.
+- `src/Kaze.Terminal`: native standalone executable, application lifecycle, controllers, and terminal settings.
+- `src/Kaze.Terminal.VT`: headless VT parser, styled buffer, scrollback, shell sessions, PTYs, configuration, and protocols. This project has no GUI or editor dependency.
+- `src/Kaze.Terminal.UI`: shared Skia terminal viewport, rendering, themes, and selection.
+- `src/Kaze.UI.Framework`: signals, components, layout, and embedded Lucide icons.
+- `src/Kaze.Workbench.UI`: generic shell and split-pane components.
+- `src/Kaze.Graphics`: Direct3D 12 and wgpu presentation backends.
+- `src/Kaze.Platform`: native platform integration and input methods.
+- `tests/Kaze.Terminal.Tests`: terminal, UI, and native shell tests.
+- `tests/Kaze.UI.Framework.Tests`: UI reactivity and layout tests.
+- `benchmarks/Kaze.Terminal.Benchmarks`: terminal scrollback benchmarks.
 
 ## Working rules
 
-- Read the full implementation and all callers before changing shared behavior; fix root causes at the common boundary.
-- Reuse existing helpers and patterns. Do not add dependencies or abstractions for a small local change.
-- Write repository scripts and their tests in PowerShell 7 (`pwsh`), not Python.
-- Define internal paths only in root `[workspace.dependencies]`; member manifests inherit them with `workspace = true`.
-- Terminal core/backends must remain independent of GPUI, `config`, `themeing`, and the `terminal` presentation crate. Translate config into `SessionOptions` in the app. Check boundaries with `pwsh -NoProfile -File scripts/check-workspace.ps1`.
-- Do not edit `target/`, generated artifacts, or unrelated code. Change `Cargo.lock` only when dependencies change.
-- Preserve `#[cfg(...)]` boundaries. VTE is selectable only on Linux; Alacritty is the default on every platform.
-- For GPUI work, read `.github/skills/gpui/SKILL.md`, its relevant reference, and `anti-patterns.md`. Use `.github/skills/gpui-element/SKILL.md` only for low-level `Element` work.
-- Prefer `Render`/`RenderOnce`; use `Element` only where layout/prepaint/paint control is required.
-- After GPUI state changes, notify the context when a repaint is needed. Keep `Subscription` and cancellable `Task` handles alive on their owner.
-- Cross-window tab moves must transfer existing terminal entities/PTYs and rebuild window-bound subscriptions; never recreate a running session.
-- When adding persisted config, update the owning config type and `Default`, append a migration step, bump `CURRENT_CONFIG_VERSION`, and add migration coverage. Keep import-overlay behavior intact.
-- Workspace/UI-tree format changes must preserve serde compatibility or explicitly migrate/validate old data.
-
-## Style
-
-- Run `cargo fmt`; formatting is 2 spaces with trailing commas.
-- Follow Rust 2024 syntax and existing module organization.
-- Workspace Clippy denies `dbg_macro`, `todo`, `declare_interior_mutable_const`, and `redundant_clone`.
-- Use `#[cfg(target_os = "...")]` for platform code rather than runtime platform branches.
+- Read the full implementation and its callers before changing shared behavior.
+- Keep the headless VT project independent of Skia, Silk.NET, application configuration UI, and editor projects.
+- Keep project references and dependency direction explicit; run `pwsh -NoProfile -File scripts/check-workspace.ps1` after changing project boundaries.
+- Manage NuGet versions centrally in `Directory.Packages.props`; do not add package versions to individual project files.
+- Keep Windows and Unix code behind platform checks. Windows uses ConPTY; Linux and macOS use native PTYs.
+- Keep `TerminalIds` and wire-format identifiers stable. Put user-facing text in `src/Kaze.Terminal.VT/TerminalStrings.resx` and expose it in `TerminalStrings.cs`.
+- For UI state changes, invalidate rendering when required. Keep `UiRoot` and component ownership clear; use existing components and helpers.
+- The standalone terminal shares the existing Kazeterm TOML settings path. Preserve unknown TOML keys and imported files when changing configuration logic. The standalone TOML section is named `kaze`; `silky` is accepted only as a legacy alias.
+- Keep repository scripts and their tests in PowerShell 7 (`pwsh`). Do not edit generated `bin/`, `obj/`, `artifacts/`, or `coverage/` files.
+- Follow `.editorconfig` and C# file-scoped namespaces. Preserve resource names and embedded icon paths.
 
 ## Build and validation
 
-CI uses Rust 1.97.0. Linux requires Clang/LLVM, XCB, and XKB development packages listed in `README.MD`.
-
-Start with the narrowest useful checks, then run workspace checks for shared changes:
-
-```bash
-cargo fmt --all -- --check
-cargo test --package <crate> <test_name>
-cargo test --workspace
-cargo build --workspace       # All platforms; VTE is target-gated
-cargo build                   # Application and its dependencies
+```powershell
+dotnet restore Kazeterm.slnx
+dotnet build Kazeterm.slnx
+dotnet test Kazeterm.slnx
+dotnet test tests/Kaze.Terminal.Tests/Kaze.Terminal.Tests.csproj --filter FullyQualifiedName~TerminalFeatureTests
 pwsh -NoProfile -File scripts/check-workspace.ps1
+pwsh -NoProfile -File scripts/test-workspace.ps1
 ```
 
-Do not use `release-fast` for normal development or debugging; it is for CI/package builds.
-
-Useful focused suites:
-
-```bash
-cargo test --package kazeterm --bin kazeterm
-cargo test --package config --test default_keybindings
-cargo test --package kazeterm-event-system --test json_event_protocol
-cargo test --package kazeterm-ui-tree
-cargo test --package terminal --test headless_terminal
-cargo test --package terminal --test snapshot_grid
-cargo test --package terminal --test fake_session
-```
-
-For intentional terminal snapshot changes, inspect the diff and use `cargo insta review --workspace`; never accept snapshots blindly.
-
-## Tests
-
-- Put pure logic tests near the implementation with ordinary `#[test]`.
-- Use `#[gpui::test]` only when GPUI/window context is required, and initialize app globals with `crate::test_support::init_test_app`.
-- Terminal/UI integration tests must use the existing fake session factory rather than spawning a real shell or PTY.
-- Follow `.claude/COMPONENT_TEST_RULES.md`: test builders as a group and meaningful branches/state transitions; avoid one test per trivial setter.
-- Add the smallest regression test that fails before a non-trivial fix and passes after it.
+Windows defaults to Direct3D 12; other platforms use wgpu. Publish the standalone application for the target runtime with `dotnet publish src/Kaze.Terminal/Kaze.Terminal.csproj -c Release -r <runtime> --self-contained true -o artifacts/terminal-<runtime>`. NativeAOT on Linux requires Clang and zlib development headers.
 
 ## After modification
 
-1. Summarize the changes in current iteration, save to `memories/<YYYY-mm-dd>-<title>.md`
-
-## Before finishing
-
-1. Review `git diff` for accidental or platform-specific regressions.
-2. Run formatting and the narrow tests for changed crates.
-3. Run `cargo test --workspace` when the change crosses crate boundaries or affects shared behavior.
-4. Report commands actually run and any validation skipped.
+1. Summarize the changes in the current iteration and save them to `memories/<YYYY-mm-dd>-<title>.md`.
+2. Review `git diff` for accidental or platform-specific regressions.
+3. Run the focused tests and script tests for changed areas; run `dotnet test Kazeterm.slnx` when shared behavior changes.
+4. Report commands actually run and validation skipped.

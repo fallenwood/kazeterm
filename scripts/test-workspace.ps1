@@ -1,5 +1,5 @@
 #requires -Version 7.0
-# Dependency-free regression tests; no Pester module installation is required.
+# No Pester or restored NuGet packages are required for these script tests.
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'check-workspace.ps1')
@@ -9,20 +9,59 @@ function Assert-True {
   if (-not $Condition) { throw $Message }
 }
 
-function New-FixturePackages {
-  foreach ($entry in $script:AllowedDependencies.GetEnumerator()) {
-    @{
-      name = $entry.Key
-      manifest_path = $script:FixtureManifest
-      dependencies = @($entry.Value | ForEach-Object { @{ name = $_ } })
-    }
+function Assert-License {
+  param([IO.Compression.ZipArchive]$Zip, [string]$Path)
+  $entry = $Zip.GetEntry($Path)
+  Assert-True ($null -ne $entry) "Missing $Path"
+  $reader = [IO.StreamReader]::new($entry.Open())
+  try {
+    $text = $reader.ReadToEnd()
+    Assert-True ($text.Contains('BSD 3-Clause License')) 'Missing BSD 3-Clause license'
+    Assert-True ($text.Contains('Kazeterm contributors')) 'Missing Kazeterm copyright holder'
+  } finally { $reader.Dispose() }
+}
+
+function Assert-NoDebugSymbols {
+  param([IO.Compression.ZipArchive]$Zip)
+  $symbols = @($Zip.Entries | Where-Object { $_.FullName -match '\.(pdb|dbg|debug|dsym|dwarf|sym)(/|$)' })
+  if ($symbols.Count -ne 0) { throw "Debug symbols were packaged: $($symbols[0].FullName)" }
+}
+
+function New-Fixture {
+  param([string]$Root)
+  $null = New-Item -ItemType Directory -Force -Path $Root
+  $editor = Join-Path $Root 'src/Kaze'
+  if (Test-Path -LiteralPath $editor) { Remove-Item -LiteralPath $editor -Recurse -Force }
+  Set-Content -LiteralPath (Join-Path $Root 'global.json') -Value '{"sdk":{"version":"11.0.100"}}'
+  Set-Content -LiteralPath (Join-Path $Root 'Directory.Packages.props') -Value '<Project><PropertyGroup><ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally></PropertyGroup><ItemGroup><PackageVersion Include="Tomlyn" Version="1.0" /><PackageVersion Include="SkiaSharp" Version="1.0" /></ItemGroup></Project>'
+  $members = @($script:ProjectPaths.Values | ForEach-Object { '<Project Path="' + $_ + '" />' }) -join "`n"
+  Set-Content -LiteralPath (Join-Path $Root 'Kazeterm.slnx') -Value "<Solution>$members</Solution>"
+  foreach ($entry in $script:ProjectPaths.GetEnumerator()) {
+    $name = $entry.Key
+    $file = Join-Path $Root $entry.Value
+    $null = New-Item -ItemType Directory -Force -Path (Split-Path -Parent $file)
+    $references = @($script:AllowedDependencies[$name] | ForEach-Object {
+      $target = Join-Path $Root $script:ProjectPaths[$_]
+      $relative = [IO.Path]::GetRelativePath((Split-Path -Parent $file), $target).Replace('\', '/')
+      '<ProjectReference Include="' + $relative + '" />'
+    }) -join "`n"
+    $package = if ($name -eq 'Kaze.Terminal.VT') { '<PackageReference Include="Tomlyn" />' } else { '' }
+    Set-Content -LiteralPath $file -Value "<Project Sdk=`"Microsoft.NET.Sdk`"><PropertyGroup><TargetFramework>net11.0</TargetFramework></PropertyGroup><ItemGroup>$references$package</ItemGroup></Project>"
   }
+}
+
+function Set-FixtureProject {
+  param([string]$Root, [string]$Name, [string]$Item)
+  $file = Join-Path $Root $script:ProjectPaths[$Name]
+  [xml]$project = Get-Content -LiteralPath $file -Raw
+  $group = $project.Project.SelectSingleNode('ItemGroup')
+  $group.InnerXml += $Item
+  $project.Save($file)
 }
 
 function Invoke-RegressionTest {
   param([string]$Name, [scriptblock]$Body)
   try {
-    Set-Content -LiteralPath $script:FixtureManifest -Value '[package]' -Encoding utf8
     & $Body
     Write-Host "PASS: $Name"
   } catch {
@@ -34,98 +73,124 @@ function Invoke-RegressionTest {
 $script:Failures = 0
 $directory = Join-Path ([IO.Path]::GetTempPath()) "kazeterm-workspace-$([guid]::NewGuid())"
 $null = New-Item -ItemType Directory -Path $directory
-$script:FixtureManifest = Join-Path $directory 'Cargo.toml'
 try {
-  Invoke-RegressionTest 'Allowed dependency graph' {
-    $violations = @(Test-WorkspaceBoundaries -Packages @(New-FixturePackages))
+  $fixture = Join-Path $directory 'fixture'
+  New-Fixture $fixture
+  Invoke-RegressionTest 'Allowed standalone graph and central versions' {
+    $violations = @(Get-WorkspaceViolations -Root $fixture)
     Assert-True ($violations.Count -eq 0) ($violations -join '; ')
   }
-
-  Invoke-RegressionTest 'Headless packages reject UI/config dependencies' {
-    foreach ($edge in @(
-      @('terminal-kernel', 'themeing'),
-      @('terminal-kernel-alacritty', 'terminal'),
-      @('terminal-kernel-vte', 'config'),
-      @('terminal-kernel', 'gpui-fast'),
-      @('kazeterm-ui-tree', 'gpui-kit')
-    )) {
-      $packages = @(New-FixturePackages)
-      $package = $packages | Where-Object { $_.name -ceq $edge[0] }
-      $package.dependencies += @{ name = $edge[1] }
-      $violations = @(Test-WorkspaceBoundaries -Packages $packages)
-      Assert-True (@($violations | Where-Object { $_.Contains($edge[1]) }).Count -gt 0) (
-        "Did not reject $($edge[0]) -> $($edge[1])"
-      )
-    }
+  Invoke-RegressionTest 'VT rejects GUI packages and forbidden project edges' {
+    Set-FixtureProject $fixture 'Kaze.Terminal.VT' '<PackageReference Include="SkiaSharp" /><ProjectReference Include="../Kaze.Terminal.UI/Kaze.Terminal.UI.csproj" />'
+    $violations = @(Get-WorkspaceViolations -Root $fixture)
+    Assert-True (@($violations | Where-Object { $_ -like '*must remain independent*SkiaSharp*' }).Count -gt 0) ($violations -join '; ')
+    Assert-True (@($violations | Where-Object { $_ -like '*forbidden project dependency Kaze.Terminal.UI*' }).Count -gt 0) ($violations -join '; ')
+    New-Fixture $fixture
   }
-
-  Invoke-RegressionTest 'Member paths are rejected in every dependency section' {
-    foreach ($section in @(
-      'dependencies',
-      'dev-dependencies',
-      'build-dependencies',
-      'target.''cfg(target_os = "windows")''.dependencies',
-      'target.''cfg(target_os = "windows")''.dev-dependencies',
-      'target.''cfg(target_os = "windows")''.build-dependencies'
-    )) {
-      foreach ($declaration in @(
-        "[$section]`nterminal-kernel = { path = '../core' }",
-        "[$section.terminal-kernel]`npath = '../core'",
-        "[$section]`nterminal-kernel.path = '../core'",
-        "[$section]`nterminal-kernel = {`n  'path' = '../core'`n}"
-      )) {
-        Set-Content -LiteralPath $script:FixtureManifest -Value $declaration -Encoding utf8
-        $violations = @(Test-WorkspaceBoundaries -Packages @(New-FixturePackages))
-        Assert-True (@($violations | Where-Object { $_.Contains('workspace.dependencies') }).Count -gt 0) (
-          "Did not reject member path in $declaration"
-        )
-      }
-    }
+  Invoke-RegressionTest 'Package versions are centralized and editor projects are not allowed' {
+    Set-FixtureProject $fixture 'Kaze.Terminal' '<PackageReference Include="Tomlyn" Version="2.0" />'
+    $file = Join-Path $fixture 'src/Kaze/Kaze.csproj'
+    $null = New-Item -ItemType Directory -Force -Path (Split-Path -Parent $file)
+    Set-Content -LiteralPath $file -Value '<Project />'
+    $violations = @(Get-WorkspaceViolations -Root $fixture)
+    Assert-True (@($violations | Where-Object { $_ -like '*declare Tomlyn version*' }).Count -gt 0) ($violations -join '; ')
+    Assert-True (@($violations | Where-Object { $_ -like '*Kaze.csproj: undeclared project*' }).Count -gt 0) ($violations -join '; ')
+    New-Fixture $fixture
   }
-
-  Invoke-RegressionTest 'Comments, string values, source paths, and workspace inheritance are allowed' {
-    $manifest = @'
-[package]
-description = '''
-[dependencies]
-example = { path = "not a dependency" }
-'''
-[lib]
-path = "src/lib.rs"
-[[bin]]
-name = "fixture"
-path = "src/main.rs"
-[dependencies]
-# terminal-kernel = { path = "not active" }
-terminal-kernel = { workspace = true, features = [
-  "path", "text containing path = '../core'"
-] }
-path = "1.0"
-[dependencies.example]
-version = 'path = "only text"'
-[target.'cfg(target_os = "windows")'.dependencies]
-terminal-kernel.workspace = true
-'@
-    Set-Content -LiteralPath $script:FixtureManifest -Value $manifest -Encoding utf8
-    $violations = @(Test-WorkspaceBoundaries -Packages @(New-FixturePackages))
-    Assert-True ($violations.Count -eq 0) ($violations -join '; ')
-
-    # A real path after an array-table header must still be found.
-    Add-Content -LiteralPath $script:FixtureManifest -Value "[dev-dependencies]`nexample = { path = '../core' }"
-    $violations = @(Test-WorkspaceBoundaries -Packages @(New-FixturePackages))
-    Assert-True ($violations.Count -gt 0) 'Lost dependency table context after [[bin]]'
+  Invoke-RegressionTest 'The solution and SDK pin are checked' {
+    Set-Content -LiteralPath (Join-Path $fixture 'Kazeterm.slnx') -Value '<Solution><Project Path="src/Kaze/Kaze.csproj" /></Solution>'
+    Set-Content -LiteralPath (Join-Path $fixture 'global.json') -Value '{"sdk":{"version":"10.0.100"}}'
+    $violations = @(Get-WorkspaceViolations -Root $fixture)
+    Assert-True (@($violations | Where-Object { $_ -like '*missing from Kazeterm.slnx*' }).Count -gt 0) ($violations -join '; ')
+    Assert-True (@($violations | Where-Object { $_ -like '*undeclared solution member*' }).Count -gt 0) ($violations -join '; ')
+    Assert-True (@($violations | Where-Object { $_ -like '*pin .NET 11*' }).Count -gt 0) ($violations -join '; ')
   }
-
-  Invoke-RegressionTest 'Missing and unknown members require an explicit boundary' {
-    $packages = @(New-FixturePackages | Where-Object { $_.name -cne 'terminal-kernel' })
-    $packages += @{ name = 'unknown'; manifest_path = $script:FixtureManifest; dependencies = @() }
-    $violations = @(Test-WorkspaceBoundaries -Packages $packages)
-    Assert-True (@($violations | Where-Object { $_.Contains('terminal-kernel: missing') }).Count -gt 0) (
-      'Missing workspace member was not reported'
-    )
-    Assert-True (@($violations | Where-Object { $_.Contains('unknown: declare') }).Count -gt 0) (
-      'Unknown workspace member was not reported'
-    )
+  Invoke-RegressionTest 'Package includes the executable and native assets and sanitizes tags' {
+    $publish = Join-Path $directory 'publish'
+    $output = Join-Path $directory 'dists'
+    $native = Join-Path $publish 'runtimes/win-x64/native'
+    $null = New-Item -ItemType Directory -Force -Path $native
+    Set-Content -LiteralPath (Join-Path $publish 'kazeterm.exe') -Value 'executable'
+    Set-Content -LiteralPath (Join-Path $native 'conpty.dll') -Value 'native'
+    Set-Content -LiteralPath (Join-Path $publish 'kazeterm.pdb') -Value 'debug'
+    Set-Content -LiteralPath (Join-Path $native 'libSkiaSharp.PDB') -Value 'debug'
+    Set-Content -LiteralPath (Join-Path $native 'keep.pdb.txt') -Value 'keep'
+    & (Join-Path $PSScriptRoot 'package-terminal.ps1') -Runtime win-x64 -PublishDirectory $publish -OutputDirectory $output -Tag 'feature/topic'
+    $zip = [IO.Compression.ZipFile]::OpenRead((Join-Path $output 'kazeterm-windows-x64-feature-topic.zip'))
+    try {
+      Assert-True ($null -ne $zip.GetEntry('kazeterm.exe')) 'Missing executable'
+      Assert-True ($null -ne $zip.GetEntry('runtimes/win-x64/native/conpty.dll')) 'Missing native asset'
+      Assert-License $zip 'LICENSE'
+      Assert-True ($null -ne $zip.GetEntry('kazeterm.png')) 'Missing application icon'
+      Assert-True ($null -ne $zip.GetEntry('LICENSE-CascadiaCodeNF')) 'Missing bundled font license'
+      Assert-True ($null -ne $zip.GetEntry('runtimes/win-x64/native/keep.pdb.txt')) 'Non-symbol file was excluded'
+      Assert-NoDebugSymbols $zip
+    } finally { $zip.Dispose() }
+    Assert-True (Test-Path -LiteralPath (Join-Path $publish 'kazeterm.pdb')) 'Packaging removed source debug symbols'
+    Assert-True (Test-Path -LiteralPath (Join-Path $native 'libSkiaSharp.PDB')) 'Packaging removed nested source debug symbols'
+    Assert-True (-not (Test-Path -LiteralPath (Join-Path $publish 'LICENSE'))) 'Packaging modified the published input'
+    $failed = $false
+    try { & (Join-Path $PSScriptRoot 'package-terminal.ps1') -Runtime linux-x64 -PublishDirectory $publish -OutputDirectory $output } catch { $failed = $true }
+    Assert-True $failed 'A Windows executable must not be packaged as Linux'
+    $linuxPublish = Join-Path $directory 'linux-publish'
+    $null = New-Item -ItemType Directory -Force -Path $linuxPublish
+    Set-Content -LiteralPath (Join-Path $linuxPublish 'kazeterm') -Value 'executable'
+    Set-Content -LiteralPath (Join-Path $linuxPublish 'kazeterm.dbg') -Value 'debug'
+    Set-Content -LiteralPath (Join-Path $linuxPublish 'kazeterm.debug') -Value 'debug'
+    Set-Content -LiteralPath (Join-Path $linuxPublish 'keep.dbg.txt') -Value 'keep'
+    & (Join-Path $PSScriptRoot 'package-terminal.ps1') -Runtime linux-x64 -PublishDirectory $linuxPublish -OutputDirectory $output -Tag 'feature/topic'
+    $linuxZip = [IO.Compression.ZipFile]::OpenRead((Join-Path $output 'kazeterm-linux-x64-feature-topic.zip'))
+    try {
+      Assert-True ($null -ne $linuxZip.GetEntry('kazeterm.desktop')) 'Missing Linux desktop entry'
+      Assert-True ($null -ne $linuxZip.GetEntry('kazeterm.png')) 'Missing Linux application icon'
+      Assert-True ($null -ne $linuxZip.GetEntry('LICENSE-CascadiaCodeNF')) 'Missing Linux font license'
+      Assert-True ($null -ne $linuxZip.GetEntry('keep.dbg.txt')) 'Non-symbol Linux file was excluded'
+      Assert-NoDebugSymbols $linuxZip
+    } finally { $linuxZip.Dispose() }
+    $linuxTar = Join-Path $output 'kazeterm-linux-x64-feature-topic.tar.gz'
+    $linuxEntries = & tar -tzf $linuxTar
+    if ($LASTEXITCODE -ne 0) { throw "tar failed (exit $LASTEXITCODE)" }
+    Assert-True (@($linuxEntries | Where-Object { $_ -match '\.(pdb|dbg|debug|dsym|dwarf|sym)(/|$)' }).Count -eq 0) 'Linux tar contains debug symbols'
+    Assert-True ($linuxEntries -contains './keep.dbg.txt') 'Linux tar excluded a non-symbol file'
+    Assert-True (Test-Path -LiteralPath (Join-Path $linuxPublish 'kazeterm.dbg')) 'Packaging removed Linux source debug symbols'
+  }
+  Invoke-RegressionTest 'macOS includes a Finder bundle and a flat updater ZIP' {
+    $publish = Join-Path $directory 'mac-publish'
+    $output = Join-Path $directory 'mac-dists'
+    $native = Join-Path $publish 'runtimes/osx-arm64/native'
+    $null = New-Item -ItemType Directory -Force -Path $native
+    Set-Content -LiteralPath (Join-Path $publish 'kazeterm') -Value 'executable'
+    Set-Content -LiteralPath (Join-Path $native 'libSkiaSharp.dylib') -Value 'native'
+    $dwarf = Join-Path $publish 'kazeterm.dSYM/Contents/Resources/DWARF'
+    $null = New-Item -ItemType Directory -Force -Path $dwarf
+    Set-Content -LiteralPath (Join-Path $dwarf 'kazeterm') -Value 'debug'
+    Set-Content -LiteralPath (Join-Path $publish 'kazeterm.pdb') -Value 'debug'
+    Set-Content -LiteralPath (Join-Path $native 'libSkiaSharp.dylib.dSYM') -Value 'debug'
+    & (Join-Path $PSScriptRoot 'package-terminal.ps1') -Runtime osx-arm64 -PublishDirectory $publish -OutputDirectory $output -Tag wip
+    $zip = [IO.Compression.ZipFile]::OpenRead((Join-Path $output 'kazeterm-macos-arm64-wip.zip'))
+    try {
+      Assert-True ($null -ne $zip.GetEntry('kazeterm')) 'Missing flat executable for the updater'
+      Assert-License $zip 'LICENSE'
+      Assert-True ($null -ne $zip.GetEntry('kazeterm.png')) 'Missing application icon'
+      Assert-True ($null -ne $zip.GetEntry('LICENSE-CascadiaCodeNF')) 'Missing bundled font license'
+      Assert-NoDebugSymbols $zip
+    } finally { $zip.Dispose() }
+    $flatTar = Join-Path $output 'kazeterm-macos-arm64-wip.tar.gz'
+    $flatEntries = & tar -tzf $flatTar
+    if ($LASTEXITCODE -ne 0) { throw "tar failed (exit $LASTEXITCODE)" }
+    Assert-True ($flatEntries -contains './LICENSE') 'Missing license in flat tar archive'
+    Assert-True (@($flatEntries | Where-Object { $_ -match '\.(pdb|dbg|debug|dsym|dwarf|sym)(/|$)' }).Count -eq 0) 'macOS flat tar contains debug symbols'
+    $tar = Join-Path $output 'kazeterm-macos-arm64-wip-app.tar.gz'
+    $entries = & tar -tzf $tar
+    if ($LASTEXITCODE -ne 0) { throw "tar failed (exit $LASTEXITCODE)" }
+    Assert-True ($entries -contains 'Kazeterm.app/Contents/Info.plist') 'Missing Finder bundle metadata'
+    Assert-True ($entries -contains 'Kazeterm.app/Contents/MacOS/kazeterm') 'Missing Finder bundle executable'
+    Assert-True ($entries -contains 'Kazeterm.app/Contents/MacOS/runtimes/osx-arm64/native/libSkiaSharp.dylib') 'Missing Finder bundle native asset'
+    Assert-True ($entries -contains 'Kazeterm.app/Contents/MacOS/LICENSE') 'Missing Finder bundle license'
+    Assert-True ($entries -contains 'Kazeterm.app/Contents/MacOS/LICENSE-CascadiaCodeNF') 'Missing Finder bundle font license'
+    Assert-True ($entries -contains 'Kazeterm.app/Contents/MacOS/kazeterm.png') 'Missing Finder bundle application icon'
+    Assert-True (@($entries | Where-Object { $_ -match '\.(pdb|dbg|debug|dsym|dwarf|sym)(/|$)' }).Count -eq 0) 'Finder bundle contains debug symbols'
+    Assert-True (Test-Path -LiteralPath (Join-Path $dwarf 'kazeterm')) 'Packaging removed the source dSYM bundle'
   }
 } finally {
   Remove-Item -LiteralPath $directory -Recurse -Force
@@ -135,4 +200,4 @@ if ($script:Failures -gt 0) {
   [Console]::Error.WriteLine("$script:Failures workspace checker test(s) failed.")
   exit 1
 }
-Write-Host 'All 5 workspace checker regression tests passed.'
+Write-Host 'All 6 workspace and packaging regression tests passed.'

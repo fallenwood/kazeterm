@@ -1,0 +1,28 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <AssemblyName>kazeterm</AssemblyName>
+    <ApplicationIcon>../../assets/icons/kazeterm.ico</ApplicationIcon>
+    <Version>0.4.0</Version>
+    <TargetFramework>net11.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <PublishAot>true</PublishAot>
+  </PropertyGroup>
+  <ItemGroup>
+    <None Include="../../LICENSE" Link="LICENSE" CopyToPublishDirectory="PreserveNewest" />
+    <None Include="../../assets/fonts/LICENSE" Link="LICENSE-CascadiaCodeNF" CopyToPublishDirectory="PreserveNewest" />
+    <None Include="../../assets/icons/kazeterm.png" Link="kazeterm.png" CopyToPublishDirectory="PreserveNewest" />
+    <None Include="../../assets/linux/kazeterm.desktop" Link="kazeterm.desktop" CopyToPublishDirectory="PreserveNewest" Condition="'$(RuntimeIdentifier)' == 'linux-x64' Or '$(RuntimeIdentifier)' == 'linux-arm64'" />
+    <EmbeddedResource Include="../../assets/icons/kazeterm.png" LogicalName="Kaze.Terminal.Icon.png" />
+    <ProjectReference Include="..\Kaze.Graphics\Kaze.Graphics.csproj" />
+    <ProjectReference Include="..\Kaze.Platform\Kaze.Platform.csproj" />
+    <ProjectReference Include="..\Kaze.Terminal.UI\Kaze.Terminal.UI.csproj" />
+    <ProjectReference Include="..\Kaze.UI.Framework\Kaze.UI.Framework.csproj" />
+    <ProjectReference Include="..\Kaze.Workbench.UI\Kaze.Workbench.UI.csproj" />
+    <PackageReference Include="Silk.NET.Input" />
+    <PackageReference Include="Silk.NET.Windowing" />
+    <PackageReference Include="SkiaSharp.NativeAssets.Linux.NoDependencies" />
+  </ItemGroup>
+</Project>

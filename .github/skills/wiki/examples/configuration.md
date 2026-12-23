@@ -1,13 +1,24 @@
-The config file is in `toml` format.
+The standalone terminal uses `kazeterm.toml`. On Windows the path is `%APPDATA%\kazeterm\kazeterm.toml`; on Linux and macOS it is `~/.config/kazeterm/kazeterm.toml`. The app shares this file with existing Kazeterm settings. The `[kaze]` table contains the standalone-only fields; the legacy `[silky]` table is still accepted.
 
-On Windows, it's under `$APPDATA/kazeterm/kazeterm.toml`.
+The config file can be opened from the terminal menu or settings. Hot reload observes the primary file and recursive imports. Imported files have higher priority, and later imports override earlier ones; imported files are never modified by the settings editor.
 
-On *nix, it's under `~/.config/kazeterm/kazeterm.toml`
+## Configuration sections
 
-The config file can be opened in terminal dropdown with default open with, the config folder can be found in this dropdown too.
+### Terminal
 
-Hot-reload is supported — changes are applied automatically on save.
+| Key | Type | Default | Description |
+| --- | --- | --- | --- |
+| `terminal.scrollback_lines` | integer | `10000` | Positive limits retain that many rows; `0` disables history. Negative values enable unlimited history only in Page buffer mode. |
+| `terminal.copy_on_select` | boolean | `false` | Copy selected text automatically. |
+| `kaze.scrollback_mode` | string | `"ring"` | Choose `"ring"` or `"page"`. |
 
-## General Configurations
+### Appearance
 
-<DEDTAILS OF CONFIGRATIONS>
+| Key | Type | Default | Description |
+| --- | --- | --- | --- |
+| `colors.theme` | string | `"one"` | `"one"` is Fluent; `"one-dark"`, `"kanagawa"`, and `"solarized"` select other theme families. |
+| `colors.theme_mode` | string | `"dark"` | `"dark"` or `"light"` selects a variant when available. |
+| `kaze.ui_style` | string | `"default"` | `"default"` or `"winui3"`. |
+| `kaze.ui_font_size` | number | `18` | Interface font size from `8` to `32`. |
+
+Use `src/Kaze.Terminal.VT/TerminalKazeConfiguration.cs` and `TerminalConfiguration.cs` as the source of truth when adding more fields.

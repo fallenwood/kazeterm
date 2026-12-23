@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+  <ItemGroup>
+    <EmbeddedResource Include="../../assets/fonts/CascadiaCodeNF.ttf" LogicalName="Kaze.Terminal.UI.Fonts.CascadiaCodeNF.ttf" />
+    <EmbeddedResource Include="../../assets/fonts/LICENSE" LogicalName="Kaze.Terminal.UI.Fonts.LICENSE" />
+    <ProjectReference Include="..\Kaze.Terminal.VT\Kaze.Terminal.VT.csproj" />
+    <ProjectReference Include="..\Kaze.UI.Framework\Kaze.UI.Framework.csproj" />
+    <ProjectReference Include="..\Kaze.Workbench.UI\Kaze.Workbench.UI.csproj" />
+    <PackageReference Include="SkiaSharp" />
+  </ItemGroup>
+</Project>

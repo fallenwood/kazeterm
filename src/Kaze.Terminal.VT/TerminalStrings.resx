@@ -1,0 +1,307 @@
+<?xml version="1.0" encoding="utf-8"?>
+<root>
+  <resheader name="resmimetype"><value>text/microsoft-resx</value></resheader>
+  <resheader name="version"><value>2.0</value></resheader>
+  <resheader name="reader"><value>System.Resources.ResXResourceReader, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value></resheader>
+  <resheader name="writer"><value>System.Resources.ResXResourceWriter, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value></resheader>
+  <data name="NewTab" xml:space="preserve"><value>New tab</value></data>
+  <data name="ClosePane" xml:space="preserve"><value>Close pane</value></data>
+  <data name="SplitRight" xml:space="preserve"><value>Split right</value></data>
+  <data name="SplitDown" xml:space="preserve"><value>Split down</value></data>
+  <data name="Search" xml:space="preserve"><value>Search</value></data>
+  <data name="Copy" xml:space="preserve"><value>Copy</value></data>
+  <data name="Paste" xml:space="preserve"><value>Paste</value></data>
+  <data name="ToggleTabBar" xml:space="preserve"><value>Toggle tab bar</value></data>
+  <data name="SwapPanes" xml:space="preserve"><value>Swap panes</value></data>
+  <data name="NewWindow" xml:space="preserve"><value>New window</value></data>
+  <data name="Settings" xml:space="preserve"><value>Settings</value></data>
+  <data name="Fullscreen" xml:space="preserve"><value>Fullscreen</value></data>
+  <data name="NextPane" xml:space="preserve"><value>Next pane</value></data>
+  <data name="PreviousPane" xml:space="preserve"><value>Previous pane</value></data>
+  <data name="NextTab" xml:space="preserve"><value>Next tab</value></data>
+  <data name="PreviousTab" xml:space="preserve"><value>Previous tab</value></data>
+  <data name="FocusLeft" xml:space="preserve"><value>Focus left</value></data>
+  <data name="FocusRight" xml:space="preserve"><value>Focus right</value></data>
+  <data name="FocusUp" xml:space="preserve"><value>Focus up</value></data>
+  <data name="FocusDown" xml:space="preserve"><value>Focus down</value></data>
+  <data name="RenameTab" xml:space="preserve"><value>Rename tab</value></data>
+  <data name="NextMatch" xml:space="preserve"><value>Next match</value></data>
+  <data name="PreviousMatch" xml:space="preserve"><value>Previous match</value></data>
+  <data name="IncreaseFont" xml:space="preserve"><value>Increase font</value></data>
+  <data name="DecreaseFont" xml:space="preserve"><value>Decrease font</value></data>
+  <data name="ResetFont" xml:space="preserve"><value>Reset font</value></data>
+  <data name="Workspace" xml:space="preserve"><value>Workspace</value></data>
+  <data name="General" xml:space="preserve"><value>General</value></data>
+  <data name="Tabs" xml:space="preserve"><value>Tabs</value></data>
+  <data name="Panes" xml:space="preserve"><value>Panes</value></data>
+  <data name="Terminal" xml:space="preserve"><value>Terminal</value></data>
+  <data name="Profiles" xml:space="preserve"><value>Profiles</value></data>
+  <data name="Font" xml:space="preserve"><value>Font</value></data>
+  <data name="Cursor" xml:space="preserve"><value>Cursor</value></data>
+  <data name="Keybindings" xml:space="preserve"><value>Keybindings</value></data>
+  <data name="Preferences" xml:space="preserve"><value>Preferences</value></data>
+  <data name="Appearance" xml:space="preserve"><value>Appearance</value></data>
+  <data name="Notifications" xml:space="preserve"><value>Notifications</value></data>
+  <data name="Animation" xml:space="preserve"><value>Animation</value></data>
+  <data name="Updates" xml:space="preserve"><value>Updates</value></data>
+  <data name="Advanced" xml:space="preserve"><value>Advanced</value></data>
+  <data name="Environment" xml:space="preserve"><value>Environment</value></data>
+  <data name="Imports" xml:space="preserve"><value>Imports</value></data>
+  <data name="RestoreWorkspace" xml:space="preserve"><value>Restore workspace</value></data>
+  <data name="CloseLastTab" xml:space="preserve"><value>Close last tab</value></data>
+  <data name="WorkingDirectory" xml:space="preserve"><value>Working directory</value></data>
+  <data name="VerticalTabs" xml:space="preserve"><value>Vertical tabs</value></data>
+  <data name="TabBarVisible" xml:space="preserve"><value>Tab bar visible</value></data>
+  <data name="FocusOnHover" xml:space="preserve"><value>Focus on hover</value></data>
+  <data name="Minimap" xml:space="preserve"><value>Minimap</value></data>
+  <data name="Scrollback" xml:space="preserve"><value>Scrollback</value></data>
+  <data name="ScrollbackMode" xml:space="preserve"><value>Scrollback mode</value></data>
+  <data name="ScrollbackRing" xml:space="preserve"><value>Ring buffer</value></data>
+  <data name="ScrollbackPage" xml:space="preserve"><value>Page buffer</value></data>
+  <data name="CopyOnSelect" xml:space="preserve"><value>Copy on select</value></data>
+  <data name="Bell" xml:space="preserve"><value>Bell</value></data>
+  <data name="KeyDebug" xml:space="preserve"><value>Key debug</value></data>
+  <data name="NewProfile" xml:space="preserve"><value>New profile</value></data>
+  <data name="DiscoverProfiles" xml:space="preserve"><value>Discover profiles</value></data>
+  <data name="ImportAlacritty" xml:space="preserve"><value>Import Alacritty</value></data>
+  <data name="ProfileName" xml:space="preserve"><value>Profile name</value></data>
+  <data name="ProfileArguments" xml:space="preserve"><value>Profile arguments</value></data>
+  <data name="ProfileDirectory" xml:space="preserve"><value>Profile directory</value></data>
+  <data name="ProfileEnvironment" xml:space="preserve"><value>Profile environment</value></data>
+  <data name="ProfileShell" xml:space="preserve"><value>Profile shell</value></data>
+  <data name="DefaultProfile" xml:space="preserve"><value>Default profile</value></data>
+  <data name="FontFamily" xml:space="preserve"><value>Font family</value></data>
+  <data name="FontSize" xml:space="preserve"><value>Font size</value></data>
+  <data name="UiFontFamily" xml:space="preserve"><value>UI font family</value></data>
+  <data name="UiFontSize" xml:space="preserve"><value>UI font size</value></data>
+  <data name="BlinkingCursor" xml:space="preserve"><value>Blinking cursor</value></data>
+  <data name="Transitions" xml:space="preserve"><value>UI transitions</value></data>
+  <data name="ResetKeys" xml:space="preserve"><value>Reset keys</value></data>
+  <data name="Theme" xml:space="preserve"><value>Theme</value></data>
+  <data name="UiStyle" xml:space="preserve"><value>UI style</value></data>
+  <data name="UiStyleDefault" xml:space="preserve"><value>Default</value></data>
+  <data name="UiStyleWinUi3" xml:space="preserve"><value>WinUI 3</value></data>
+  <data name="UiStyleDescription" xml:space="preserve"><value>Choose the interface style; terminal colors follow the selected theme.</value></data>
+  <data name="ThemeFluentDark" xml:space="preserve"><value>Fluent Dark</value></data>
+  <data name="ThemeFluentLight" xml:space="preserve"><value>Fluent Light</value></data>
+  <data name="ThemeSolarizedDark" xml:space="preserve"><value>Solarized Dark</value></data>
+  <data name="ThemeSolarizedLight" xml:space="preserve"><value>Solarized Light</value></data>
+  <data name="ThemeOneDark" xml:space="preserve"><value>One Dark</value></data>
+  <data name="ThemeOneLight" xml:space="preserve"><value>One Light</value></data>
+  <data name="ThemeKanagawaDark" xml:space="preserve"><value>Kanagawa Dark</value></data>
+  <data name="ThemeKanagawaLight" xml:space="preserve"><value>Kanagawa Light</value></data>
+  <data name="ThemeMidnight" xml:space="preserve"><value>Midnight</value></data>
+  <data name="ThemeHighContrast" xml:space="preserve"><value>High Contrast</value></data>
+  <data name="AutoUpdate" xml:space="preserve"><value>Auto update</value></data>
+  <data name="UpdateUrl" xml:space="preserve"><value>Update URL</value></data>
+  <data name="CheckUpdate" xml:space="preserve"><value>Check update</value></data>
+  <data name="InstallUpdate" xml:space="preserve"><value>Install update</value></data>
+  <data name="RemoteControl" xml:space="preserve"><value>Remote control</value></data>
+  <data name="RemoteName" xml:space="preserve"><value>Remote name</value></data>
+  <data name="EnvironmentVariables" xml:space="preserve"><value>Environment variables</value></data>
+  <data name="TabTitle" xml:space="preserve"><value>Tab title</value></data>
+  <data name="TabGroup" xml:space="preserve"><value>Tab group</value></data>
+  <data name="RenameGroup" xml:space="preserve"><value>Rename group</value></data>
+  <data name="DissolveGroup" xml:space="preserve"><value>Dissolve group</value></data>
+  <data name="NoGroup" xml:space="preserve"><value>No group</value></data>
+  <data name="InvalidGroupName" xml:space="preserve"><value>Enter a unique group name.</value></data>
+  <data name="NewTabGroup" xml:space="preserve"><value>Group {0}</value></data>
+  <data name="Save" xml:space="preserve"><value>Save</value></data>
+  <data name="Close" xml:space="preserve"><value>Close</value></data>
+  <data name="Back" xml:space="preserve"><value>Back</value></data>
+  <data name="OpenConfigFile" xml:space="preserve"><value>Open config file</value></data>
+  <data name="OpenConfigFileMenu" xml:space="preserve"><value>Open Config File</value></data>
+  <data name="OpenConfigPath" xml:space="preserve"><value>Open Config Path</value></data>
+  <data name="ImportAlacrittyConfig" xml:space="preserve"><value>Import Alacritty Config</value></data>
+  <data name="SettingsSearch" xml:space="preserve"><value>Settings search</value></data>
+  <data name="ClearSearch" xml:space="preserve"><value>Clear search</value></data>
+  <data name="Minimize" xml:space="preserve"><value>Minimize</value></data>
+  <data name="Maximize" xml:space="preserve"><value>Maximize</value></data>
+  <data name="CloseWindow" xml:space="preserve"><value>Close window</value></data>
+  <data name="CloseWindowDescription" xml:space="preserve"><value>All sessions in this window will end.</value></data>
+  <data name="PinUnpin" xml:space="preserve"><value>Pin / unpin</value></data>
+  <data name="SetGroup" xml:space="preserve"><value>Set group</value></data>
+  <data name="DuplicateTab" xml:space="preserve"><value>Duplicate tab</value></data>
+  <data name="CloseTab" xml:space="preserve"><value>Close tab</value></data>
+  <data name="SelectAll" xml:space="preserve"><value>Select all</value></data>
+  <data name="HidePane" xml:space="preserve"><value>Hide pane</value></data>
+  <data name="ShowHiddenPanes" xml:space="preserve"><value>Show hidden panes</value></data>
+  <data name="About" xml:space="preserve"><value>About</value></data>
+  <data name="Quit" xml:space="preserve"><value>Quit</value></data>
+  <data name="Input" xml:space="preserve"><value>Input</value></data>
+  <data name="Cancel" xml:space="preserve"><value>Cancel</value></data>
+  <data name="Apply" xml:space="preserve"><value>Apply</value></data>
+  <data name="Ok" xml:space="preserve"><value>OK</value></data>
+  <data name="Case" xml:space="preserve"><value>Case</value></data>
+  <data name="Word" xml:space="preserve"><value>Word</value></data>
+  <data name="Regex" xml:space="preserve"><value>Regex</value></data>
+  <data name="Previous" xml:space="preserve"><value>Previous</value></data>
+  <data name="Next" xml:space="preserve"><value>Next</value></data>
+  <data name="System" xml:space="preserve"><value>System</value></data>
+  <data name="Add" xml:space="preserve"><value>Add</value></data>
+  <data name="Run" xml:space="preserve"><value>Run</value></data>
+  <data name="Browse" xml:space="preserve"><value>Browse</value></data>
+  <data name="Reset" xml:space="preserve"><value>Reset</value></data>
+  <data name="Saved" xml:space="preserve"><value>Saved</value></data>
+  <data name="PressShortcut" xml:space="preserve"><value>Press shortcut...</value></data>
+  <data name="SearchSettings" xml:space="preserve"><value>Search settings</value></data>
+  <data name="SearchPlaceholder" xml:space="preserve"><value>Search...</value></data>
+  <data name="NoMatchingFonts" xml:space="preserve"><value>No matching fonts</value></data>
+  <data name="NoSettingsResults" xml:space="preserve"><value>No settings found</value></data>
+  <data name="UnsavedChanges" xml:space="preserve"><value>Unsaved changes</value></data>
+  <data name="RestoreWorkspaceDescription" xml:space="preserve"><value>Restore your tabs and panes when the terminal opens.</value></data>
+  <data name="CloseLastTabDescription" xml:space="preserve"><value>Close the window when its last tab is closed.</value></data>
+  <data name="WorkingDirectoryDescription" xml:space="preserve"><value>Starting directory for new terminals.</value></data>
+  <data name="VerticalTabsDescription" xml:space="preserve"><value>Place tabs in a vertical sidebar.</value></data>
+  <data name="TabBarVisibleDescription" xml:space="preserve"><value>Show or hide the tab bar.</value></data>
+  <data name="FocusOnHoverDescription" xml:space="preserve"><value>Focus a pane when the pointer moves over it.</value></data>
+  <data name="MinimapDescription" xml:space="preserve"><value>Replace the scrollbar with an overview of terminal history.</value></data>
+  <data name="ScrollbackDescription" xml:space="preserve"><value>Maximum history lines to retain. 0 disables history in both modes; a negative number enables unlimited history only in Page buffer mode.</value></data>
+  <data name="ScrollbackModeDescription" xml:space="preserve"><value>Choose how terminal history is stored in memory.</value></data>
+  <data name="CopyOnSelectDescription" xml:space="preserve"><value>Copy selected terminal text to the clipboard.</value></data>
+  <data name="BellDescription" xml:space="preserve"><value>Enable terminal bell alerts.</value></data>
+  <data name="KeyDebugDescription" xml:space="preserve"><value>Show keyboard input in the debug overlay.</value></data>
+  <data name="DefaultProfileDescription" xml:space="preserve"><value>Profile used when opening a new tab.</value></data>
+  <data name="FontFamilyDescription" xml:space="preserve"><value>Choose the font used to draw terminal text.</value></data>
+  <data name="FontSizeDescription" xml:space="preserve"><value>Set the terminal text size.</value></data>
+  <data name="UiFontFamilyDescription" xml:space="preserve"><value>Choose the font used for tabs, menus and settings.</value></data>
+  <data name="UiFontSizeDescription" xml:space="preserve"><value>Set the interface text size (8–32); terminal text is unchanged.</value></data>
+  <data name="CursorDescription" xml:space="preserve"><value>Choose the terminal cursor shape.</value></data>
+  <data name="BlinkingCursorDescription" xml:space="preserve"><value>Blink the terminal cursor while it is visible.</value></data>
+  <data name="TransitionsDescription" xml:space="preserve"><value>Animate interface changes.</value></data>
+  <data name="NotificationsDescription" xml:space="preserve"><value>Show notifications for terminal events.</value></data>
+  <data name="AutoUpdateDescription" xml:space="preserve"><value>Check for updates when the application starts.</value></data>
+  <data name="UpdateUrlDescription" xml:space="preserve"><value>URL used to check for and download updates.</value></data>
+  <data name="CheckUpdateDescription" xml:space="preserve"><value>Check the configured URL for an available update.</value></data>
+  <data name="InstallUpdateDescription" xml:space="preserve"><value>Download and install an available update.</value></data>
+  <data name="RemoteControlDescription" xml:space="preserve"><value>Allow remote commands to control the terminal.</value></data>
+  <data name="RemoteNameDescription" xml:space="preserve"><value>Name advertised for remote control.</value></data>
+  <data name="InvalidEnvironmentEntry" xml:space="preserve"><value>Use NAME=value; separate variables with semicolons.</value></data>
+  <data name="EnvironmentName" xml:space="preserve"><value>Name</value></data>
+  <data name="EnvironmentValue" xml:space="preserve"><value>Value</value></data>
+  <data name="NoEnvironmentVariables" xml:space="preserve"><value>No variables configured.</value></data>
+  <data name="SelectProfile" xml:space="preserve"><value>Add a profile to get started.</value></data>
+  <data name="ProfileNameDescription" xml:space="preserve"><value>Name shown when choosing a shell.</value></data>
+  <data name="ProfileShellDescription" xml:space="preserve"><value>Executable or command used to start the shell.</value></data>
+  <data name="ProfileArgumentsDescription" xml:space="preserve"><value>Arguments passed to the shell.</value></data>
+  <data name="ProfileDirectoryDescription" xml:space="preserve"><value>Starting directory for this profile.</value></data>
+  <data name="ProfileEnvironmentDescription" xml:space="preserve"><value>Variables added for this profile only.</value></data>
+  <data name="EnvironmentVariablesDescription" xml:space="preserve"><value>Variables inherited by all terminal sessions.</value></data>
+  <data name="ApplicationName" xml:space="preserve"><value>Kazeterm</value></data>
+  <data name="AboutDescription" xml:space="preserve"><value>A standalone cross-platform terminal emulator</value></data>
+  <data name="AboutFeatures" xml:space="preserve"><value>Cross-platform VT · Kitty graphics · Native shell</value></data>
+  <data name="TerminalBell" xml:space="preserve"><value>Terminal bell</value></data>
+  <data name="Shell" xml:space="preserve"><value>Shell</value></data>
+  <data name="FontSizeMustBeNumber" xml:space="preserve"><value>Font size must be a number.</value></data>
+  <data name="UiFontSizeMustBeNumber" xml:space="preserve"><value>UI font size must be a number.</value></data>
+  <data name="ScrollbackMustBeWhole" xml:space="preserve"><value>Scrollback must be a whole number.</value></data>
+  <data name="ConfigurationRequiresToml" xml:space="preserve"><value>Terminal settings must use a TOML configuration file.</value></data>
+  <data name="ConfigurationFileMissing" xml:space="preserve"><value>Configuration file is missing: {0}. The last valid settings are still active.</value></data>
+  <data name="ConfigurationConflicts" xml:space="preserve"><value>External configuration conflicts kept locally (disk unchanged): {0}</value></data>
+  <data name="SetUpdateUrl" xml:space="preserve"><value>Set an update URL first</value></data>
+  <data name="CheckUpdateFirst" xml:space="preserve"><value>Check for an update first</value></data>
+  <data name="NoActivePane" xml:space="preserve"><value>No active pane.</value></data>
+  <data name="UnknownAction" xml:space="preserve"><value>Unknown action</value></data>
+  <data name="InvalidShortcut" xml:space="preserve"><value>Invalid shortcut</value></data>
+  <data name="SearchTimedOut" xml:space="preserve"><value>Search timed out.</value></data>
+  <data name="RemoteNameInvalid" xml:space="preserve"><value>Invalid remote control name.</value></data>
+  <data name="RemoteCommandRequired" xml:space="preserve"><value>Remote control requires --command</value></data>
+  <data name="NoMatchingTab" xml:space="preserve"><value>No matching tab</value></data>
+  <data name="UnknownCommand" xml:space="preserve"><value>Unknown command</value></data>
+  <data name="HelpDescription" xml:space="preserve"><value>Kazeterm - standalone native terminal</value></data>
+  <data name="HelpUsage" xml:space="preserve"><value>Usage: kazeterm [--backend directx12|d3d12|wgpu] [--shell path] [--working-directory path] [--profile name] [--config path] [--no-restore] [--remote name --command ls|new|new-window|move|focus|close|send|get|split|events --target id --text value]</value></data>
+  <data name="InvalidRenderingBackend" xml:space="preserve"><value>Unknown rendering backend. Expected 'directx12', 'd3d12', or 'wgpu'.</value></data>
+  <data name="UnsupportedRenderingBackend" xml:space="preserve"><value>Non-Windows platforms only support the 'wgpu' rendering backend.</value></data>
+  <data name="IncompleteOption" xml:space="preserve"><value>Incomplete option: {0}</value></data>
+  <data name="UnknownOption" xml:space="preserve"><value>Unknown option: {0}</value></data>
+  <data name="RemoteControlError" xml:space="preserve"><value>Remote control: {0}</value></data>
+  <data name="CannotStartTerminal" xml:space="preserve"><value>Cannot start terminal: {0}</value></data>
+  <data name="CannotWriteTerminal" xml:space="preserve"><value>Cannot write to terminal: {0}</value></data>
+  <data name="ShortcutAssigned" xml:space="preserve"><value>Shortcut already assigned to {0}</value></data>
+  <data name="DuplicateTabTitle" xml:space="preserve"><value>{0} copy</value></data>
+  <data name="NewProfileName" xml:space="preserve"><value>Profile {0}</value></data>
+  <data name="WindowTitle" xml:space="preserve"><value>{0} - Kazeterm</value></data>
+  <data name="InsecureUpdateUrl" xml:space="preserve"><value>Update URL must use HTTPS</value></data>
+  <data name="InvalidUpdateManifest" xml:space="preserve"><value>Invalid update manifest</value></data>
+  <data name="AlreadyUpToDate" xml:space="preserve"><value>Already up to date</value></data>
+  <data name="UpdateAvailable" xml:space="preserve"><value>Update available: {0}</value></data>
+  <data name="UpdateDigestRequired" xml:space="preserve"><value>Update manifest requires a SHA-256 digest</value></data>
+  <data name="NoUpdateSelected" xml:space="preserve"><value>No update selected</value></data>
+  <data name="UpdateFileTooLarge" xml:space="preserve"><value>Update file too large</value></data>
+  <data name="UpdateDigestMismatch" xml:space="preserve"><value>Update digest mismatch</value></data>
+  <data name="UnsafeUpdateArchive" xml:space="preserve"><value>Unsafe update archive</value></data>
+  <data name="UpdateSymbolicLink" xml:space="preserve"><value>Update archive contains a symbolic link</value></data>
+  <data name="UnsafeUpdatePath" xml:space="preserve"><value>Unsafe update path</value></data>
+  <data name="DownloadUpdateFirst" xml:space="preserve"><value>Download the update first</value></data>
+  <data name="CannotLocateExecutable" xml:space="preserve"><value>Cannot locate current executable</value></data>
+  <data name="HideTerminal" xml:space="preserve"><value>Hide Terminal</value></data>
+  <data name="ShowTerminal" xml:space="preserve"><value>Show Terminal</value></data>
+  <data name="NewTerminal" xml:space="preserve"><value>New Terminal</value></data>
+  <data name="ToggleNewTerminal" xml:space="preserve"><value>Toggle / new terminal</value></data>
+  <data name="TerminalPanelTitle" xml:space="preserve"><value>TERMINAL</value></data>
+  <data name="NewTerminalTooltip" xml:space="preserve"><value>New Terminal (Ctrl+Shift+`)</value></data>
+  <data name="KillTerminal" xml:space="preserve"><value>Kill Terminal</value></data>
+  <data name="ClearTerminal" xml:space="preserve"><value>Clear Terminal</value></data>
+  <data name="MaximizeRestorePanel" xml:space="preserve"><value>Maximize / Restore Panel</value></data>
+  <data name="HidePanel" xml:space="preserve"><value>Hide Panel (Ctrl+` / Ctrl+J)</value></data>
+  <data name="ResizeTerminalPanel" xml:space="preserve"><value>Drag to resize terminal panel</value></data>
+  <data name="ScrollTerminalHistory" xml:space="preserve"><value>Drag to scroll terminal history</value></data>
+  <data name="SessionTabTitle" xml:space="preserve"><value>{0} {1}</value></data>
+  <data name="ThemeDark" xml:space="preserve"><value>dark</value></data>
+  <data name="ThemeLight" xml:space="preserve"><value>light</value></data>
+  <data name="ThemeSolarized" xml:space="preserve"><value>solarized</value></data>
+  <data name="CursorBlock" xml:space="preserve"><value>block</value></data>
+  <data name="CursorBeam" xml:space="preserve"><value>beam</value></data>
+  <data name="CursorUnderline" xml:space="preserve"><value>underline</value></data>
+  <data name="GraphicsAnimationFrameNotFound" xml:space="preserve"><value>Animation frame not found</value></data>
+  <data name="GraphicsAnimationFrameRequiresAnImageIDOrNumber" xml:space="preserve"><value>Animation frame requires an image ID or number</value></data>
+  <data name="GraphicsAnimationRectangleExceedsImageSize" xml:space="preserve"><value>Animation rectangle exceeds image size</value></data>
+  <data name="GraphicsAnimationRectanglesOverlap" xml:space="preserve"><value>Animation rectangles overlap</value></data>
+  <data name="GraphicsAnimationStorageQuotaExceeded" xml:space="preserve"><value>Animation storage quota exceeded</value></data>
+  <data name="GraphicsCannotOpenSharedMemory" xml:space="preserve"><value>Cannot open shared memory: {0}</value></data>
+  <data name="GraphicsCannotReadSharedMemory" xml:space="preserve"><value>Cannot read shared memory</value></data>
+  <data name="GraphicsCannotUnlinkSharedMemory" xml:space="preserve"><value>Cannot unlink shared memory</value></data>
+  <data name="GraphicsCannotUseBothImageIdAndNumber" xml:space="preserve"><value>Cannot use both image id and number</value></data>
+  <data name="GraphicsChunkExceeds4096Bytes" xml:space="preserve"><value>Chunk exceeds 4096 bytes</value></data>
+  <data name="GraphicsCompositionRequiresSourceAndTargetFrames" xml:space="preserve"><value>Composition requires source and target frames</value></data>
+  <data name="GraphicsCompressedPNGRequiresS" xml:space="preserve"><value>Compressed PNG requires S</value></data>
+  <data name="GraphicsContinuationMayOnlySetMOrQ" xml:space="preserve"><value>Continuation may only set m or q</value></data>
+  <data name="GraphicsFeatureKeyIsOnlyValidForQueries" xml:space="preserve"><value>Feature key is only valid for queries</value></data>
+  <data name="GraphicsFeatureQueryRequiresAnImageID" xml:space="preserve"><value>Feature query requires an image ID</value></data>
+  <data name="GraphicsFrameDeletionRequiresAnImageIDOrNumber" xml:space="preserve"><value>Frame deletion requires an image ID or number</value></data>
+  <data name="GraphicsFrameExceedsImageSize" xml:space="preserve"><value>Frame exceeds image size</value></data>
+  <data name="GraphicsFrameRectangleExceedsImageSize" xml:space="preserve"><value>Frame rectangle exceeds image size</value></data>
+  <data name="GraphicsGraphicsCommandTooLarge" xml:space="preserve"><value>Graphics command too large</value></data>
+  <data name="GraphicsImageExceedsMemoryQuota" xml:space="preserve"><value>Image exceeds memory quota</value></data>
+  <data name="GraphicsImageNotFound" xml:space="preserve"><value>Image not found</value></data>
+  <data name="GraphicsImageStorageQuotaExceeded" xml:space="preserve"><value>Image storage quota exceeded</value></data>
+  <data name="GraphicsIncorrectCompressedImageSize" xml:space="preserve"><value>Incorrect compressed image size</value></data>
+  <data name="GraphicsInvalidAnimationBackground" xml:space="preserve"><value>Invalid animation background</value></data>
+  <data name="GraphicsInvalidAnimationRectangle" xml:space="preserve"><value>Invalid animation rectangle</value></data>
+  <data name="GraphicsInvalidAnimationState" xml:space="preserve"><value>Invalid animation state</value></data>
+  <data name="GraphicsInvalidGraphicsControl" xml:space="preserve"><value>Invalid graphics control</value></data>
+  <data name="GraphicsInvalidGraphicsData" xml:space="preserve"><value>Invalid graphics data</value></data>
+  <data name="GraphicsInvalidNumericGraphicsValue" xml:space="preserve"><value>Invalid numeric graphics value</value></data>
+  <data name="GraphicsInvalidPNGChunk" xml:space="preserve"><value>Invalid PNG chunk</value></data>
+  <data name="GraphicsInvalidPNGFilter" xml:space="preserve"><value>Invalid PNG filter</value></data>
+  <data name="GraphicsInvalidPNGPalette" xml:space="preserve"><value>Invalid PNG palette</value></data>
+  <data name="GraphicsInvalidPNGSize" xml:space="preserve"><value>Invalid PNG size</value></data>
+  <data name="GraphicsInvalidPixelData" xml:space="preserve"><value>Invalid pixel data</value></data>
+  <data name="GraphicsInvalidPng" xml:space="preserve"><value>Invalid PNG</value></data>
+  <data name="GraphicsInvalidRawImageSize" xml:space="preserve"><value>Invalid raw image size</value></data>
+  <data name="GraphicsInvalidSharedMemoryName" xml:space="preserve"><value>Invalid shared memory name</value></data>
+  <data name="GraphicsPNGHasNoImageData" xml:space="preserve"><value>PNG has no image data</value></data>
+  <data name="GraphicsQueryRequiresAnImageID" xml:space="preserve"><value>Query requires an image ID</value></data>
+  <data name="GraphicsSharedMemoryCannotBeChunked" xml:space="preserve"><value>Shared memory cannot be chunked</value></data>
+  <data name="GraphicsSharedMemoryNotFound" xml:space="preserve"><value>Shared memory not found</value></data>
+  <data name="GraphicsSharedMemoryRangeExceedsObjectSize" xml:space="preserve"><value>Shared memory range exceeds object size</value></data>
+  <data name="GraphicsSharedMemoryRangeExceedsQuota" xml:space="preserve"><value>Shared memory range exceeds quota</value></data>
+  <data name="GraphicsSharedMemoryTransferRequiresASize" xml:space="preserve"><value>Shared memory transfer requires a size</value></data>
+  <data name="GraphicsThisActionDoesNotAcceptData" xml:space="preserve"><value>This action does not accept data</value></data>
+  <data name="GraphicsUnknownDeletionSelector" xml:space="preserve"><value>Unknown deletion selector</value></data>
+  <data name="GraphicsUnknownGraphicsAction" xml:space="preserve"><value>Unknown graphics action</value></data>
+  <data name="GraphicsUnsupportedGraphicsFeature" xml:space="preserve"><value>Unsupported graphics feature</value></data>
+  <data name="GraphicsUnsupportedImageFormat" xml:space="preserve"><value>Unsupported image format</value></data>
+  <data name="GraphicsUnsupportedPNGEncoding" xml:space="preserve"><value>Unsupported PNG encoding</value></data>
+  <data name="GraphicsUnsupportedTransmissionMedium" xml:space="preserve"><value>Unsupported transmission medium</value></data>
+</root>

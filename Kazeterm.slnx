@@ -1,0 +1,18 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/Kaze.Graphics/Kaze.Graphics.csproj" />
+    <Project Path="src/Kaze.Platform/Kaze.Platform.csproj" />
+    <Project Path="src/Kaze.Terminal.VT/Kaze.Terminal.VT.csproj" />
+    <Project Path="src/Kaze.Terminal.UI/Kaze.Terminal.UI.csproj" />
+    <Project Path="src/Kaze.Terminal/Kaze.Terminal.csproj" />
+    <Project Path="src/Kaze.UI.Framework/Kaze.UI.Framework.csproj" />
+    <Project Path="src/Kaze.Workbench.UI/Kaze.Workbench.UI.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/Kaze.Terminal.Tests/Kaze.Terminal.Tests.csproj" />
+    <Project Path="tests/Kaze.UI.Framework.Tests/Kaze.UI.Framework.Tests.csproj" />
+  </Folder>
+  <Folder Name="/benchmarks/">
+    <Project Path="benchmarks/Kaze.Terminal.Benchmarks/Kaze.Terminal.Benchmarks.csproj" />
+  </Folder>
+</Solution>
