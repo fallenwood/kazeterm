@@ -79,6 +79,8 @@ public static class TerminalIds
     public const string UiFontSize = "UI font size";
     public const string BlinkingCursor = "Blinking cursor";
     public const string Transitions = "UI transitions";
+    public const string BackgroundOpacity = "Background opacity";
+    public const string BackgroundBlur = "Blur behind window";
     public const string ResetKeys = "Reset keys";
     public const string Theme = "Theme";
     public const string UiStyle = "UI style";

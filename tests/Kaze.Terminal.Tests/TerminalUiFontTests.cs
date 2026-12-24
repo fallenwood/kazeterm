@@ -217,6 +217,11 @@ public sealed partial class TerminalUiTests
         app.ui.Render(canvas, bounds);
         Assert.True(app.State.settingsFieldRects[TerminalIds.UiFontFamily].Height > family.Height);
         Assert.True(app.State.settingsFieldRects[TerminalIds.UiFontSize].Right < bounds.Width);
+        var opacity = app.State.settingsFieldRects[TerminalIds.BackgroundOpacity];
+        var largeFamily = app.State.settingsFieldRects[TerminalIds.UiFontFamily];
+        Assert.True(largeFamily.Top - 6 - (opacity.MidY + 4) >= 23);
+        var theme = app.State.settingsRects.First(value => value.Label.StartsWith(TerminalIds.ThemePrefix, StringComparison.Ordinal)).Rect;
+        Assert.True(largeFamily.Bottom + 4 <= theme.Top);
         app.State.settingsQuery = "UI font size";
         Assert.Equal(TerminalIds.UiFontSize, Assert.Single(app.ui.Settings.SearchResults()).Label);
         app.ui.Settings.OpenSearchResult();

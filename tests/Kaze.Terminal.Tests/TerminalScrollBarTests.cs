@@ -99,6 +99,42 @@ public sealed class TerminalScrollBarTests
         Assert.Equal(0, normal.OffsetAt(0));
     }
 
+    [Fact]
+    public void ScrollbarUsesTheTerminalBackgroundAndKeepsThumbColorsIndependentOfOpacity()
+    {
+        var buffer = new TerminalBuffer(20, 2, 100);
+        for (var index = 0; index < 20; index++) buffer.Write("line\r\n");
+        var rect = new SKRect(0, 0, 140, 100);
+        var geometry = TerminalScrollBarGeometry.Measure(buffer, rect, false);
+        using var bitmap = new SKBitmap(140, 100);
+        using var canvas = new SKCanvas(bitmap);
+        var background = new SKColor(32, 48, 64, 128);
+        var track = new SKColor(40, 56, 72, 128);
+        var foreground = new SKColor(245, 245, 245);
+        var thumb = geometry.Thumb;
+        var previousRed = 0;
+        foreach (var (hovered, pressed, expectedAlpha) in new[] { (false, false, 95), (true, false, 160), (false, true, 210) })
+        {
+            canvas.Clear(SKColors.Transparent);
+            TerminalScrollBarGeometry.Draw(canvas, buffer, geometry, track, foreground, SKColors.Gray, SKColors.Blue, hovered, pressed, background);
+            canvas.Flush();
+            var y = (int)geometry.Track.Top + 8;
+            var trackPixel = bitmap.GetPixel((int)thumb.MidX, y);
+            if (hovered || pressed)
+            {
+                Assert.True(trackPixel.Alpha > background.Alpha);
+                Assert.NotEqual(background, trackPixel);
+            }
+            else Assert.Equal(background, trackPixel);
+            var thumbPixel = bitmap.GetPixel((int)thumb.MidX, (int)thumb.MidY);
+            Assert.True(thumbPixel.Red > trackPixel.Red);
+            Assert.True(thumbPixel.Red > previousRed);
+            Assert.True(thumbPixel.Red < foreground.Red);
+            Assert.True(thumbPixel.Alpha > expectedAlpha);
+            previousRed = thumbPixel.Red;
+        }
+    }
+
     private static void Fill(TerminalBuffer buffer, int count)
     {
         for (var index = 0; index < count; index++) buffer.Write("line\r\n");

@@ -53,6 +53,8 @@ public static class TerminalAlacrittyImport
         if (int.TryParse(Get("scrolling.history"), out var history)) current.Scrollback = history;
         if (Get("cursor.style.shape") is { } shape) current.Cursor = shape;
         if (Get("cursor.style.blinking") is { } blinking) current.BlinkingCursor = blinking is "Always" or "On";
+        if (float.TryParse(Get("window.opacity"), NumberStyles.Float, CultureInfo.InvariantCulture, out var opacity) && float.IsFinite(opacity)) current.BackgroundOpacity = opacity;
+        if (bool.TryParse(Get("window.blur"), out var blur)) current.BackgroundBlur = blur;
         if (bool.TryParse(Get("selection.save_to_clipboard"), out var copy)) current.CopyOnSelect = copy;
         if (bool.TryParse(Get("mouse.hide_when_typing"), out var hide)) current.FocusOnHover = !hide;
         if ((Get("general.working_directory") ?? Get("working_directory")) is { } directory) current.WorkingDirectory = directory;

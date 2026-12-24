@@ -51,6 +51,19 @@ public static class TerminalChrome
         };
     }
 
+    public static TerminalChromePalette BackgroundOpacity(TerminalChromePalette palette, float opacity)
+    {
+        if (opacity >= 1) return palette;
+        var alpha = (byte)Math.Round(Math.Clamp(opacity, 0, 1) * 255);
+        static SKColor WithOpacity(SKColor color, byte alpha) => color.WithAlpha((byte)Math.Round(color.Alpha * alpha / 255f));
+        return palette with
+        {
+            Background = WithOpacity(palette.Background, alpha), Chrome = WithOpacity(palette.Chrome, alpha),
+            Border = WithOpacity(palette.Border, alpha), Hover = WithOpacity(palette.Hover, alpha),
+            Active = WithOpacity(palette.Active, alpha), Selection = WithOpacity(palette.Selection, alpha)
+        };
+    }
+
     public static float StyleRadius(TerminalChromePalette palette, float radius)
         => palette.Style != TerminalUiStyle.WinUi3 || radius <= 0 ? radius : radius >= 5 ? 8 : radius >= 4 ? 6 : radius;
 

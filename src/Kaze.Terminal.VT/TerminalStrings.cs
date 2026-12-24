@@ -77,6 +77,13 @@ public static class TerminalStrings
     public static string UiFontSize => Get(nameof(UiFontSize));
     public static string BlinkingCursor => Get(nameof(BlinkingCursor));
     public static string Transitions => Get(nameof(Transitions));
+    public static string BackgroundOpacity => Get(nameof(BackgroundOpacity));
+    public static string BackgroundBlur => Get(nameof(BackgroundBlur));
+    public static string Opacity => Get(nameof(Opacity));
+    public static string Blur => Get(nameof(Blur));
+    public static string WindowsBlurDisabled => Get(nameof(WindowsBlurDisabled));
+    public static string WindowsBlurHint => Get(nameof(WindowsBlurHint));
+    public static string TransparencyUnavailable(string detail) => string.Format(Get(nameof(TransparencyUnavailable)), detail);
     public static string ResetKeys => Get(nameof(ResetKeys));
     public static string Theme => Get(nameof(Theme));
     public static string UiStyle => Get(nameof(UiStyle));
@@ -161,6 +168,7 @@ public static class TerminalStrings
         TerminalIds.DefaultProfile => Get("DefaultProfileDescription"), TerminalIds.FontFamily => Get("FontFamilyDescription"), TerminalIds.FontSize => Get("FontSizeDescription"),
         TerminalIds.UiFontFamily => Get("UiFontFamilyDescription"), TerminalIds.UiFontSize => Get("UiFontSizeDescription"),
         TerminalIds.Cursor => Get("CursorDescription"), TerminalIds.BlinkingCursor => Get("BlinkingCursorDescription"), TerminalIds.Transitions => Get("TransitionsDescription"),
+        TerminalIds.BackgroundOpacity => Get("BackgroundOpacityDescription"), TerminalIds.BackgroundBlur => Get("BackgroundBlurDescription"),
         TerminalIds.UiStyle => Get("UiStyleDescription"),
         TerminalIds.Notifications => Get("NotificationsDescription"), TerminalIds.AutoUpdate => Get("AutoUpdateDescription"), TerminalIds.UpdateUrl => Get("UpdateUrlDescription"),
         TerminalIds.CheckUpdate => Get("CheckUpdateDescription"), TerminalIds.InstallUpdate => Get("InstallUpdateDescription"), TerminalIds.RemoteControl => Get("RemoteControlDescription"),
@@ -177,6 +185,7 @@ public static class TerminalStrings
     public static string Shell => Get(nameof(Shell));
     public static string FontSizeMustBeNumber => Get(nameof(FontSizeMustBeNumber));
     public static string UiFontSizeMustBeNumber => Get(nameof(UiFontSizeMustBeNumber));
+    public static string BackgroundOpacityMustBeNumber => Get(nameof(BackgroundOpacityMustBeNumber));
     public static string ScrollbackMustBeWhole => Get(nameof(ScrollbackMustBeWhole));
     public static string ConfigurationRequiresToml => Get(nameof(ConfigurationRequiresToml));
     public static string ConfigurationFileMissing(string path) => Format(nameof(ConfigurationFileMissing), path);
@@ -237,6 +246,7 @@ public static class TerminalStrings
         TerminalIds.NewProfile => NewProfile, TerminalIds.DiscoverProfiles => DiscoverProfiles, TerminalIds.ImportAlacritty => ImportAlacritty,
         TerminalIds.ProfileName => ProfileName, TerminalIds.ProfileArguments => ProfileArguments, TerminalIds.ProfileDirectory => ProfileDirectory, TerminalIds.ProfileEnvironment => ProfileEnvironment,
         TerminalIds.ProfileShell => ProfileShell, TerminalIds.DefaultProfile => DefaultProfile, TerminalIds.FontFamily => FontFamily, TerminalIds.FontSize => FontSize, TerminalIds.BlinkingCursor => BlinkingCursor, TerminalIds.Transitions => Transitions,
+        TerminalIds.BackgroundOpacity => BackgroundOpacity, TerminalIds.BackgroundBlur => BackgroundBlur,
         TerminalIds.UiFontFamily => UiFontFamily, TerminalIds.UiFontSize => UiFontSize,
         TerminalIds.ResetKeys => ResetKeys, TerminalIds.Theme => Theme, TerminalIds.UiStyle => UiStyle, TerminalIds.AutoUpdate => AutoUpdate, TerminalIds.UpdateUrl => UpdateUrl, TerminalIds.CheckUpdate => CheckUpdate,
         TerminalIds.InstallUpdate => InstallUpdate, TerminalIds.RemoteControl => RemoteControl, TerminalIds.RemoteName => RemoteName, TerminalIds.EnvironmentVariables => EnvironmentVariables, TerminalIds.TabTitle => TabTitle, TerminalIds.TabGroup => TabGroup,

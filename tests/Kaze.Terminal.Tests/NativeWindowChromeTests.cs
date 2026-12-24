@@ -1,6 +1,7 @@
 namespace Kaze.Terminal.Tests;
 
 using System.Runtime.InteropServices;
+using Kaze.Rendering;
 using Silk.NET.Maths;
 using Silk.NET.Windowing;
 using Silk.NET.Windowing.Glfw;
@@ -142,6 +143,60 @@ public sealed class NativeWindowChromeTests
         GC.KeepAlive(callback);
     }
 
+    [Fact]
+    public void WindowsDirect3DWindowCanPresentTransparentAndOpaqueFrames()
+    {
+        if (!OperatingSystem.IsWindows() || GetSystemMetrics(80) == 0) return;
+        GlfwWindowing.RegisterPlatform();
+        using var window = Window.Create(WindowOptions.Default with
+        {
+            Title = "Kazeterm transparency test", Size = new Vector2D<int>(320, 240), API = GraphicsAPI.None,
+            WindowBorder = WindowBorder.Resizable, IsVisible = false, TransparentFramebuffer = true
+        });
+        window.Initialize();
+        var hwnd = window.Native?.Win32.GetValueOrDefault().Hwnd ?? 0;
+        Assert.NotEqual(0, hwnd);
+        NativeWindowChrome.HideSystemCaption(hwnd);
+        var transparency = new NativeWindowTransparency();
+        transparency.PrepareWindows(hwnd);
+        using var renderer = new Kaze.Rendering.D3D12SurfaceRenderer(hwnd, 320, 240);
+        Assert.True(renderer.SupportsTransparency);
+        transparency.Apply(hwnd, true, true);
+        using var bitmap = new SkiaSharp.SKBitmap(new SkiaSharp.SKImageInfo(320, 240, SkiaSharp.SKColorType.Rgba8888, SkiaSharp.SKAlphaType.Premul));
+        using var canvas = new SkiaSharp.SKCanvas(bitmap);
+        canvas.Clear(SkiaSharp.SKColors.Transparent);
+        renderer.Draw(bitmap, 320, 240);
+        canvas.Clear(SkiaSharp.SKColors.Black);
+        renderer.Draw(bitmap, 320, 240);
+        renderer.Draw(bitmap, 320, 240);
+        window.IsVisible = true;
+        Assert.True(window.IsVisible);
+        transparency.Apply(hwnd, false, false);
+    }
+
+    [Fact]
+    public void WindowsWgpuUsesDirectCompositionWhenItCannotPresentAlpha()
+    {
+        if (!OperatingSystem.IsWindows() || GetSystemMetrics(80) == 0) return;
+        GlfwWindowing.RegisterPlatform();
+        using var window = Window.Create(WindowOptions.Default with
+        {
+            Title = "Kazeterm wgpu transparency test", Size = new Vector2D<int>(320, 240), API = GraphicsAPI.None,
+            WindowBorder = WindowBorder.Resizable, IsVisible = false, TransparentFramebuffer = true
+        });
+        window.Initialize();
+        var hwnd = window.Native?.Win32.GetValueOrDefault().Hwnd ?? 0;
+        Assert.NotEqual(0, hwnd);
+        NativeWindowChrome.HideSystemCaption(hwnd);
+        new NativeWindowTransparency().PrepareWindows(hwnd);
+        using var wgpu = new WgpuSurfaceRenderer(window);
+        var supportsTransparency = wgpu.SupportsTransparency;
+        using var actual = Application.EnsureWindowsTransparencyRenderer(wgpu, hwnd, 320, 240);
+        if (!supportsTransparency) Assert.IsType<D3D12SurfaceRenderer>(actual);
+        else Assert.Same(wgpu, actual);
+        Assert.True(actual.SupportsTransparency);
+    }
+
     private static void AssertBounds(NativeWindowChrome.NativeRect monitor, NativeWindowChrome.NativeRect work, int x, int y, int width, int height)
     {
         var (position, size) = NativeWindowChrome.MaximizeBounds(monitor, work);
@@ -187,6 +242,9 @@ public sealed class NativeWindowChromeTests
 
     [DllImport("user32.dll")]
     private static extern bool GetWindowRect(nint hwnd, out NativeWindowChrome.NativeRect rect);
+
+    [DllImport("user32.dll")]
+    private static extern int GetSystemMetrics(int index);
 
     [DllImport("user32.dll")]
     private static extern nint MonitorFromWindow(nint hwnd, int flags);

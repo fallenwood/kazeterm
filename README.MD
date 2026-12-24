@@ -59,6 +59,10 @@ imports = ["~/kazeterm.windows.toml"]
 theme = "one"
 theme_mode = "dark"
 
+[appearance]
+background_opacity = 1.0
+background_blur = false
+
 [terminal]
 scrollback_lines = 10000
 copy_on_select = false
@@ -76,6 +80,8 @@ Later imports override earlier imports; imported files override the base file. R
 Cascadia Code NF is bundled and selected as the default terminal font; no installation is required. Choose **Font → Font family** to select another installed font, or `System` for the platform monospace font. The UI font remains independent and uses the platform default unless changed.
 
 In **Terminal → Scrollback mode**, choose Ring buffer or Page buffer. `0` disables history in both modes. A negative limit enables unlimited history only in Page buffer mode. In **Appearance → UI style**, choose Default or WinUI 3. `ui_style = "default"` restores the original style. Fluent, Solarized, One, and Kanagawa themes are available; `theme = "one"` selects Fluent in shared TOML.
+
+In **Appearance**, set **Background opacity** from `0` (fully transparent) to `1` (opaque, the default); terminal and interface text remain opaque. Enable **Blur behind window** to blur the desktop when transparency is active, if supported. The equivalent TOML keys are `[appearance] background_opacity` and `background_blur`. Transparency requires compositor support; blur is supported on Windows and macOS, not on Linux/Wayland. Windows also requires **Settings → Personalization → Colors → Transparency effects**; if that is off, Kazeterm keeps the transparent backdrop without blur. If wgpu cannot present transparent frames on Windows, Kazeterm switches to Direct3D 12 composition when transparency is enabled. Settings and external TOML changes apply to open windows.
 
 ### Remote control and updates
 

@@ -41,12 +41,13 @@ internal sealed class TerminalPanesComponent(Application app) : TerminalUiCompon
         this.State.scrollbars.Add((pane, scrollbar));
         var palette = this.State.Palette;
         var hovered = scrollbar.Contains(this.State.hover);
-        TerminalScrollBarGeometry.Draw(canvas, session.Buffer, scrollbar, palette.Chrome, palette.Foreground, palette.Border, palette.Accent, hovered, ReferenceEquals(this.State.scrollPane, pane) && this.State.scrollDrag is not null);
+        TerminalScrollBarGeometry.Draw(canvas, session.Buffer, scrollbar, palette.Chrome, palette.Foreground, palette.Border, palette.Accent, hovered, ReferenceEquals(this.State.scrollPane, pane) && this.State.scrollDrag is not null, palette.Background);
         if (styled) TerminalChrome.Outline(canvas, TerminalChrome.Inset(rect, 2, 2), palette.Border, 8);
         var focus = this.State.PaneFocus(pane, ReferenceEquals(tab.Active, pane), TerminalUiState.Now);
         if (this.app.layout.Tabs.Count > 0 && tab.Panes().Count() > 1 && focus < 1)
         {
-            TerminalChrome.Surface(canvas, rect, this.State.Palette.Background.WithAlpha((byte)Math.Round(65 * (1 - focus))), 0);
+            var background = this.State.Palette.Background;
+            TerminalChrome.Surface(canvas, rect, background.WithAlpha((byte)Math.Round(background.Alpha * 65 / 255f * (1 - focus))), 0);
         }
     }
 

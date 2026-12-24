@@ -1,5 +1,6 @@
 namespace Kaze.Terminal;
 
+using Kaze.Rendering;
 using Kaze.Terminal.UI;
 using Kaze.Terminal.VT;
 using Kaze.UI.Framework.Components;
@@ -7,14 +8,16 @@ using SkiaSharp;
 
 internal sealed partial class Application
 {
-    private void Render()
+    internal void Render()
     {
-        if (this.renderer is null || !this.CanRender) return;
+        var renderer = this.renderer;
+        if (renderer is null || !this.CanRender) return;
         this.RefreshScale();
         var size = this.window.FramebufferSize;
         if (size.X <= 0 || size.Y <= 0) return;
         var now = TerminalUiState.Now;
         Interlocked.Exchange(ref this.dirty, 0);
+        renderer = this.EnsureTransparencyRenderer(renderer, this.config.BackgroundOpacity < 1, size.X, size.Y);
         if (this.bitmap.Width != size.X || this.bitmap.Height != size.Y)
         {
             this.bitmap.Dispose();
@@ -24,19 +27,56 @@ internal sealed partial class Application
         var height = this.LayoutHeight;
         using var canvas = new SKCanvas(this.bitmap);
         var palette = this.State.Palette;
-        canvas.Clear(palette.Background);
+        this.ApplyTransparency();
+        var transparent = this.config.BackgroundOpacity < 1 && renderer.SupportsTransparency;
+        canvas.Clear(transparent ? SKColors.Transparent : palette.Background.WithAlpha(255));
         var scale = TerminalDisplayScale.CanvasScale(size.X, size.Y, width, height);
         canvas.Scale(scale.X, scale.Y);
         if (!this.State.customTabBarWidth) this.State.tabBarWidth = TerminalChrome.TabSidebarWidth(width);
-        this.ui.Render(canvas, new UiRect(0, 0, width, height), now);
-        if (!this.nativeOpacity && this.State.windowFade.Value < 1)
+        var fade = this.State.windowFade.Value;
+        var fadeLayer = !this.nativeOpacity && fade < 1 && transparent;
+        if (fadeLayer)
         {
-            using var fade = new SKPaint { Color = palette.Background.WithAlpha((byte)Math.Round(255 * (1 - this.State.windowFade.Value))) };
-            canvas.DrawRect(0, 0, width, height, fade);
+            using var paint = new SKPaint { Color = SKColors.White.WithAlpha((byte)Math.Round(255 * fade)) };
+            canvas.SaveLayer(paint);
         }
-        this.renderer.Draw(this.bitmap, size.X, size.Y);
-        this.ApplyWindowOpacity(this.State.windowFade.Value);
+        this.ui.Render(canvas, new UiRect(0, 0, width, height), now);
+        if (fadeLayer) canvas.Restore();
+        if (!this.nativeOpacity && fade < 1 && !transparent)
+        {
+            using var paint = new SKPaint { Color = palette.Background.WithAlpha((byte)Math.Round(255 * (1 - fade))) };
+            canvas.DrawRect(0, 0, width, height, paint);
+        }
+        renderer.Draw(this.bitmap, size.X, size.Y);
+        this.ApplyWindowOpacity(fade);
         this.frames.Rendered(now, this.CursorBlinking);
+    }
+
+    private ISurfaceRenderer EnsureTransparencyRenderer(ISurfaceRenderer renderer, bool transparent, int width, int height)
+    {
+        if (!transparent || this.windowsTransparencyFallbackFailed) return renderer;
+        var window = this.WindowHandle;
+        if (window == 0) return renderer;
+        try
+        {
+            var fallback = EnsureWindowsTransparencyRenderer(renderer, window, width, height);
+            if (!ReferenceEquals(fallback, renderer)) this.renderer = fallback;
+            return fallback;
+        }
+        catch (Exception exception) when (exception is InvalidOperationException or DllNotFoundException)
+        {
+            this.windowsTransparencyFallbackFailed = true;
+            this.State.error = TerminalStrings.TransparencyUnavailable(exception.Message);
+            return renderer;
+        }
+    }
+
+    internal static ISurfaceRenderer EnsureWindowsTransparencyRenderer(ISurfaceRenderer renderer, nint window, int width, int height)
+    {
+        if (!OperatingSystem.IsWindows() || renderer is not WgpuSurfaceRenderer || renderer.SupportsTransparency) return renderer;
+        var fallback = new D3D12SurfaceRenderer(window, width, height);
+        renderer.Dispose();
+        return fallback;
     }
 
     private void ProcessTerminalEvents()

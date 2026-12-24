@@ -27,12 +27,15 @@ public sealed unsafe class D3D12SurfaceRenderer : ISurfaceRenderer
     private ComPtr<IDXGIFactory2> factory;
     private ComPtr<IDXGISwapChain1> swapChain1;
     private ComPtr<IDXGISwapChain3> swapChain;
+    private WindowsDirectComposition? composition;
     private uint uploadWidth;
     private uint uploadHeight;
     private uint framebufferWidth;
     private uint framebufferHeight;
     private ulong fenceValue;
     private bool disposed;
+
+    public bool SupportsTransparency => this.composition is not null;
 
     public D3D12SurfaceRenderer(nint windowHandle, int width, int height)
     {
@@ -42,7 +45,12 @@ public sealed unsafe class D3D12SurfaceRenderer : ISurfaceRenderer
 #pragma warning disable CS0618
         this.dxgi = DXGI.GetApi();
 #pragma warning restore CS0618
-        this.Initialize(windowHandle);
+        try { this.Initialize(windowHandle); }
+        catch
+        {
+            this.Dispose();
+            throw;
+        }
     }
 
     public void Draw(SKBitmap bitmap, int framebufferWidth, int framebufferHeight)
@@ -130,6 +138,7 @@ public sealed unsafe class D3D12SurfaceRenderer : ISurfaceRenderer
         this.fence.Dispose();
         this.swapChain.Dispose();
         this.swapChain1.Dispose();
+        this.composition?.Dispose();
         this.factory.Dispose();
         this.commandQueue.Dispose();
         this.device.Dispose();
@@ -152,31 +161,31 @@ public sealed unsafe class D3D12SurfaceRenderer : ISurfaceRenderer
         CommandQueueDesc queueDescription = default;
         queueDescription.Type = CommandListType.Direct;
         ThrowIfFailed(this.device.Get().CreateCommandQueue(ref queueDescription, out this.commandQueue));
+        this.composition = new WindowsDirectComposition(windowHandle);
         var swapChainDescription = new SwapChainDesc1
         {
             Width = this.framebufferWidth,
             Height = this.framebufferHeight,
-            Format = Silk.NET.DXGI.Format.FormatR8G8B8A8Unorm,
+            Format = Silk.NET.DXGI.Format.FormatB8G8R8A8Unorm,
             SampleDesc = new Silk.NET.DXGI.SampleDesc { Count = 1, Quality = 0 },
             BufferUsage = 0x20,
             BufferCount = FrameCount,
             Scaling = Scaling.Stretch,
-            SwapEffect = SwapEffect.FlipDiscard,
-            AlphaMode = AlphaMode.Ignore,
+            SwapEffect = SwapEffect.FlipSequential,
+            AlphaMode = AlphaMode.Premultiplied,
             Flags = 0
         };
-        ThrowIfFailed(this.factory.Get().CreateSwapChainForHwnd(
+        ThrowIfFailed(this.factory.Get().CreateSwapChainForComposition(
             this.commandQueue,
-            windowHandle,
             ref swapChainDescription,
-            (Silk.NET.DXGI.SwapChainFullscreenDesc*)null,
             default(ComPtr<IDXGIOutput>),
-            ref this.swapChain1));
+            ref this.swapChain1), "creating the swap chain");
 
         void* swapChainPointer = null;
         var swapChainId = SilkMarshal.GuidOf<IDXGISwapChain3>();
         ThrowIfFailed(this.swapChain1.Get().QueryInterface(ref swapChainId, ref swapChainPointer));
         this.swapChain = new ComPtr<IDXGISwapChain3>((IDXGISwapChain3*)swapChainPointer);
+        this.composition.Attach((nint)this.swapChain1.Handle);
 
         for (var index = 0; index < FrameCount; index++)
         {
@@ -214,7 +223,7 @@ public sealed unsafe class D3D12SurfaceRenderer : ISurfaceRenderer
             FrameCount,
             width,
             height,
-            Silk.NET.DXGI.Format.FormatR8G8B8A8Unorm,
+            Silk.NET.DXGI.Format.FormatB8G8R8A8Unorm,
             0));
         this.framebufferWidth = width;
         this.framebufferHeight = height;
@@ -236,7 +245,7 @@ public sealed unsafe class D3D12SurfaceRenderer : ISurfaceRenderer
             Height = height,
             DepthOrArraySize = 1,
             MipLevels = 1,
-            Format = Silk.NET.DXGI.Format.FormatR8G8B8A8Unorm,
+            Format = Silk.NET.DXGI.Format.FormatB8G8R8A8Unorm,
             SampleDesc = new Silk.NET.DXGI.SampleDesc { Count = 1, Quality = 0 },
             Layout = TextureLayout.LayoutUnknown,
             Flags = ResourceFlags.None
@@ -296,8 +305,22 @@ public sealed unsafe class D3D12SurfaceRenderer : ISurfaceRenderer
         {
             var source = pixels.Slice(y * bitmap.RowBytes, rowBytes);
             var destination = new Span<byte>((byte*)this.mappedUploads[frameIndex] + y * rowPitch, rowBytes);
-            source.CopyTo(destination);
+            CopyBitmapRow(source, destination, bitmap.ColorType);
         }
+    }
+
+    internal static void CopyBitmapRow(ReadOnlySpan<byte> source, Span<byte> destination, SKColorType color)
+    {
+        if (color != SKColorType.Rgba8888) { source.CopyTo(destination); return; }
+        var pixels = source.Length / 4 * 4;
+        for (var index = 0; index < pixels; index += 4)
+        {
+            destination[index] = source[index + 2];
+            destination[index + 1] = source[index + 1];
+            destination[index + 2] = source[index];
+            destination[index + 3] = source[index + 3];
+        }
+        source[pixels..].CopyTo(destination[pixels..]);
     }
 
     private void SignalFrame(int frameIndex)
@@ -359,11 +382,12 @@ public sealed unsafe class D3D12SurfaceRenderer : ISurfaceRenderer
         };
     }
 
-    private static void ThrowIfFailed(int result)
+    private static void ThrowIfFailed(int result, string? operation = null)
     {
         if (result < 0)
         {
-            throw new InvalidOperationException($"Direct3D 12 call failed: 0x{(uint)result:x8}", Marshal.GetExceptionForHR(result));
+            var context = operation is null ? "" : $" while {operation}";
+            throw new InvalidOperationException($"Direct3D 12 call failed{context}: 0x{(uint)result:x8}", Marshal.GetExceptionForHR(result));
         }
     }
 

@@ -94,6 +94,20 @@ internal static class TerminalKazeConfiguration
         config.Height = (int)Number(effective, config.Height, "window", "height");
         config.RestoreWorkspace = Boolean(effective, config.RestoreWorkspace, "window", "restore_workspace");
         config.KeyDebug = Boolean(effective, config.KeyDebug, "window", "key_debug_mode");
+        if (Get(effective, "appearance", "background_opacity") is { } opacity)
+        {
+            if (opacity is not (long or double or float))
+            {
+                throw new IOException("Invalid appearance.background_opacity: expected a finite number between 0 and 1.");
+            }
+            var value = Number(effective, config.BackgroundOpacity, "appearance", "background_opacity");
+            if (!float.IsFinite(value) || value < 0 || value > 1)
+            {
+                throw new IOException("Invalid appearance.background_opacity: expected a finite number between 0 and 1.");
+            }
+            config.BackgroundOpacity = value;
+        }
+        config.BackgroundBlur = Boolean(effective, config.BackgroundBlur, "appearance", "background_blur");
         config.VerticalTabs = Boolean(effective, config.VerticalTabs, "tab", "vertical");
         config.CloseOnLastTab = Boolean(effective, config.CloseOnLastTab, "tab", "close_on_last");
         config.Scrollback = Get(effective, "terminal", "scrollback_lines") switch
@@ -175,6 +189,7 @@ internal static class TerminalKazeConfiguration
             ["colors.theme"] = theme, ["colors.theme_mode"] = mode, ["font.family"] = config.FontFamily, ["font.size"] = config.FontSize,
             ["kaze.ui_font_family"] = config.UiFontFamily, ["kaze.ui_font_size"] = config.UiFontSize,
             ["window.width"] = config.Width, ["window.height"] = config.Height, ["window.restore_workspace"] = config.RestoreWorkspace, ["window.key_debug_mode"] = config.KeyDebug,
+            ["appearance.background_opacity"] = config.BackgroundOpacity, ["appearance.background_blur"] = config.BackgroundBlur,
             ["tab.vertical"] = config.VerticalTabs, ["tab.close_on_last"] = config.CloseOnLastTab, ["terminal.scrollback_lines"] = config.Scrollback,
             ["terminal.copy_on_select"] = config.CopyOnSelect, ["terminal.focus_terminal_on_hover"] = config.FocusOnHover, ["terminal.minimap_enabled"] = config.ShowMinimap,
             ["terminal.working_directory"] = config.WorkingDirectory, ["terminal.default_profile"] = config.DefaultProfile, ["terminal.env"] = Copy(config.Environment),
@@ -232,6 +247,7 @@ internal static class TerminalKazeConfiguration
             if (key == "kaze.ui_font_family" && value is null) value = "";
             if (key == "colors.theme_mode" && value is null && exists) continue;
             if (key == "colors.theme_mode" && value is null) value = "dark";
+            if (key == "appearance.background_opacity" && value is float opacity) value = double.Parse(opacity.ToString("G", CultureInfo.InvariantCulture), CultureInfo.InvariantCulture);
             if (key is "font.size" or "kaze.ui_font_size" or "window.width" or "window.height" && value is not null) value = Convert.ToDouble(value, CultureInfo.InvariantCulture);
             if (Set(root, key, value)) changed = true;
         }
@@ -767,6 +783,8 @@ internal static class TerminalKazeConfiguration
         config.Height = (int)snapshot["window.height"]!;
         config.RestoreWorkspace = (bool)snapshot["window.restore_workspace"]!;
         config.KeyDebug = (bool)snapshot["window.key_debug_mode"]!;
+        config.BackgroundOpacity = snapshot.TryGetValue("appearance.background_opacity", out var opacity) && opacity is float value ? value : 1;
+        config.BackgroundBlur = snapshot.TryGetValue("appearance.background_blur", out var blur) && blur is true;
         config.VerticalTabs = (bool)snapshot["tab.vertical"]!;
         config.CloseOnLastTab = (bool)snapshot["tab.close_on_last"]!;
         config.Scrollback = (int)snapshot["terminal.scrollback_lines"]!;

@@ -1123,7 +1123,7 @@ public sealed partial class TerminalUiTests
         return false;
     }
 
-    private static IMouse MouseAt(float x, float y)
+    internal static IMouse MouseAt(float x, float y)
     {
         var mouse = DispatchProxy.Create<IMouse, MouseStub>();
         ((MouseStub)(object)mouse).Position = new Vector2(x, y);

@@ -201,7 +201,8 @@ internal sealed class TerminalUiState : IDisposable
             var colors = TerminalThemes.Find(this.configuration.Theme, this.configuration.ThemeMode).Palette;
             var highContrast = colors.Background == colors.Chrome && colors.Border == colors.Foreground;
             colors = colors with { Background = this.Color("primary.background", colors.Background), Foreground = this.Color("primary.foreground", colors.Foreground), Accent = this.Color("cursor.cursor", colors.Accent) };
-            return TerminalChrome.StylePalette(colors, this.configuration.UiStyle, highContrast);
+            colors = TerminalChrome.StylePalette(colors, this.configuration.UiStyle, highContrast);
+            return TerminalChrome.BackgroundOpacity(colors, this.configuration.BackgroundOpacity);
         }
     }
 

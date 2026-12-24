@@ -43,7 +43,9 @@ internal sealed partial class Application : IDisposable
     private (int Width, int Height)? initialLogicalSize;
     private Vector2D<int>? requestedPosition;
     private bool nativeOpacity;
+    private bool windowsTransparencyFallbackFailed;
     private float lastWindowOpacity = 1;
+    private readonly NativeWindowTransparency transparency = new();
     private float minimumScale;
     private bool closeRequested;
     private readonly Func<WindowOptions, IWindow>? windowFactory;
@@ -76,7 +78,7 @@ internal sealed partial class Application : IDisposable
         this.window = (windowFactory ?? Window.Create)(WindowOptions.Default with
         {
             Title = TerminalStrings.ApplicationName, Size = new Vector2D<int>(this.config.Width, this.config.Height), API = GraphicsAPI.None,
-            VSync = true, WindowBorder = WindowBorder.Resizable, IsEventDriven = false, ShouldSwapAutomatically = false, IsVisible = false
+            VSync = true, WindowBorder = WindowBorder.Resizable, IsEventDriven = false, ShouldSwapAutomatically = false, IsVisible = false, TransparentFramebuffer = true
         });
         this.window.Load += this.Load;
         this.window.Render += _ => this.Render();
@@ -106,10 +108,12 @@ internal sealed partial class Application : IDisposable
             // The frame-change message must reach the hook before Windows caches the client inset.
             this.windowsInput = WindowsInputMethod.TryCreate(this.WindowHandle, true);
             NativeWindowChrome.HideSystemCaption(this.WindowHandle);
+            this.transparency.PrepareWindows(this.WindowHandle);
         }
         this.renderer = this.graphicsBackend == GraphicsBackend.D3D12
             ? new D3D12SurfaceRenderer(this.window.Native!.Win32.GetValueOrDefault().Hwnd, this.window.FramebufferSize.X, this.window.FramebufferSize.Y)
             : new WgpuSurfaceRenderer(this.window);
+        this.ApplyTransparency();
         this.input = this.window.CreateInput();
         foreach (var keyboard in this.input.Keyboards)
         {
@@ -132,7 +136,7 @@ internal sealed partial class Application : IDisposable
         if (this.manager.Primary == this && this.config.AutoUpdate) this.services.CheckUpdate();
         if (this.config.Transitions)
         {
-            this.nativeOpacity = this.TryNativeOpacity(0);
+            if (this.config.BackgroundOpacity >= 1) this.nativeOpacity = this.TryNativeOpacity(0);
             this.State.windowFade.Reset(0);
             this.State.windowFade.Set(1, TerminalUiState.Now);
         }
@@ -219,7 +223,7 @@ internal sealed partial class Application : IDisposable
 
     private unsafe bool TryNativeOpacity(float opacity)
     {
-        if (!this.window.IsInitialized || OperatingSystem.IsLinux() && this.window.Native?.Wayland is not null) return false;
+        if (!this.window.IsInitialized || OperatingSystem.IsWindows() || OperatingSystem.IsLinux() && this.window.Native?.Wayland is not null) return false;
         var handle = this.window.Native?.Glfw ?? 0;
         if (handle == 0) return false;
         var glfw = Glfw.GetApi();
@@ -229,11 +233,21 @@ internal sealed partial class Application : IDisposable
 
     private unsafe void ApplyWindowOpacity(float opacity)
     {
+        opacity = this.config.BackgroundOpacity < 1 ? 1 : opacity;
         if (!this.nativeOpacity || this.lastWindowOpacity == opacity || opacity > 0 && opacity < 1 && Math.Abs(this.lastWindowOpacity - opacity) < 0.005f) return;
         this.lastWindowOpacity = opacity;
         var handle = this.window.Native?.Glfw ?? 0;
         if (handle != 0) Glfw.GetApi().SetWindowOpacity((WindowHandle*)handle, opacity);
     }
+
+    private void ApplyTransparency()
+    {
+        if (!this.window.IsInitialized) return;
+        var transparent = this.config.BackgroundOpacity < 1;
+        var handle = OperatingSystem.IsWindows() ? this.WindowHandle : OperatingSystem.IsMacOS() ? this.window.Native?.Cocoa ?? 0 : 0;
+        this.transparency.Apply(handle, transparent, this.config.BackgroundBlur);
+    }
+    internal bool WindowsBlurUnavailable => this.config.BackgroundBlur && this.config.BackgroundOpacity < 1 && this.transparency.WindowsBlurUnavailable;
     internal void Reset() => this.window.Reset();
     internal void Focus() => this.window.Focus();
     internal void ToggleMaximize()

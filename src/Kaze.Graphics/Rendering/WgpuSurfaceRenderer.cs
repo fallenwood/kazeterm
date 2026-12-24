@@ -52,6 +52,7 @@ public sealed unsafe class WgpuSurfaceRenderer : ISurfaceRenderer
     private readonly Device* device;
     private readonly Queue* queue;
     private readonly TextureFormat surfaceFormat;
+    private readonly CompositeAlphaMode alphaMode;
     private ShaderModule* shaderModule;
     private BindGroupLayout* bindGroupLayout;
     private PipelineLayout* pipelineLayout;
@@ -84,6 +85,7 @@ public sealed unsafe class WgpuSurfaceRenderer : ISurfaceRenderer
             this.device = this.RequestDevice();
             this.queue = this.webGpu.DeviceGetQueue(this.device);
             this.surfaceFormat = this.SelectSurfaceFormat();
+            this.alphaMode = this.SelectAlphaMode();
             this.CreatePipeline();
             this.ConfigureSurface((uint)Math.Max(1, window.FramebufferSize.X), (uint)Math.Max(1, window.FramebufferSize.Y));
         }
@@ -95,7 +97,9 @@ public sealed unsafe class WgpuSurfaceRenderer : ISurfaceRenderer
     }
 
     internal static string ShaderFor(TextureFormat format)
-        => Shader.Replace("COLOR_OUTPUT", WgpuSurfaceColor.IsSrgb(format) ? "vec4f(srgb_to_linear(color.rgb), color.a)" : "color");
+        => Shader.Replace("COLOR_OUTPUT", WgpuSurfaceColor.IsSrgb(format) ? "vec4f(select(vec3f(0.0), srgb_to_linear(color.rgb / color.a) * color.a, color.a > 0.0), color.a)" : "color");
+
+    public bool SupportsTransparency => this.alphaMode != CompositeAlphaMode.Opaque;
 
     public void Draw(SKBitmap bitmap, int framebufferWidth, int framebufferHeight)
     {
@@ -136,7 +140,7 @@ public sealed unsafe class WgpuSurfaceRenderer : ISurfaceRenderer
                 View = targetView,
                 LoadOp = LoadOp.Clear,
                 StoreOp = StoreOp.Store,
-                ClearValue = new Color { R = 0.095, G = 0.105, B = 0.125, A = 1.0 }
+                ClearValue = new Color()
             };
             var renderPassDescriptor = new RenderPassDescriptor
             {
@@ -373,6 +377,21 @@ public sealed unsafe class WgpuSurfaceRenderer : ISurfaceRenderer
         }
     }
 
+    private CompositeAlphaMode SelectAlphaMode()
+    {
+        SurfaceCapabilities capabilities = default;
+        this.webGpu.SurfaceGetCapabilities(this.surface, this.adapter, ref capabilities);
+        try
+        {
+            var modes = new ReadOnlySpan<CompositeAlphaMode>(capabilities.AlphaModes, checked((int)capabilities.AlphaModeCount));
+            return SelectAlphaMode(modes);
+        }
+        finally { this.webGpu.SurfaceCapabilitiesFreeMembers(capabilities); }
+    }
+
+    internal static CompositeAlphaMode SelectAlphaMode(ReadOnlySpan<CompositeAlphaMode> modes)
+        => modes.Contains(CompositeAlphaMode.Premultiplied) ? CompositeAlphaMode.Premultiplied : CompositeAlphaMode.Opaque;
+
     private void CreatePipeline()
     {
         var shaderBytes = Encoding.UTF8.GetBytes(ShaderFor(this.surfaceFormat) + '\0');
@@ -492,7 +511,7 @@ public sealed unsafe class WgpuSurfaceRenderer : ISurfaceRenderer
             Device = this.device,
             Format = this.surfaceFormat,
             Usage = TextureUsage.RenderAttachment,
-            AlphaMode = CompositeAlphaMode.Opaque,
+            AlphaMode = this.alphaMode,
             Width = width,
             Height = height,
             PresentMode = PresentMode.Fifo
@@ -637,6 +656,7 @@ public sealed unsafe class WgpuSurfaceRenderer : ISurfaceRenderer
 
             var layer = objc_msgSend(layerClass, sel_registerName("layer"));
             var contentView = objc_msgSend(nsWindow, sel_registerName("contentView"));
+            objc_msgSend_bool(layer, sel_registerName("setOpaque:"), 0);
             objc_msgSend_bool(contentView, sel_registerName("setWantsLayer:"), 1);
             objc_msgSend(contentView, sel_registerName("setLayer:"), layer);
             return layer;

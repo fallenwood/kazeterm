@@ -55,17 +55,22 @@ public readonly record struct TerminalScrollBarGeometry(SKRect Track, SKRect Thu
 
     internal TerminalScrollBarGeometry Refresh(TerminalBuffer buffer) => MeasureTrack(buffer, this.Track, this.Minimap);
 
-    public static void Draw(SKCanvas canvas, TerminalBuffer buffer, TerminalScrollBarGeometry geometry, SKColor track, SKColor foreground, SKColor border, SKColor accent, bool hovered, bool pressed)
+    public static void Draw(SKCanvas canvas, TerminalBuffer buffer, TerminalScrollBarGeometry geometry, SKColor track, SKColor foreground, SKColor border, SKColor accent, bool hovered, bool pressed, SKColor? background = null)
     {
         if (geometry.Track.Width <= 0) return;
         using var paint = new SKPaint { IsAntialias = true };
         var rect = geometry.Track;
+        if (!geometry.Minimap)
+        {
+            paint.Color = background ?? track;
+            canvas.DrawRect(rect, paint);
+        }
         if (geometry.Minimap)
         {
             paint.IsAntialias = false;
             paint.Color = track;
             canvas.DrawRect(rect, paint);
-            paint.Color = border.WithAlpha(100);
+            paint.Color = border.WithAlpha((byte)Math.Round(border.Alpha * 100 / 255f));
             canvas.DrawRect(rect.Left, rect.Top, 1, rect.Height, paint);
             var count = Math.Max(1, (int)((rect.Height - 6) / 3));
             var total = (long)geometry.History + geometry.Rows;
@@ -101,7 +106,7 @@ public readonly record struct TerminalScrollBarGeometry(SKRect Track, SKRect Thu
         {
             if (hovered || pressed)
             {
-                paint.Color = track.WithAlpha(90);
+                paint.Color = track.WithAlpha((byte)Math.Round(track.Alpha * 90 / 255f));
                 canvas.DrawRect(rect, paint);
             }
             paint.Color = foreground.WithAlpha(pressed ? (byte)210 : hovered ? (byte)160 : (byte)95);

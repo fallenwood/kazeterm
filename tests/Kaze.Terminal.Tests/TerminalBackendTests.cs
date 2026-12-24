@@ -4,6 +4,7 @@ using Silk.NET.WebGPU;
 using Silk.NET.Windowing;
 using Kaze.Rendering;
 using Kaze.Terminal.VT;
+using SkiaSharp;
 
 public sealed class TerminalBackendTests
 {
@@ -136,10 +137,29 @@ public sealed class TerminalBackendTests
     {
         Assert.Equal(srgb, WgpuSurfaceColor.IsSrgb(format));
         var shader = WgpuSurfaceRenderer.ShaderFor(format);
-        Assert.Equal(srgb, shader.Contains("return vec4f(srgb_to_linear(color.rgb), color.a);", StringComparison.Ordinal));
+        Assert.Equal(srgb, shader.Contains("return vec4f(select(vec3f(0.0), srgb_to_linear(color.rgb / color.a) * color.a, color.a > 0.0), color.a);", StringComparison.Ordinal));
         Assert.Equal(!srgb, shader.Contains("return color;", StringComparison.Ordinal));
         Assert.Contains("rgb <= vec3f(0.04045)", shader, StringComparison.Ordinal);
         Assert.Contains("rgb / 12.92", shader, StringComparison.Ordinal);
         Assert.Contains("pow((rgb + vec3f(0.055)) / 1.055, vec3f(2.4))", shader, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void WgpuUsesPremultipliedAlphaWhenAvailableAndOtherwiseFallsBackToOpaque()
+    {
+        Assert.Equal(CompositeAlphaMode.Premultiplied, WgpuSurfaceRenderer.SelectAlphaMode([CompositeAlphaMode.Opaque, CompositeAlphaMode.Premultiplied]));
+        Assert.Equal(CompositeAlphaMode.Opaque, WgpuSurfaceRenderer.SelectAlphaMode([CompositeAlphaMode.Opaque]));
+        Assert.Equal(CompositeAlphaMode.Opaque, WgpuSurfaceRenderer.SelectAlphaMode([]));
+    }
+
+    [Fact]
+    public void D3D12SwizzlesSkiaRgbaToBgraWithoutChangingAlpha()
+    {
+        byte[] source = [10, 20, 30, 40, 50, 60, 70, 80];
+        var destination = new byte[source.Length];
+        D3D12SurfaceRenderer.CopyBitmapRow(source, destination, SKColorType.Rgba8888);
+        Assert.Equal(new byte[] { 30, 20, 10, 40, 70, 60, 50, 80 }, destination);
+        D3D12SurfaceRenderer.CopyBitmapRow(source, destination, SKColorType.Bgra8888);
+        Assert.Equal(source, destination);
     }
 }

@@ -47,7 +47,7 @@ internal sealed class TerminalSettingsComponent(Application app) : TerminalUiCom
             TerminalSettingsPage.Font => [(TerminalIds.FontFamily, this.app.config.FontFamily ?? TerminalConfiguration.DefaultFontFamily), (TerminalIds.FontSize, this.app.config.FontSize.ToString()), (TerminalIds.UiFontFamily, this.app.config.UiFontFamily ?? TerminalIds.System), (TerminalIds.UiFontSize, this.app.config.UiFontSize.ToString())],
             TerminalSettingsPage.Cursor => [(TerminalIds.Cursor, this.app.config.Cursor), (TerminalIds.BlinkingCursor, this.app.config.BlinkingCursor.ToString())],
             TerminalSettingsPage.Keybindings => TerminalKeyBindings.Defaults.Keys.Select(action => (TerminalIds.KeyPrefix + action, this.State.keyCapture == action ? TerminalStrings.PressShortcut : this.app.config.KeyBindings.GetValueOrDefault(action) ?? TerminalKeyBindings.Defaults[action])).Append((TerminalIds.ResetKeys, TerminalStrings.Reset)).ToArray(),
-            TerminalSettingsPage.Appearance => [(TerminalIds.UiStyle, TerminalUiStyles.Name(this.app.config.UiStyle)), (TerminalIds.UiFontFamily, this.app.config.UiFontFamily ?? TerminalIds.System), (TerminalIds.UiFontSize, this.app.config.UiFontSize.ToString()), (TerminalIds.Theme, this.app.config.Theme)],
+            TerminalSettingsPage.Appearance => [(TerminalIds.UiStyle, TerminalUiStyles.Name(this.app.config.UiStyle)), (TerminalIds.UiFontFamily, this.app.config.UiFontFamily ?? TerminalIds.System), (TerminalIds.UiFontSize, this.app.config.UiFontSize.ToString()), (TerminalIds.BackgroundOpacity, this.app.config.BackgroundOpacity.ToString()), (TerminalIds.BackgroundBlur, this.app.config.BackgroundBlur.ToString()), (TerminalIds.Theme, this.app.config.Theme)],
             TerminalSettingsPage.Notifications => [(TerminalIds.Notifications, this.app.config.Notifications.ToString())],
             TerminalSettingsPage.Animation => [(TerminalIds.BlinkingCursor, this.app.config.BlinkingCursor.ToString()), (TerminalIds.Transitions, this.app.config.Transitions.ToString())],
             TerminalSettingsPage.Updates => [(TerminalIds.AutoUpdate, this.app.config.AutoUpdate.ToString()), (TerminalIds.UpdateUrl, this.app.config.UpdateUrl ?? ""), (TerminalIds.CheckUpdate, TerminalStrings.Run), (TerminalIds.InstallUpdate, TerminalStrings.Run)],
@@ -148,6 +148,7 @@ internal sealed class TerminalSettingsComponent(Application app) : TerminalUiCom
             case TerminalIds.InstallUpdate: this.app.services.InstallUpdate(); break;
             case TerminalIds.BlinkingCursor: this.app.config.BlinkingCursor = !this.app.config.BlinkingCursor; break;
             case TerminalIds.Transitions: this.app.config.Transitions = !this.app.config.Transitions; break;
+            case TerminalIds.BackgroundBlur: this.app.config.BackgroundBlur = !this.app.config.BackgroundBlur; break;
             case TerminalIds.Theme:
                 var themes = this.Themes;
                 var theme = themes.Select((value, index) => (value, index)).First(value => value.value.Id == TerminalThemeIds.NormalizeShared(this.app.config.Theme)).index;
@@ -203,6 +204,14 @@ internal sealed class TerminalSettingsComponent(Application app) : TerminalUiCom
                     return false;
                 }
                 this.app.config.UiFontSize = uiSize;
+                break;
+            case TerminalIds.BackgroundOpacity:
+                if (!float.TryParse(this.State.settingValue, NumberStyles.AllowDecimalPoint, CultureInfo.CurrentCulture, out var opacity) || !float.IsFinite(opacity) || opacity < 0 || opacity > 1)
+                {
+                    this.State.error = TerminalStrings.BackgroundOpacityMustBeNumber;
+                    return false;
+                }
+                this.app.config.BackgroundOpacity = opacity;
                 break;
             case TerminalIds.Scrollback: if (int.TryParse(this.State.settingValue, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var scroll)) this.app.config.Scrollback = TerminalScrollbackModes.NormalizeLimit(scroll); else { this.State.error = TerminalStrings.ScrollbackMustBeWhole; return false; } break;
             case TerminalIds.WorkingDirectory: this.app.config.WorkingDirectory = this.State.settingValue; break;
@@ -452,6 +461,7 @@ internal sealed class TerminalSettingsComponent(Application app) : TerminalUiCom
         {
             TerminalIds.FontFamily => "font.family", TerminalIds.FontSize => "font.size", TerminalIds.Scrollback => "terminal.scrollback_lines",
             TerminalIds.UiFontFamily => "kaze.ui_font_family", TerminalIds.UiFontSize => "kaze.ui_font_size",
+            TerminalIds.BackgroundOpacity => "appearance.background_opacity",
             TerminalIds.WorkingDirectory => "terminal.working_directory", TerminalIds.UpdateUrl => "kaze.update_url", TerminalIds.RemoteName => "kaze.remote_name",
             TerminalIds.EnvironmentVariables => "terminal.env",
             TerminalIds.ProfileName when this.State.editProfile is { } profile => "profiles\0" + profile.Name + "\0name",
@@ -473,7 +483,7 @@ internal sealed class TerminalSettingsComponent(Application app) : TerminalUiCom
 
     internal void RevealSetting(string label)
     {
-        if (this.State.settingsPage == TerminalSettingsPage.Appearance && label is TerminalIds.UiFontFamily or TerminalIds.UiFontSize)
+        if (this.State.settingsPage == TerminalSettingsPage.Appearance && label is TerminalIds.UiFontFamily or TerminalIds.UiFontSize or TerminalIds.BackgroundOpacity or TerminalIds.BackgroundBlur)
         {
             this.State.settingsRevealLabel = null;
             return;
@@ -811,7 +821,7 @@ internal sealed class TerminalSettingsComponent(Application app) : TerminalUiCom
 
     private string FilterInput(string field, string value)
     {
-        if (field is not (TerminalIds.FontSize or TerminalIds.UiFontSize or TerminalIds.Scrollback)) return value;
+        if (field is not (TerminalIds.FontSize or TerminalIds.UiFontSize or TerminalIds.Scrollback or TerminalIds.BackgroundOpacity)) return value;
         var separator = CultureInfo.CurrentCulture.NumberFormat.NumberDecimalSeparator;
         var output = new System.Text.StringBuilder();
         var input = this.Input();
@@ -826,7 +836,7 @@ internal sealed class TerminalSettingsComponent(Application app) : TerminalUiCom
                 output.Append(character);
                 signPresent = true;
             }
-            else if (field is TerminalIds.FontSize or TerminalIds.UiFontSize && (character == '.' || character == ',') && !decimalSeen)
+            else if (field is TerminalIds.FontSize or TerminalIds.UiFontSize or TerminalIds.BackgroundOpacity && (character == '.' || character == ',') && !decimalSeen)
             {
                 output.Append(separator);
                 decimalSeen = true;
@@ -899,7 +909,7 @@ internal sealed class TerminalSettingsComponent(Application app) : TerminalUiCom
 
     internal static bool IsFontField(string? label) => label is TerminalIds.FontFamily or TerminalIds.UiFontFamily;
 
-    internal static bool IsEditable(string label) => label is TerminalIds.FontSize or TerminalIds.UiFontSize or TerminalIds.Scrollback or TerminalIds.WorkingDirectory or TerminalIds.ProfileName or TerminalIds.ProfileShell or TerminalIds.ProfileArguments or TerminalIds.ProfileDirectory or TerminalIds.ProfileEnvironment or TerminalIds.EnvironmentVariables or TerminalIds.UpdateUrl or TerminalIds.RemoteName;
+    internal static bool IsEditable(string label) => label is TerminalIds.FontSize or TerminalIds.UiFontSize or TerminalIds.BackgroundOpacity or TerminalIds.Scrollback or TerminalIds.WorkingDirectory or TerminalIds.ProfileName or TerminalIds.ProfileShell or TerminalIds.ProfileArguments or TerminalIds.ProfileDirectory or TerminalIds.ProfileEnvironment or TerminalIds.EnvironmentVariables or TerminalIds.UpdateUrl or TerminalIds.RemoteName;
     private void RenderSettingsHeader(UiRenderContext context) => this.DrawSettingsHeader(context.Canvas, context.Bounds.ToSkRect());
 
     private void RenderSettingsContent(UiRenderContext context) => this.DrawSettingsContent(context.Canvas, context.Bounds.ToSkRect());
@@ -986,7 +996,8 @@ internal sealed class TerminalSettingsComponent(Application app) : TerminalUiCom
         if (themes)
         {
             this.DrawAppearanceStyle(canvas, left, right, rect.Top, compact, palette);
-            this.DrawAppearanceTypography(canvas, left, right, rect.Top + 52, palette);
+            this.DrawAppearanceTypography(canvas, left, right, rect.Top + 64 + this.AppearanceFontExtra, palette);
+            this.DrawAppearanceTransparency(canvas, left, right, rect.Top + 40, compact, palette);
             top += this.AppearanceTypographyHeight;
         }
         var profiles = !searching && this.State.settingsPage == TerminalSettingsPage.Profiles;
@@ -996,7 +1007,7 @@ internal sealed class TerminalSettingsComponent(Application app) : TerminalUiCom
         var footer = rect.Bottom - 56;
         this.State.settingsThemeColumns = right - left >= 650 ? 3 : right - left >= 360 ? 2 : 1;
         var descriptions = !searching && (profiles || settings.Any(value => TerminalStrings.SettingsDescription(value.Label) is not null));
-        var rowHeight = themes ? 104 : compact ? descriptions ? 100 : 78 : profiles ? 60 : descriptions ? 68 : 56;
+        var rowHeight = themes ? 94 + this.AppearanceThemeSpacing : compact ? descriptions ? 100 : 78 : profiles ? 60 : descriptions ? 68 : 56;
         if (!themes && !profiles && !searching) rowHeight += (int)Math.Max(0, this.State.font.Size - TerminalConfiguration.DefaultUiFontSize);
         if (profiles) { this.DrawProfileToolbar(canvas, left, top, right, compact, palette); top += 90; }
         var environment = !searching && settings.Any(value => this.IsEnvironmentEditor(value.Label));
@@ -1009,7 +1020,7 @@ internal sealed class TerminalSettingsComponent(Application app) : TerminalUiCom
         {
             var index = themes && reveal.StartsWith(TerminalIds.ThemePrefix, StringComparison.Ordinal)
                 ? this.Themes.Select((theme, index) => (theme, index)).FirstOrDefault(value => TerminalIds.ThemePrefix + value.theme.Id == reveal).index / this.State.settingsThemeColumns
-                : themes && reveal is TerminalIds.UiFontFamily or TerminalIds.UiFontSize ? -1 : Array.FindIndex(settings, value => value.Label == reveal);
+                : themes && reveal is TerminalIds.UiFontFamily or TerminalIds.UiFontSize or TerminalIds.BackgroundOpacity or TerminalIds.BackgroundBlur ? -1 : Array.FindIndex(settings, value => value.Label == reveal);
             if (index >= 0 && index >= this.State.settingsScroll + visible) this.State.settingsScroll = index - visible + 1;
             else if (index >= 0 && index < this.State.settingsScroll) this.State.settingsScroll = index;
             this.State.settingsRevealLabel = null;
@@ -1142,6 +1153,12 @@ internal sealed class TerminalSettingsComponent(Application app) : TerminalUiCom
         var footerTop = rect.Bottom - 40;
         if (this.State.settingsDirty && rect.Width >= 700 && contentWidth >= 440)
             this.Text(canvas, TerminalStrings.UnsavedChanges, left + 4, footerTop + 21, TerminalChrome.ControlForeground(palette, palette.Chrome, 4.5), this.State.smallFont);
+        if (themes && this.app.WindowsBlurUnavailable)
+        {
+            var hint = TerminalStrings.WindowsBlurHint;
+            if (this.State.smallFont.MeasureText(hint) > contentWidth) hint = TerminalStrings.WindowsBlurDisabled;
+            this.Text(canvas, TerminalChrome.Ellipsis(this.State.smallFont, hint, contentWidth), left, footer + 11, palette.Warning, this.State.smallFont);
+        }
         var button = compact ? 70 : 80;
         var close = new SKRect(right - button, footerTop, right, footerTop + TerminalChrome.ButtonHeight);
         var saveButton = new SKRect(close.Left - button - TerminalChrome.ButtonGap, footerTop, close.Left - TerminalChrome.ButtonGap, footerTop + TerminalChrome.ButtonHeight);
@@ -1221,7 +1238,7 @@ internal sealed class TerminalSettingsComponent(Application app) : TerminalUiCom
     private void DrawAppearanceStyle(SKCanvas canvas, float left, float right, float top, bool compact, TerminalChromePalette palette)
     {
         var width = Math.Min(150, Math.Max(112, (right - left) * 0.42f));
-        var field = new SKRect(right - width, top + (compact ? 14 : 8), right, top + (compact ? 48 : 42));
+        var field = new SKRect(right - width, top + (compact ? 14 : 8), right, top + 42);
         if (compact) this.Text(canvas, TerminalStrings.UiStyle, field.Left + 2, top + 10, TerminalChrome.ControlForeground(palette, palette.Background, 4.5), this.State.smallFont);
         else
         {
@@ -1233,13 +1250,15 @@ internal sealed class TerminalSettingsComponent(Application app) : TerminalUiCom
         this.DrawDropdownField(canvas, field, UiStyleLabel(TerminalUiStyles.Name(this.app.config.UiStyle)), TerminalIds.UiStyle, palette);
     }
 
-    private int AppearanceTypographyHeight => 32 + (int)Math.Max(0, this.State.font.Size - TerminalConfiguration.DefaultUiFontSize);
+    private float AppearanceFontExtra => Math.Max(0, this.State.font.Size - TerminalConfiguration.DefaultUiFontSize);
+    private float AppearanceTypographyHeight => 44 + 2 * this.AppearanceFontExtra;
+    private int AppearanceThemeSpacing => this.State.settingsCompact ? 4 : 8;
 
     private void DrawAppearanceTypography(SKCanvas canvas, float left, float right, float top, TerminalChromePalette palette)
     {
         var width = right - left;
         var sizeWidth = Math.Min(104, Math.Max(68, width * 0.28f));
-        var family = new SKRect(left, top + 16, right - sizeWidth - 10, top + 40 + this.AppearanceTypographyHeight - 32);
+        var family = new SKRect(left, top + 16, right - sizeWidth - 10, top + 40 + this.AppearanceFontExtra);
         var size = new SKRect(family.Right + 10, family.Top, right, family.Bottom);
         foreach (var (label, field, value) in new[] {
             (TerminalIds.UiFontFamily, family, this.app.config.UiFontFamily ?? TerminalIds.System),
@@ -1266,6 +1285,38 @@ internal sealed class TerminalSettingsComponent(Application app) : TerminalUiCom
     }
 
     private static string UiStyleLabel(string value) => value == "winui3" ? TerminalStrings.UiStyleWinUi3 : TerminalStrings.UiStyleDefault;
+
+    private void DrawAppearanceTransparency(SKCanvas canvas, float left, float right, float top, bool compact, TerminalChromePalette palette)
+    {
+        var gap = 12f;
+        var width = (right - left - gap) / 2;
+        var opacity = new SKRect(left + (compact ? 0 : width - 66), top + 2, left + (compact ? 52 : width), top + 24 + this.AppearanceFontExtra / 2);
+        var blur = new SKRect(left + width + gap, opacity.Top, right, opacity.Bottom);
+        this.State.settingsRects.Add((TerminalIds.BackgroundOpacity, opacity));
+        this.State.settingsFieldRects[TerminalIds.BackgroundOpacity] = opacity;
+        this.State.settingsRects.Add((TerminalIds.BackgroundBlur, blur));
+        this.State.settingsFieldRects[TerminalIds.BackgroundBlur] = blur;
+        var opacityLabel = compact ? TerminalStrings.Opacity : TerminalStrings.BackgroundOpacity;
+        var blurLabel = compact ? TerminalStrings.Blur : TerminalStrings.BackgroundBlur;
+        var opacityLabelX = compact ? opacity.Right + 6 : left;
+        var opacityLabelWidth = compact ? left + width - opacityLabelX : opacity.Left - left - 8;
+        this.Text(canvas, TerminalChrome.Ellipsis(this.State.smallFont, opacityLabel, opacityLabelWidth), opacityLabelX, opacity.MidY + 4, TerminalChrome.ControlForeground(palette, palette.Background, 4.5), this.State.smallFont);
+        this.Text(canvas, TerminalChrome.Ellipsis(this.State.smallFont, blurLabel, blur.Width - 42), blur.Left, blur.MidY + 4, TerminalChrome.ControlForeground(palette, palette.Background, 4.5), this.State.smallFont);
+        var focused = this.State.settingField == TerminalIds.BackgroundOpacity;
+        TerminalChrome.Surface(canvas, opacity, palette.Background, TerminalChrome.StyleRadius(palette, 5));
+        TerminalChrome.Outline(canvas, opacity, this.State.settingsHighlight == TerminalIds.BackgroundOpacity ? palette.Accent : TerminalChrome.SettingsFieldBorder(palette, focused, opacity.Contains(this.State.hover)), TerminalChrome.StyleRadius(palette, 5));
+        if (focused && this.Input() is { } input) TerminalChrome.InputText(canvas, opacity, input, this.State.font, palette);
+        else this.Text(canvas, this.app.config.BackgroundOpacity.ToString(), opacity.Left + 7, opacity.MidY + 6, palette.Foreground);
+        var toggle = new SKRect(blur.Right - 34, blur.MidY - 9, blur.Right, blur.MidY + 9);
+        var hovered = blur.Contains(this.State.hover);
+        var pressed = this.State.Pressed(blur);
+        var colors = TerminalChrome.ButtonColors(palette, primary: this.app.config.BackgroundBlur, hovered: hovered, pressed: pressed);
+        if (!this.app.config.BackgroundBlur) colors = colors with { Background = palette.Chrome };
+        TerminalChrome.Button(canvas, toggle, colors, 9);
+        if (this.State.settingsHighlight == TerminalIds.BackgroundBlur) TerminalChrome.Outline(canvas, toggle, palette.Accent, 9);
+        var knob = this.app.config.BackgroundBlur ? toggle.Right - 15 : toggle.Left + 3;
+        TerminalChrome.Surface(canvas, new SKRect(knob, toggle.Top + 3, knob + 12, toggle.Bottom - 3), this.app.config.BackgroundBlur ? colors.Foreground : TerminalChrome.ControlForeground(palette, palette.Chrome), 6);
+    }
 
     private int EnvironmentHeight(string label, bool compact)
     {
@@ -1374,8 +1425,8 @@ internal sealed class TerminalSettingsComponent(Application app) : TerminalUiCom
 
     private void DrawThemeCards(SKCanvas canvas, float left, float top, float right, int visible, TerminalChromePalette palette)
     {
+        var spacing = this.AppearanceThemeSpacing;
         const float height = 94;
-        const float spacing = 10;
         var columns = this.State.settingsThemeColumns;
         var width = (right - left - spacing * (columns - 1)) / columns;
         var current = TerminalThemeIds.NormalizeShared(this.app.config.Theme);
@@ -1393,7 +1444,7 @@ internal sealed class TerminalSettingsComponent(Application app) : TerminalUiCom
             TerminalChrome.Surface(canvas, card, palette.Chrome, TerminalChrome.StyleRadius(palette, 7));
             TerminalChrome.Outline(canvas, card, selected || highlighted ? palette.Accent : palette.Border, TerminalChrome.StyleRadius(palette, 7));
             if (selected) TerminalChrome.Outline(canvas, TerminalChrome.Inset(card, 1, 1), palette.Accent, TerminalChrome.StyleRadius(palette, 6));
-            var preview = new SKRect(card.Left + 7, card.Top + 7, card.Right - 7, card.Top + 63);
+            var preview = new SKRect(card.Left + 7, card.Top + 7, card.Right - 7, card.Top + height - 31);
             TerminalChrome.Surface(canvas, preview, theme.Palette.Background, 4);
             using (var paint = new SKPaint { IsAntialias = true, Color = theme.Palette.Chrome })
             {
@@ -1428,7 +1479,7 @@ internal sealed class TerminalSettingsComponent(Application app) : TerminalUiCom
 
     private IReadOnlyList<TerminalTheme> Themes => TerminalThemes.Available(this.app.config.Theme, this.app.config.ThemeMode);
 
-    private static bool IsBoolean(string label) => label is TerminalIds.RestoreWorkspace or TerminalIds.CloseLastTab or TerminalIds.VerticalTabs or TerminalIds.TabBarVisible or TerminalIds.FocusOnHover or TerminalIds.Minimap or TerminalIds.CopyOnSelect or TerminalIds.Bell or TerminalIds.KeyDebug or TerminalIds.Notifications or TerminalIds.BlinkingCursor or TerminalIds.Transitions or TerminalIds.AutoUpdate or TerminalIds.RemoteControl;
+    private static bool IsBoolean(string label) => label is TerminalIds.RestoreWorkspace or TerminalIds.CloseLastTab or TerminalIds.VerticalTabs or TerminalIds.TabBarVisible or TerminalIds.FocusOnHover or TerminalIds.Minimap or TerminalIds.CopyOnSelect or TerminalIds.Bell or TerminalIds.KeyDebug or TerminalIds.Notifications or TerminalIds.BlinkingCursor or TerminalIds.Transitions or TerminalIds.BackgroundBlur or TerminalIds.AutoUpdate or TerminalIds.RemoteControl;
 
     private static string SettingsLabel(string label) => label.StartsWith(TerminalIds.KeyPrefix, StringComparison.Ordinal)
         ? TerminalStrings.Label(label[TerminalIds.KeyPrefix.Length..]) : TerminalStrings.Label(label);

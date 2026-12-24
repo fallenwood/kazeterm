@@ -18,6 +18,7 @@ internal static class HeadlessWindow
         stub.Size = options.Size;
         stub.Position = options.Position;
         stub.IsVisible = options.IsVisible;
+        stub.TransparentFramebuffer = options.TransparentFramebuffer;
         return window;
     }
 }
@@ -29,6 +30,7 @@ public class HeadlessWindowStub : DispatchProxy
     public Vector2D<int> Position { get; set; }
     public WindowState WindowState { get; set; }
     public bool IsVisible { get; set; }
+    public bool TransparentFramebuffer { get; set; }
     public bool IsClosing { get; set; }
 
     protected override object? Invoke(MethodInfo? targetMethod, object?[]? args)
@@ -56,6 +58,7 @@ public class HeadlessWindowStub : DispatchProxy
             case "set_WindowState": this.WindowState = (WindowState)args![0]!; return null;
             case "get_IsVisible": return this.IsVisible;
             case "set_IsVisible": this.IsVisible = (bool)args![0]!; return null;
+            case "get_TransparentFramebuffer": return this.TransparentFramebuffer;
             case "get_IsClosing": return this.IsClosing;
             case "set_IsClosing": this.IsClosing = (bool)args![0]!; return null;
             case "get_IsInitialized": return false;

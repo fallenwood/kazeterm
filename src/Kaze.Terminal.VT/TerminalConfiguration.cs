@@ -17,6 +17,7 @@ public sealed class TerminalConfiguration
     private TerminalScrollbackMode scrollbackMode;
     private TerminalUiStyle uiStyle;
     private float uiFontSize = DefaultUiFontSize;
+    private float backgroundOpacity = 1;
 
     public string Theme { get; set; } = TerminalThemeIds.Dark;
     public string? ThemeMode { get; internal set; }
@@ -65,6 +66,12 @@ public sealed class TerminalConfiguration
     public bool KeyDebug { get; set; }
     public bool BlinkingCursor { get; set; } = true;
     public bool Transitions { get; set; } = true;
+    public float BackgroundOpacity
+    {
+        get => this.backgroundOpacity;
+        set => this.backgroundOpacity = float.IsFinite(value) ? Math.Clamp(value, 0, 1) : 1;
+    }
+    public bool BackgroundBlur { get; set; }
     public string Cursor { get; set; } = "block";
     public string? WorkingDirectory { get; set; }
     public string? DefaultProfile { get; set; }
