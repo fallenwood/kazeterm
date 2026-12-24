@@ -71,6 +71,7 @@ internal sealed partial class Application : IDisposable
         this.services = new TerminalServices(this);
         this.layout = new TerminalLayout(message => { this.State.error = message; this.Invalidate(); }, () => this.ClipboardText);
         this.layout.Changed += this.Invalidate;
+        this.layout.PaneRemoved += this.State.RemovePane;
         this.layout.Output += (tab, pane, data) => this.manager.Primary?.services.Publish(tab, data);
         this.window = (windowFactory ?? Window.Create)(WindowOptions.Default with
         {

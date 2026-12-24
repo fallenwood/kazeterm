@@ -145,6 +145,8 @@ public sealed class TerminalView : IDisposable
         if (rect.Width <= 0 || rect.Height <= 0) return;
         this.UseBuffer(buffer);
         buffer.Graphics.SetCellSize(this.CellWidth, this.CellHeight);
+        var placements = buffer.Graphics.Placements.OrderBy(value => value.Z).ToArray();
+        this.PruneImages(buffer.Graphics, placements);
         canvas.Save();
         canvas.ClipRect(rect);
         this.cellPaint.Color = palette.Background;
@@ -155,8 +157,8 @@ public sealed class TerminalView : IDisposable
         var rows = Math.Min(buffer.Rows, (int)MathF.Ceiling((rect.Height - 6) / this.CellHeight));
         var (sequence, scrollOffset, _) = buffer.ScrollbackPosition;
         var selectionOrigin = sequence - scrollOffset;
-        var middleGraphics = buffer.Graphics.Placements.Any(value => value.Z >= -1073741824 && value.Z < 0);
-        this.DrawGraphics(canvas, buffer, originX, originY, false);
+        var middleGraphics = placements.Any(value => value.Z >= -1073741824 && value.Z < 0);
+        this.DrawGraphics(canvas, buffer, placements, originX, originY, false);
         for (var row = 0; row < rows; row++)
         {
             var y = originY + row * this.CellHeight;
@@ -188,7 +190,7 @@ public sealed class TerminalView : IDisposable
                     {
                         canvas.Save();
                         canvas.ClipRect(cellRect);
-                        this.DrawGraphics(canvas, buffer, originX, originY, false, -1073741824);
+                        this.DrawGraphics(canvas, buffer, placements, originX, originY, false, -1073741824);
                         canvas.Restore();
                     }
                 }
@@ -213,7 +215,7 @@ public sealed class TerminalView : IDisposable
             }
         }
 
-        this.DrawGraphics(canvas, buffer, originX, originY, true);
+        this.DrawGraphics(canvas, buffer, placements, originX, originY, true);
         if (focused && caret && buffer.CursorVisible && scrollOffset == 0 && buffer.CursorX < columns && buffer.CursorY < rows)
         {
             this.paint.Color = palette.Cursor;
@@ -236,9 +238,23 @@ public sealed class TerminalView : IDisposable
         => new(MathF.Round(originX + column * this.CellWidth), MathF.Round(originY + row * this.CellHeight),
             MathF.Round(originX + (column + width) * this.CellWidth), MathF.Round(originY + (row + 1) * this.CellHeight));
 
-    private void DrawGraphics(SKCanvas canvas, TerminalBuffer buffer, float x, float y, bool above, int? minimumZ = null)
+    private void PruneImages(TerminalGraphics graphics, IReadOnlyList<TerminalImagePlacement> placements)
     {
-        foreach (var placement in buffer.Graphics.Placements.OrderBy(value => value.Z))
+        if (this.images.Count == 0) return;
+        var ids = placements.Select(value => value.Id).ToHashSet();
+        List<int>? removed = null;
+        foreach (var (id, cache) in this.images)
+        {
+            if (ids.Contains(id) && ReferenceEquals(graphics.Image(id), cache.Image)) continue;
+            cache.Bitmap.Dispose();
+            (removed ??= []).Add(id);
+        }
+        if (removed is not null) foreach (var id in removed) this.images.Remove(id);
+    }
+
+    private void DrawGraphics(SKCanvas canvas, TerminalBuffer buffer, IReadOnlyList<TerminalImagePlacement> placements, float x, float y, bool above, int? minimumZ = null)
+    {
+        foreach (var placement in placements)
         {
             if ((placement.Z >= 0) != above) continue;
             if (minimumZ is { } minimum && placement.Z < minimum) continue;
@@ -270,7 +286,12 @@ public sealed class TerminalView : IDisposable
     private void UseBuffer(TerminalBuffer buffer)
     {
         if (ReferenceEquals(this.selectionBuffer, buffer)) return;
-        if (this.selectionBuffer is not null) this.ClearSelection();
+        if (this.selectionBuffer is not null)
+        {
+            this.ClearSelection();
+            foreach (var cache in this.images.Values) cache.Bitmap.Dispose();
+            this.images.Clear();
+        }
         else if (this.anchor is { } start && this.end is { } finish)
         {
             var origin = SelectionOrigin(buffer);
@@ -325,5 +346,6 @@ public sealed class TerminalView : IDisposable
         this.italic.Dispose();
         this.boldItalic.Dispose();
         foreach (var value in this.images.Values) value.Bitmap.Dispose();
+        this.images.Clear();
     }
 }

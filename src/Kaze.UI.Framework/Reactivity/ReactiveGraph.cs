@@ -7,6 +7,61 @@ internal interface IReactiveSource
     void Unsubscribe(Effect effect);
 }
 
+internal sealed class ReactiveObservers(Action<bool>? strongChanged = null)
+{
+    private readonly HashSet<Effect> observers = [];
+    private readonly List<WeakReference<Effect>> weakObservers = [];
+
+    public void Subscribe(Effect effect)
+    {
+        if (!effect.Weak)
+        {
+            var previous = this.observers.Count > 0;
+            this.observers.Add(effect);
+            if (!previous) strongChanged?.Invoke(true);
+            return;
+        }
+
+        this.Prune();
+        if (!this.weakObservers.Any(reference => reference.TryGetTarget(out var target) && target == effect))
+        {
+            this.weakObservers.Add(new WeakReference<Effect>(effect));
+        }
+    }
+
+    public void Unsubscribe(Effect effect)
+    {
+        if (!effect.Weak)
+        {
+            var previous = this.observers.Count > 0;
+            this.observers.Remove(effect);
+            if (previous && this.observers.Count == 0) strongChanged?.Invoke(false);
+            return;
+        }
+
+        this.weakObservers.RemoveAll(reference => !reference.TryGetTarget(out var target) || target == effect);
+    }
+
+    public void Notify()
+    {
+        this.Prune();
+        var effects = new List<Effect>(this.observers);
+        foreach (var reference in this.weakObservers)
+        {
+            if (reference.TryGetTarget(out var effect))
+            {
+                effects.Add(effect);
+            }
+        }
+        foreach (var effect in effects)
+        {
+            ReactiveGraph.Schedule(effect);
+        }
+    }
+
+    private void Prune() => this.weakObservers.RemoveAll(reference => !reference.TryGetTarget(out _));
+}
+
 internal static class ReactiveGraph
 {
     [ThreadStatic]

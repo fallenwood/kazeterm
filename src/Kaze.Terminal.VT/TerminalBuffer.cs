@@ -75,6 +75,7 @@ public sealed class TerminalBuffer
         this.Columns = Math.Clamp(columns, 2, 1000);
         this.Rows = Math.Clamp(rows, 1, 1000);
         this.scrollback = CreateScrollback(scrollbackMode, scrollbackLimit, this.Columns);
+        this.SyncGraphicsHistory();
         this.lines = new TerminalCell[]?[this.Rows];
         this.bottom = this.Rows - 1;
         this.Protocols.Response += value => this.Response?.Invoke(value);
@@ -167,6 +168,7 @@ public sealed class TerminalBuffer
             }
             this.scrollback = replacement;
             this.scrollOffset = Math.Min(this.scrollOffset, this.scrollback.Count);
+            this.SyncGraphicsHistory();
         }
     }
 
@@ -196,13 +198,21 @@ public sealed class TerminalBuffer
         {
             this.scrollback.SetLimit(limit);
             this.scrollOffset = Math.Min(this.scrollOffset, this.scrollback.Count);
+            this.SyncGraphicsHistory();
         }
+    }
+
+    private void SyncGraphicsHistory()
+    {
+        var limit = this.scrollback.Limit;
+        this.Graphics.SetHistoryLimit(limit < 0 && this.CurrentMode == TerminalScrollbackMode.RingBuffer ? 0 : limit);
     }
 
     private void ClearScrollback()
     {
         this.scrollback.Clear();
         this.scrollOffset = this.savedScrollback = 0;
+        this.Graphics.ClearHistory();
     }
 
     public void Clear()

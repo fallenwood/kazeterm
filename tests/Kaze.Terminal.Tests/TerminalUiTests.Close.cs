@@ -1,5 +1,6 @@
 namespace Kaze.Terminal.Tests;
 
+using System.Runtime.CompilerServices;
 using System.Text;
 using Silk.NET.Input;
 using Kaze.Terminal.UI;
@@ -9,6 +10,86 @@ using SkiaSharp;
 
 public sealed partial class TerminalUiTests
 {
+    [Fact]
+    public void ClosedPanesAndTabsReleaseTheirUiStateAndDetachedTabsCanBeReattached()
+    {
+        using var app = MouseApplication();
+        var tab = app.layout.Add(shell: "kaze-missing-shell");
+        var kept = tab.Active!;
+        app.sessions.View(kept);
+        app.sessions.Search(kept);
+        var second = app.layout.Split(tab, true, shell: "kaze-missing-shell");
+        var third = app.layout.Split(tab, false, shell: "kaze-missing-shell");
+        var branch = tab.Root!.Second!;
+        app.sessions.View(second);
+        app.sessions.Search(second);
+        app.State.PaneFocus(second, false, 0);
+        app.sessions.View(third);
+        app.sessions.Search(third);
+        app.State.PaneFocus(third, true, 0);
+        app.State.dividerDrag = branch;
+        var changes = 0;
+        app.layout.Changed += () => changes++;
+
+        Assert.True(app.layout.ClosePane(tab, branch));
+        Assert.Null(app.State.dividerDrag);
+        Assert.Equal([kept], app.State.views.Keys);
+        Assert.Equal([kept], app.State.searches.Keys);
+        Assert.Same(kept, tab.Active);
+        var before = changes;
+        second.Session!.Buffer.Write("closed");
+        third.Session!.Buffer.Write("closed");
+        Assert.Equal(before, changes);
+
+        var weak = CreateClosedPaneState(app, tab);
+        CloseActivePane(app, tab);
+        Assert.Equal([kept], app.State.views.Keys);
+        Assert.Equal([kept], app.State.searches.Keys);
+        Collect();
+        Assert.False(weak.TryGetTarget(out _));
+        app.layout.CloseTab(tab);
+        Assert.Empty(app.State.views);
+        Assert.Empty(app.State.searches);
+        Assert.Empty(app.layout.Tabs);
+
+        var other = app.layout.Add(shell: "kaze-missing-shell");
+        var pane = other.Active!;
+        app.sessions.View(pane);
+        app.sessions.Search(pane);
+        app.State.PaneFocus(pane, true, 0);
+        Assert.True(app.layout.DetachTab(other));
+        Assert.Empty(app.State.views);
+        Assert.Empty(app.State.searches);
+        app.layout.AttachTab(other);
+        app.sessions.View(pane);
+        Assert.Same(pane, app.layout.Active!.Active);
+        Assert.True(app.State.views.ContainsKey(pane));
+        app.layout.CloseTab(other);
+        Assert.Empty(app.State.views);
+        Assert.Empty(app.State.searches);
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static WeakReference<TerminalPane> CreateClosedPaneState(Application app, TerminalTab tab)
+    {
+        var pane = app.layout.Split(tab, true, shell: "kaze-missing-shell");
+        app.sessions.View(pane);
+        app.sessions.Search(pane);
+        app.State.PaneFocus(pane, true, 0);
+        return new WeakReference<TerminalPane>(pane);
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static void CloseActivePane(Application app, TerminalTab tab)
+        => app.layout.ClosePane(tab, tab.Active!);
+
+    private static void Collect()
+    {
+        GC.Collect();
+        GC.WaitForPendingFinalizers();
+        GC.Collect();
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

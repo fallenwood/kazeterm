@@ -22,6 +22,7 @@ public sealed class TerminalLayout : IDisposable
     public TerminalSession? ActiveSession => this.Active?.Active?.Session;
     public event Action? Changed;
     public event Action<TerminalTab, TerminalPane, byte[]>? Output;
+    public event Action<TerminalPane>? PaneRemoved;
 
     public TerminalTab Add(string? directory = null, string? shell = null, string[]? arguments = null, string? title = null, string? group = null, bool pinned = false, IReadOnlyDictionary<string, string>? environment = null)
     {
@@ -62,7 +63,7 @@ public sealed class TerminalLayout : IDisposable
 
     public bool ClosePane(TerminalTab tab, TerminalPane pane)
     {
-        if (!tab.Panes().Contains(pane)) return false;
+        if (!ContainsPane(tab.Root, pane)) return false;
         var parent = this.Parent(tab.Root, pane);
         if (parent is null)
         {
@@ -75,8 +76,12 @@ public sealed class TerminalLayout : IDisposable
         if (grandparent is null) tab.Root = sibling;
         else if (ReferenceEquals(grandparent.First, parent)) grandparent.First = sibling;
         else grandparent.Second = sibling;
-        if (tab.Active is not null && pane.Panes().Contains(tab.Active)) tab.Active = sibling.Panes().First();
-        foreach (var removed in pane.Panes()) if (this.outputListeners.Remove(removed, out var output) && removed.Session is { } session) session.Output -= output;
+        if (tab.Active is not null && ContainsPane(pane, tab.Active)) tab.Active = sibling.Panes().First();
+        this.listeners.TryGetValue(tab, out var listener);
+        foreach (var removed in pane.Panes()) this.UnwatchPane(removed, listener);
+        this.PaneRemoved?.Invoke(pane);
+        parent.First = parent.Second = null;
+        this.PaneRemoved?.Invoke(parent);
         pane.Dispose();
         this.Changed?.Invoke();
         return true;
@@ -244,6 +249,7 @@ public sealed class TerminalLayout : IDisposable
         if (index < 0) return;
         this.tabs.RemoveAt(index);
         this.Unwatch(tab);
+        if (tab.Root is { } root) this.PaneRemoved?.Invoke(root);
         tab.Dispose();
         if (this.active > index || this.active == index && this.active >= this.tabs.Count) this.active--;
         if (this.tabs.Count == 0) this.active = -1;
@@ -257,6 +263,7 @@ public sealed class TerminalLayout : IDisposable
         var index = this.tabs.IndexOf(tab);
         if (index < 0) return false;
         this.Unwatch(tab);
+        if (tab.Root is { } root) this.PaneRemoved?.Invoke(root);
         this.tabs.RemoveAt(index);
         if (this.active > index || this.active == index && this.active >= this.tabs.Count) this.active--;
         if (this.tabs.Count == 0) this.active = -1;
@@ -320,9 +327,17 @@ public sealed class TerminalLayout : IDisposable
         return this.Parent(node.First, target) ?? this.Parent(node.Second, target);
     }
 
+    private static bool ContainsPane(TerminalPane? node, TerminalPane target)
+        => node is not null && (ReferenceEquals(node, target) || ContainsPane(node.First, target) || ContainsPane(node.Second, target));
+
     public void Dispose()
     {
-        foreach (var tab in this.tabs) { this.Unwatch(tab); tab.Dispose(); }
+        foreach (var tab in this.tabs)
+        {
+            this.Unwatch(tab);
+            if (tab.Root is { } root) this.PaneRemoved?.Invoke(root);
+            tab.Dispose();
+        }
         this.tabs.Clear();
         this.active = -1;
     }
@@ -338,7 +353,13 @@ public sealed class TerminalLayout : IDisposable
     private void Unwatch(TerminalTab tab)
     {
         if (!this.listeners.Remove(tab, out var listener)) return;
-        foreach (var pane in tab.Panes()) { if (pane.Session is { } session) session.Changed -= listener; if (this.outputListeners.Remove(pane, out var output) && pane.Session is { } current) current.Output -= output; }
+        foreach (var pane in tab.Panes()) this.UnwatchPane(pane, listener);
+    }
+
+    private void UnwatchPane(TerminalPane pane, Action? listener)
+    {
+        if (listener is not null && pane.Session is { } session) session.Changed -= listener;
+        if (this.outputListeners.Remove(pane, out var output) && pane.Session is { } current) current.Output -= output;
     }
 
     private void WatchOutput(TerminalTab tab, TerminalPane pane)

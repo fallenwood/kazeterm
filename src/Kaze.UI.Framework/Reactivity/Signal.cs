@@ -2,7 +2,7 @@ namespace Kaze.UI.Framework.Reactivity;
 
 internal sealed class Signal<T> : IReactiveSource
 {
-    private readonly HashSet<Effect> observers = [];
+    private readonly ReactiveObservers observers = new();
     private T value;
 
     public Signal(T value)
@@ -24,13 +24,10 @@ internal sealed class Signal<T> : IReactiveSource
         }
 
         this.value = value;
-        foreach (var observer in this.observers.ToArray())
-        {
-            ReactiveGraph.Schedule(observer);
-        }
+        this.observers.Notify();
     }
 
-    void IReactiveSource.Subscribe(Effect effect) => this.observers.Add(effect);
+    void IReactiveSource.Subscribe(Effect effect) => this.observers.Subscribe(effect);
 
-    void IReactiveSource.Unsubscribe(Effect effect) => this.observers.Remove(effect);
+    void IReactiveSource.Unsubscribe(Effect effect) => this.observers.Unsubscribe(effect);
 }

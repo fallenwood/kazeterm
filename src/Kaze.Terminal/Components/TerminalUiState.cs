@@ -274,6 +274,29 @@ internal sealed class TerminalUiState : IDisposable
         return focus.Advance(now);
     }
 
+    internal void RemovePane(TerminalPane pane)
+    {
+        if (this.views.Remove(pane, out var view)) view.Dispose();
+        this.searches.Remove(pane);
+        this.paneFocus.Remove(pane);
+        this.paneRects.RemoveAll(value => ReferenceEquals(value.Pane, pane));
+        this.scrollbars.RemoveAll(value => ReferenceEquals(value.Pane, pane));
+        this.dividerRects.RemoveAll(value => ReferenceEquals(value.Pane, pane));
+        if (ReferenceEquals(this.dividerDrag, pane)) this.dividerDrag = null;
+        if (ReferenceEquals(this.dragPane, pane)) { this.dragPane = null; this.applicationMouseButton = null; }
+        if (this.applicationMousePosition?.Pane == pane) this.applicationMousePosition = null;
+        if (ReferenceEquals(this.scrollPane, pane)) { this.scrollPane = null; this.scrollDrag = null; }
+        if (this.dragTab?.Root == pane) this.dragTab = null;
+        if (this.contextTab?.Root == pane) this.contextTab = null;
+        if (this.lastActiveTab?.Root == pane) this.lastActiveTab = null;
+        if (this.contentTab?.Root == pane) this.contentTab = null;
+        if (this.indicatorTab?.Root == pane) { this.indicatorTab = null; this.indicatorVisible = false; }
+        this.tabRects.RemoveAll(value => ReferenceEquals(value.Tab.Root, pane));
+        this.tabCloseRects.RemoveAll(value => ReferenceEquals(value.Tab.Root, pane));
+        if (pane.First is { } first) this.RemovePane(first);
+        if (pane.Second is { } second) this.RemovePane(second);
+    }
+
     internal void ClearHits()
     {
         this.tabRects.Clear(); this.tabGroupRects.Clear(); this.tabCloseRects.Clear(); this.controlRects.Clear(); this.paneRects.Clear(); this.scrollbars.Clear(); this.dividerRects.Clear(); this.menuRects.Clear(); this.menuSeparators.Clear(); this.settingsRects.Clear(); this.searchRects.Clear(); this.overlayRects.Clear(); this.fontOptionRects.Clear();
@@ -286,6 +309,9 @@ internal sealed class TerminalUiState : IDisposable
     public void Dispose()
     {
         foreach (var view in this.views.Values) view.Dispose();
+        this.views.Clear();
+        this.searches.Clear();
+        this.paneFocus.Clear();
         this.uiFont.Dispose();
         this.uiSmallFont.Dispose();
         this.uiHeadingFont.Dispose();

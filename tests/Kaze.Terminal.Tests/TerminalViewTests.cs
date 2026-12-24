@@ -1,5 +1,7 @@
 namespace Kaze.Terminal.Tests;
 
+using System.Reflection;
+using System.Runtime.CompilerServices;
 using Kaze.Terminal.UI;
 using Kaze.Terminal.VT;
 using SkiaSharp;
@@ -7,6 +9,54 @@ using SkiaSharp;
 public sealed class TerminalViewTests
 {
     private static readonly TerminalPalette Palette = new(SKColors.Black, SKColors.White, new SKColor(10, 120, 220), SKColors.White);
+
+    [Fact]
+    public void DeletedAndUnplacedImagesAreReleasedAndNewBuffersDoNotReuseTheirBitmaps()
+    {
+        using var view = new TerminalView(15);
+        var buffer = new TerminalBuffer(10, 4);
+        using var bitmap = new SKBitmap(160, 100);
+        using var canvas = new SKCanvas(bitmap);
+        var bounds = new SKRect(0, 0, 160, 100);
+        var image = DrawImage(view, canvas, bitmap, buffer, bounds, 1, SKColors.Red);
+        buffer.Graphics.Command("a=d,d=I,i=1", 0, 0);
+        view.Draw(canvas, buffer, bounds, Palette, false, false);
+        Collect();
+        Assert.False(image.TryGetTarget(out _));
+        Assert.Null(buffer.Graphics.Image(1));
+
+        image = DrawImage(view, canvas, bitmap, buffer, bounds, 2, SKColors.Red);
+        buffer.Graphics.Command("a=d,d=i,i=2", 0, 0);
+        Assert.NotNull(buffer.Graphics.Image(2));
+        view.Draw(canvas, buffer, bounds, Palette, false, false);
+        Collect();
+        Assert.False(image.TryGetTarget(out _));
+
+        image = DrawImage(view, canvas, bitmap, buffer, bounds, 2, SKColors.Blue);
+        var other = new TerminalBuffer(10, 4);
+        view.Draw(canvas, other, bounds, Palette, false, false);
+        Collect();
+        Assert.False(image.TryGetTarget(out _));
+        DrawImage(view, canvas, bitmap, other, bounds, 2, SKColors.Lime);
+        Assert.Equal(SKColors.Lime, bitmap.GetPixel(11, 7));
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static WeakReference<SKBitmap> DrawImage(TerminalView view, SKCanvas canvas, SKBitmap target, TerminalBuffer buffer, SKRect bounds, int id, SKColor color)
+    {
+        buffer.Graphics.Command($"a=T,i={id},s=1,v=1,c=2,r=2,C=1;{Convert.ToBase64String([color.Red, color.Green, color.Blue, color.Alpha])}", 0, 0);
+        view.Draw(canvas, buffer, bounds, Palette, false, false);
+        Assert.Equal(color, target.GetPixel(11, 7));
+        var images = (Dictionary<int, (TerminalImage Image, SKBitmap Bitmap)>)typeof(TerminalView).GetField("images", BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(view)!;
+        return new WeakReference<SKBitmap>(images[id].Bitmap);
+    }
+
+    private static void Collect()
+    {
+        GC.Collect();
+        GC.WaitForPendingFinalizers();
+        GC.Collect();
+    }
 
     [Fact]
     public void SelectionHighlightAndCopyFollowTheSameTextWhenScrolling()

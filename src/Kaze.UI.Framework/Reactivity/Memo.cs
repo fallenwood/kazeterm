@@ -3,14 +3,16 @@ namespace Kaze.UI.Framework.Reactivity;
 internal sealed class Memo<T> : IReactiveSource
 {
     private readonly Func<T> compute;
-    private readonly HashSet<Effect> observers = [];
+    private readonly ReactiveObservers observers;
     private readonly Effect effect;
     private T value = default!;
 
     public Memo(Func<T> compute)
     {
         this.compute = compute;
-        this.effect = new Effect(this.Recompute);
+        // Ordinary observers must keep the memo alive even when its accessor is discarded.
+        this.observers = new ReactiveObservers(strong => this.effect?.SetWeak(!strong));
+        this.effect = new Effect(this.Recompute, true);
     }
 
     public T Get()
@@ -28,13 +30,10 @@ internal sealed class Memo<T> : IReactiveSource
             return;
         }
 
-        foreach (var observer in this.observers.ToArray())
-        {
-            ReactiveGraph.Schedule(observer);
-        }
+        this.observers.Notify();
     }
 
-    void IReactiveSource.Subscribe(Effect effect) => this.observers.Add(effect);
+    void IReactiveSource.Subscribe(Effect effect) => this.observers.Subscribe(effect);
 
-    void IReactiveSource.Unsubscribe(Effect effect) => this.observers.Remove(effect);
+    void IReactiveSource.Unsubscribe(Effect effect) => this.observers.Unsubscribe(effect);
 }

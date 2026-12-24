@@ -1,5 +1,6 @@
 namespace Kaze.Terminal.Tests;
 
+using System.Reflection;
 using System.Text;
 using Kaze.Terminal.VT;
 
@@ -625,6 +626,85 @@ public sealed class TerminalFeatureTests
         Assert.Equal(8, Assert.Single(buffer.Graphics.Placements).Row);
     }
 
+    [Theory]
+    [InlineData(TerminalScrollbackMode.RingBuffer)]
+    [InlineData(TerminalScrollbackMode.PageBuffer)]
+    public void KittyPlacementsRespectHistoryEvictionClearingAndResizing(TerminalScrollbackMode mode)
+    {
+        var buffer = new TerminalBuffer(10, 2, 3, mode);
+        var data = Convert.ToBase64String([255, 0, 0, 255]);
+        buffer.Graphics.Command($"a=T,i=1,s=1,v=1,C=1;{data}", 0, 0);
+        for (var index = 0; index < 4; index++) buffer.Write("\r\n");
+        Assert.Equal(-3, Assert.Single(buffer.Graphics.Placements).Row);
+        buffer.Write("\u001b[2J");
+        Assert.Equal(-3, Assert.Single(buffer.Graphics.Placements).Row);
+        buffer.Write("\r\n");
+        Assert.Empty(buffer.Graphics.Placements);
+        Assert.NotNull(buffer.Graphics.Image(1));
+
+        buffer.Write("\u001b[H");
+        buffer.Graphics.Command("a=p,i=1,C=1", 0, 0);
+        for (var index = 0; index < 4; index++) buffer.Write("\r\n");
+        Assert.Equal(-3, Assert.Single(buffer.Graphics.Placements).Row);
+        buffer.SetScrollbackLimit(1);
+        Assert.Empty(buffer.Graphics.Placements);
+        buffer.Write("\u001b[H");
+        buffer.Graphics.Command("a=p,i=1,C=1", 0, 0);
+        buffer.Write("\r\n\r\n");
+        Assert.Equal(-1, Assert.Single(buffer.Graphics.Placements).Row);
+        buffer.Write("\u001b[3J");
+        Assert.Empty(buffer.Graphics.Placements);
+        Assert.NotNull(buffer.Graphics.Image(1));
+        buffer.Write("\u001b[H");
+        buffer.Graphics.Command("a=p,i=1,C=1", 0, 0);
+        buffer.Write("\r\n");
+        buffer.Write("\u001bc");
+        Assert.Empty(buffer.Graphics.Placements);
+        Assert.Null(buffer.Graphics.Image(1));
+    }
+
+    [Theory]
+    [InlineData(TerminalScrollbackMode.RingBuffer, false)]
+    [InlineData(TerminalScrollbackMode.PageBuffer, true)]
+    public void KittyPlacementsHonorDisabledAndUnlimitedHistory(TerminalScrollbackMode mode, bool unlimited)
+    {
+        var buffer = new TerminalBuffer(10, 2, -1, mode);
+        buffer.Graphics.Command($"a=T,i=1,s=1,v=1,C=1;{Convert.ToBase64String([255, 0, 0, 255])}", 0, 0);
+        for (var index = 0; index < 8; index++) buffer.Write("\r\n");
+        if (unlimited) Assert.Equal(-7, Assert.Single(buffer.Graphics.Placements).Row);
+        else Assert.Empty(buffer.Graphics.Placements);
+        buffer.SetScrollbackLimit(2);
+        buffer.Graphics.Command("a=p,i=1,C=1", 0, 0);
+        for (var index = 0; index < 8; index++) buffer.Write("\r\n");
+        Assert.Empty(buffer.Graphics.Placements);
+    }
+
+    [Fact]
+    public void KittyAnonymousImagesAreReleasedWithTheirLastPlacementButNamedImagesCanBeReused()
+    {
+        var buffer = new TerminalBuffer(10, 2, 1);
+        var data = Convert.ToBase64String([255, 0, 0, 255]);
+        buffer.Graphics.Command($"a=t,s=1,v=1;{data}", 0, 0);
+        Assert.Null(buffer.Graphics.Image(-1));
+        buffer.Graphics.Command($"a=T,s=1,v=1,C=1;{data}", 0, 0);
+        var id = Assert.Single(buffer.Graphics.Placements).Id;
+        Assert.Equal(-2, id);
+        buffer.Graphics.Command($"a=T,i=7,s=1,v=1,C=1;{data}", 0, 0);
+        buffer.Write("\r\n\r\n");
+        Assert.NotNull(buffer.Graphics.Image(id));
+        Assert.NotNull(buffer.Graphics.Image(7));
+        buffer.Write("\r\n");
+        Assert.Null(buffer.Graphics.Image(id));
+        Assert.NotNull(buffer.Graphics.Image(7));
+        buffer.Graphics.Command("a=p,i=7,C=1", 0, 0);
+        Assert.Equal(7, Assert.Single(buffer.Graphics.Placements).Id);
+        buffer.Graphics.Dispose();
+        Assert.Empty(buffer.Graphics.Placements);
+        Assert.Null(buffer.Graphics.Image(7));
+        buffer.Graphics.Command($"a=T,i=7,s=1,v=1,C=1;{data}", 0, 0);
+        Assert.Null(buffer.Graphics.Image(7));
+    }
+
     [Fact]
     public void KittyRejectsInvalidChunksAndKeepsNamedImages()
     {
@@ -1082,6 +1162,41 @@ public sealed class TerminalFeatureTests
             catch (Exception exception) when (exception is TimeoutException or System.Net.Sockets.SocketException) { await Task.Delay(25); }
         }
         Assert.Fail("Remote pipe was not ready");
+    }
+
+    [Fact]
+    public async Task RemoteEventsRemoveDisconnectedSubscribersWithoutAnotherPublication()
+    {
+        var name = "kaze-test-" + Guid.NewGuid().ToString("N");
+        using var remote = new TerminalRemoteControl(name, _ => Task.FromResult("ok"));
+        remote.Start();
+        using var disconnect = new CancellationTokenSource();
+        var ready = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var streaming = Task.Run(async () =>
+        {
+            for (var attempt = 0; attempt < 10; attempt++)
+            {
+                try
+                {
+                    await TerminalRemoteControl.StreamEvents(name, value => ready.TrySetResult(), disconnect.Token);
+                    return;
+                }
+                catch (Exception exception) when (exception is TimeoutException or System.Net.Sockets.SocketException) { await Task.Delay(25); }
+            }
+            Assert.Fail("Remote pipe was not ready");
+        });
+        for (var attempt = 0; attempt < 100 && Subscribers(remote) == 0; attempt++) await Task.Delay(10);
+        Assert.Equal(1, Subscribers(remote));
+        remote.Publish("ready");
+        await ready.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        disconnect.Cancel();
+        try { await streaming.WaitAsync(TimeSpan.FromSeconds(5)); }
+        catch (OperationCanceledException) { }
+        for (var attempt = 0; attempt < 100 && Subscribers(remote) != 0; attempt++) await Task.Delay(10);
+        Assert.Equal(0, Subscribers(remote));
+
+        static int Subscribers(TerminalRemoteControl remote)
+            => ((Delegate?)typeof(TerminalRemoteControl).GetField("Event", BindingFlags.Instance | BindingFlags.NonPublic)?.GetValue(remote))?.GetInvocationList().Length ?? 0;
     }
 
     [Fact]

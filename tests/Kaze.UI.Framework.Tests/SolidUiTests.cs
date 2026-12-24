@@ -1,5 +1,6 @@
 namespace Kaze.UI.Framework.Tests;
 
+using System.Runtime.CompilerServices;
 using Kaze.UI.Framework.Components;
 using Kaze.UI.Framework.Reactivity;
 using SkiaSharp;
@@ -36,6 +37,79 @@ public sealed class SolidUiTests
         setValue(6);
 
         Assert.Equal([1, 2], observed);
+    }
+
+    [Fact]
+    public void Discarded_memos_release_captured_objects_while_live_memos_keep_notifying()
+    {
+        var (value, setValue) = Solid.CreateSignal(1);
+        var target = CreateMemoTarget(value);
+        Collect();
+        Assert.False(target.TryGetTarget(out _));
+        var doubled = Solid.CreateMemo(() => value() * 2);
+        var observed = new List<int>();
+        using var effect = Solid.CreateEffect(() => observed.Add(doubled()));
+        setValue(2);
+        Assert.Equal([2, 4], observed);
+        GC.KeepAlive(doubled);
+    }
+
+    [Fact]
+    public void Discarded_effects_keep_nested_memos_alive_and_disposal_releases_them()
+    {
+        var (value, setValue) = Solid.CreateSignal(1);
+        var observed = new List<int>();
+        var target = CreateObservedMemo(value, observed);
+        Collect();
+        Assert.True(target.TryGetTarget(out _));
+        setValue(2);
+        Assert.Equal([2, 3], observed);
+        var (other, setOther) = Solid.CreateSignal(1);
+        var released = CreateDisposedMemoTarget(other);
+        Collect();
+        Assert.False(released.TryGetTarget(out _));
+        setOther(2);
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static WeakReference<MemoTarget> CreateDisposedMemoTarget(Accessor<int> value)
+    {
+        var target = new MemoTarget();
+        var memo = Solid.CreateMemo(() => value() + target.Value);
+        var effect = Solid.CreateEffect(() => memo());
+        effect.Dispose();
+        return new WeakReference<MemoTarget>(target);
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static WeakReference<MemoTarget> CreateObservedMemo(Accessor<int> value, List<int> observed)
+    {
+        var target = new MemoTarget();
+        var inner = Solid.CreateMemo(() => value() + target.Value);
+        var outer = Solid.CreateMemo(() => inner());
+        Solid.CreateEffect(() => observed.Add(outer()));
+        return new WeakReference<MemoTarget>(target);
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static WeakReference<MemoTarget> CreateMemoTarget(Accessor<int> value)
+    {
+        var target = new MemoTarget();
+        var memo = Solid.CreateMemo(() => value() + target.Value);
+        Assert.Equal(2, memo());
+        return new WeakReference<MemoTarget>(target);
+    }
+
+    private static void Collect()
+    {
+        GC.Collect();
+        GC.WaitForPendingFinalizers();
+        GC.Collect();
+    }
+
+    private sealed class MemoTarget
+    {
+        public int Value => 1;
     }
 
     [Fact]

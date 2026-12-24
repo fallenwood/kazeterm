@@ -12,6 +12,7 @@ Kazeterm uses the copied standalone `Kaze.Terminal.VT` Kitty implementation. Thi
 - Animation frame loading and editing (`a=f`), composition (`a=c`), playback and looping (`a=a`), and feature queries (`a=q,e=f|a|c`).
 - Named shared memory (`t=s`) supports `S` (size) and `O` (offset), raw pixels/PNG, and zlib. POSIX objects are unlinked after reading; Windows mappings are closed. The Windows shared-memory path is covered by tests; Linux/macOS are implemented but were not verified here.
 - Storage limits, bounded transfer data, quiet/response flags, and stable ASCII error codes.
+- Placements in scrollback are bounded by the terminal's configured history. Clearing scrollback removes historical placements; clearing the display preserves them. Reset clears all placements and image data.
 
 ## Example
 

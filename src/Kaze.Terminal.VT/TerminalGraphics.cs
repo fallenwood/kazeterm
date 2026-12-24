@@ -18,6 +18,7 @@ public sealed class TerminalGraphics : IDisposable
     private readonly bool timerEnabled;
     private float cellWidth = 10;
     private float cellHeight = 20;
+    private int historyLimit = 10_000;
     private Timer? timer;
     private int nextId;
     private bool disposed;
@@ -30,6 +31,45 @@ public sealed class TerminalGraphics : IDisposable
     public TerminalImage? Image(int id) { lock (this.placements) return this.images.GetValueOrDefault(id); }
     public int Frame(int id) { lock (this.placements) return this.animations.GetValueOrDefault(id)?.Current ?? 1; }
     public int FrameCount(int id) { lock (this.placements) return this.animations.GetValueOrDefault(id)?.Frames.Count ?? (this.images.ContainsKey(id) ? 1 : 0); }
+
+    internal void SetHistoryLimit(int limit)
+    {
+        lock (this.placements)
+        {
+            if (this.historyLimit == limit) return;
+            this.historyLimit = limit;
+            this.PruneHistory();
+        }
+    }
+
+    internal void ClearHistory()
+    {
+        lock (this.placements)
+        {
+            this.placements.RemoveAll(value => value.Row < 0);
+            this.PruneAnonymousImages();
+        }
+    }
+
+    private void PruneHistory()
+    {
+        if (this.historyLimit >= 0)
+        {
+            this.placements.RemoveAll(value => value.Row < -this.historyLimit);
+            this.PruneAnonymousImages();
+        }
+    }
+
+    private void PruneAnonymousImages()
+    {
+        // Anonymous IDs are negative and cannot be addressed again by the protocol.
+        var ids = this.images.Keys.Where(id => id < 0).Except(this.placements.Select(value => value.Id)).ToArray();
+        foreach (var id in ids)
+        {
+            this.images.Remove(id);
+            this.animations.Remove(id);
+        }
+    }
 
     public void SetCellSize(float width, float height)
     {
@@ -47,6 +87,7 @@ public sealed class TerminalGraphics : IDisposable
         var changed = false;
         lock (this.placements)
         {
+            if (this.disposed) return;
             foreach (var (id, animation) in this.animations)
             {
                 if (!animation.Advance(now)) continue;
@@ -61,6 +102,7 @@ public sealed class TerminalGraphics : IDisposable
 
     public void Command(string command, int column, int row)
     {
+        if (Volatile.Read(ref this.disposed)) return;
         try
         {
             if (command.Length > 16_384) throw new InvalidDataException(TerminalStrings.Protocol(TerminalIds.GraphicsTooLarge, "GraphicsCommandTooLarge"));
@@ -175,9 +217,16 @@ public sealed class TerminalGraphics : IDisposable
             }
             if (id == 0 && number != 0) { id = 1; while (this.images.ContainsKey(id)) id++; }
             if (id == 0) id = --this.nextId;
+            if (id < 0 && options.GetValueOrDefault("a") != "T")
+            {
+                this.Reply(options, "OK", id);
+                this.ResetTransfer();
+                return;
+            }
             var image = new TerminalImage(id, number, width, height, pixels);
             lock (this.placements)
             {
+                if (this.disposed) return;
                 var existing = this.images.GetValueOrDefault(id);
                 long previous = existing?.Pixels.Length ?? 0;
                 if (this.StorageBytes() - previous + pixels.Length > MaxImageBytes) throw new InvalidDataException(TerminalStrings.Protocol(TerminalIds.GraphicsNoSpace, "ImageStorageQuotaExceeded"));
@@ -282,6 +331,7 @@ public sealed class TerminalGraphics : IDisposable
         if (id == 0 && number == 0) throw new InvalidDataException(TerminalStrings.Protocol(TerminalIds.GraphicsNotFound, "ImageNotFound"));
         lock (this.placements)
         {
+            if (this.disposed) return;
             if (id == 0 && number != 0) id = this.images.Values.LastOrDefault(image => image.Number == number)?.Id ?? 0;
             if (!this.images.ContainsKey(id)) throw new InvalidDataException(TerminalStrings.Protocol(TerminalIds.GraphicsNotFound, "ImageNotFound"));
             var placement = Number(options, "p");
@@ -366,6 +416,7 @@ public sealed class TerminalGraphics : IDisposable
                 if (selector == "R") foreach (var key in this.images.Keys.Where(value => value >= first && value <= last).ToArray()) { this.images.Remove(key); this.animations.Remove(key); }
             }
             else throw new InvalidDataException(TerminalStrings.Protocol(TerminalIds.GraphicsInvalid, "UnknownDeletionSelector"));
+            this.PruneAnonymousImages();
         }
         this.Changed?.Invoke();
     }
@@ -374,8 +425,12 @@ public sealed class TerminalGraphics : IDisposable
     {
         lock (this.placements)
         {
-            this.placements.RemoveAll(value => value.Row >= 0);
-            if (reset) { this.images.Clear(); this.animations.Clear(); }
+            if (reset) { this.placements.Clear(); this.images.Clear(); this.animations.Clear(); }
+            else
+            {
+                this.placements.RemoveAll(value => value.Row >= 0);
+                this.PruneAnonymousImages();
+            }
         }
         this.ResetTransfer();
         this.Changed?.Invoke();
@@ -385,7 +440,14 @@ public sealed class TerminalGraphics : IDisposable
     {
         lock (this.placements)
         {
-            for (var index = 0; index < this.placements.Count; index++) this.placements[index] = this.placements[index] with { Row = this.placements[index].Row - rows };
+            if (rows == 0) return;
+            for (var index = 0; index < this.placements.Count; index++)
+            {
+                var placement = this.placements[index];
+                var row = (int)Math.Clamp((long)placement.Row - rows, int.MinValue, int.MaxValue);
+                this.placements[index] = placement with { Row = row };
+            }
+            this.PruneHistory();
         }
     }
 
@@ -448,13 +510,26 @@ public sealed class TerminalGraphics : IDisposable
         return [.. supported];
     }
 
-    private void ResetTransfer() { this.pending.Clear(); this.pendingOptions.Clear(); }
+    private void ResetTransfer()
+    {
+        this.pending.Clear();
+        if (this.pending.Capacity > 4096) this.pending.Capacity = 0;
+        this.pendingOptions.Clear();
+    }
 
     public void Dispose()
     {
-        if (this.disposed) return;
-        this.disposed = true;
-        this.timer?.Dispose();
+        lock (this.placements)
+        {
+            if (this.disposed) return;
+            this.disposed = true;
+            this.timer?.Dispose();
+            this.timer = null;
+            this.placements.Clear();
+            this.images.Clear();
+            this.animations.Clear();
+            this.ResetTransfer();
+        }
     }
 
     private static byte[] Raw(byte[] data, int width, int height, int format)

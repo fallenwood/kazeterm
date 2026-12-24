@@ -102,10 +102,15 @@ public sealed class TerminalRemoteControl(string name, Func<TerminalRemoteReques
                 if (request.Command == "events")
                 {
                     await stream.WriteAsync(Encoding.UTF8.GetBytes(TerminalIds.RemoteOk + "\n"), deadline.Token);
+                    deadline.CancelAfter(Timeout.InfiniteTimeSpan);
                     using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(token);
-                    Action<string> listener = value => { try { var bytes = Encoding.UTF8.GetBytes(value + "\n"); if (bytes.Length <= 64 * 1024) lock (stream) stream.Write(bytes); } catch (IOException) { lifetime.Cancel(); } };
+                    Action<string> listener = value => { try { var bytes = Encoding.UTF8.GetBytes(value + "\n"); if (bytes.Length <= 64 * 1024) lock (stream) stream.Write(bytes); } catch (Exception exception) when (exception is IOException or ObjectDisposedException) { lifetime.Cancel(); } };
                     this.Event += listener;
-                    try { await Task.Delay(Timeout.Infinite, lifetime.Token); }
+                    try
+                    {
+                        var buffer = new char[1];
+                        while (await reader.ReadAsync(buffer, lifetime.Token) > 0) { }
+                    }
                     finally { this.Event -= listener; }
                     return;
                 }
