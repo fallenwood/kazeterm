@@ -81,7 +81,7 @@ jobs:
         run: zig version
 
       - name: Publish NativeAOT
-        run: dotnet publish src/Kaze.Terminal/Kaze.Terminal.csproj -c Release -r ${{ matrix.runtime }} --self-contained true -o artifacts/terminal-${{ matrix.runtime }}
+        run: dotnet publish src/Kaze.Terminal/Kaze.Terminal.csproj -c Release -r ${{ matrix.runtime }} --self-contained true -o artifacts/terminal-${{ matrix.runtime }} -p:UseExternalZig=${{ startsWith(matrix.runtime, 'linux-') || startsWith(matrix.runtime, 'osx-') }}
 
       - name: Pack
         shell: pwsh

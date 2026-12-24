@@ -151,7 +151,31 @@ try {
         $publish = [regex]::Match($normalized, '(?m)^[ \t]+- name: Publish NativeAOT\r?\n[ \t]+run: ([^\r\n]+)')
         Assert-True $publish.Success "$name workflow must publish NativeAOT"
         Assert-True ($setup[0].Index -lt $verify[0].Index -and $verify[0].Index -lt $publish.Index) "$name workflow must install and verify Zig before publication"
+        Assert-True ($publish.Groups[1].Value.Contains('-p:UseExternalZig=' + '${{ ' + $cross + ' }}')) "$name workflow must use the installed Zig only for Unix cross-builds"
       }
+    }
+  }
+  Invoke-RegressionTest 'macOS cross SDK paths survive Windows compiler argument quoting' {
+    $project = Join-Path $PSScriptRoot '../src/Kaze.Terminal/Kaze.Terminal.csproj'
+    $targets = Join-Path $PSScriptRoot '../src/Kaze.Terminal/MacOSCross.targets'
+    [xml]$crossProject = Get-Content -LiteralPath $project -Raw
+    [xml]$crossTargets = Get-Content -LiteralPath $targets -Raw
+    $sdk = $crossProject.Project.PropertyGroup | Where-Object { $_.SelectSingleNode('KazetermMacOSCrossSdk') } | ForEach-Object { $_.KazetermMacOSCrossSdk }
+    Assert-True ($sdk.EndsWith('macos-cross-sdk')) 'The macOS cross SDK must not end in a directory separator'
+    $sdkRoot = Join-Path $directory 'sdk with spaces'
+    $null = New-Item -ItemType Directory -Force -Path $sdkRoot
+    $arguments = Join-Path $directory 'arguments.ps1'
+    Set-Content -LiteralPath $arguments -Value '$args | ForEach-Object { $_ }'
+    $linker = $crossTargets.Project.Target | Where-Object { $_.Name -eq 'ConfigureKazetermMacOSCrossLinker' }
+    $flags = $linker.ItemGroup.LinkerArg | Where-Object { $_.GetAttribute('Include') -like '-F *' } | ForEach-Object { $_.GetAttribute('Include') }
+    Assert-True ($flags -match '^-F ".*";-L ".*";-L ".*";') 'Framework and library paths must be separate quoted arguments'
+    if ($IsWindows) {
+      $command = @('-NoProfile', '-File', "`"$arguments`"", '-isysroot', "`"$sdkRoot`"")
+      $command += @('-F', "`"$sdkRoot/System/Library/Frameworks`"")
+      $command += @('-L', "`"$sdkRoot/usr/lib`"")
+      $passed = & $env:ComSpec /c "powershell.exe $($command -join ' ')"
+      if ($LASTEXITCODE -ne 0) { throw "PowerShell argument forwarding failed (exit $LASTEXITCODE)" }
+      Assert-True ($passed.Count -eq 6 -and $passed[1] -ceq $sdkRoot -and $passed[3] -ceq "$sdkRoot/System/Library/Frameworks" -and $passed[5] -ceq "$sdkRoot/usr/lib") 'Windows compiler argument forwarding split or escaped a macOS SDK path'
     }
   }
   Invoke-RegressionTest 'Package includes the executable and native assets and sanitizes tags' {
@@ -276,4 +300,4 @@ if ($script:Failures -gt 0) {
   [Console]::Error.WriteLine("$script:Failures workspace checker test(s) failed.")
   exit 1
 }
-Write-Host 'All 8 workspace and packaging regression tests passed.'
+Write-Host 'All 9 workspace and packaging regression tests passed.'

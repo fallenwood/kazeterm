@@ -11,7 +11,8 @@
     <PublishAot>true</PublishAot>
   </PropertyGroup>
   <PropertyGroup Condition="$(RuntimeIdentifier.StartsWith('osx-')) And !$([MSBuild]::IsOSPlatform('OSX'))">
-    <KazetermMacOSCrossSdk>$([MSBuild]::NormalizeDirectory('$(MSBuildProjectExtensionsPath)', 'macos-cross-sdk'))</KazetermMacOSCrossSdk>
+    <!-- The Windows PowerShell clang wrapper treats a backslash before a closing quote as an escape. -->
+    <KazetermMacOSCrossSdk>$([MSBuild]::NormalizeDirectory('$(MSBuildProjectExtensionsPath)'))macos-cross-sdk</KazetermMacOSCrossSdk>
     <SysRoot Condition="'$(SysRoot)' == ''">$(KazetermMacOSCrossSdk)</SysRoot>
     <StripSymbols Condition="'$(StripSymbols)' == ''">false</StripSymbols>
     <UseLdClassicXCodeLinker>false</UseLdClassicXCodeLinker>
