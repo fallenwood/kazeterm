@@ -29,14 +29,20 @@ internal sealed class TerminalPageScrollback(int limit, int columns) : ITerminal
         return page.GetLine(row, this.columns);
     }
 
-    public void Add(TerminalCell[]? line)
+    public TerminalLineWrap GetWrap(int index)
+    {
+        var (page, row) = this.Locate(index);
+        return page.GetWrap(row);
+    }
+
+    public void Add(TerminalCell[]? line, TerminalLineWrap wrap = TerminalLineWrap.None)
     {
         if (this.limit == 0) return;
         if (this.limit > 0 && this.count == this.limit) this.RemoveOldest(1);
         var position = this.firstRow + this.count;
         if (position == this.pageCount * PageRows) this.AppendPage();
         var page = this.pages.Last!.Value;
-        page.Set(position % PageRows, line, this.columns);
+        page.Set(position % PageRows, line, wrap, this.columns);
         this.count++;
     }
 
@@ -128,8 +134,13 @@ internal sealed class TerminalPageScrollback(int limit, int columns) : ITerminal
     {
         private PackedCell[]? cells;
         private ulong present;
+        private ulong wrapped;
+        private ulong padded;
         private Table<TerminalStyle>? styles;
         private Table<string>? hyperlinks;
+
+        public TerminalLineWrap GetWrap(int row) => ((this.wrapped & (1UL << row)) != 0 ? TerminalLineWrap.Wrapped : TerminalLineWrap.None)
+            | ((this.padded & (1UL << row)) != 0 ? TerminalLineWrap.Padding : TerminalLineWrap.None);
 
         public TerminalCell GetCell(int row, int column, int columns)
         {
@@ -147,11 +158,16 @@ internal sealed class TerminalPageScrollback(int limit, int columns) : ITerminal
             return result;
         }
 
-        public void Set(int row, TerminalCell[]? line, int columns)
+        public void Set(int row, TerminalCell[]? line, TerminalLineWrap wrap, int columns)
         {
+            var bit = 1UL << row;
+            if ((wrap & TerminalLineWrap.Wrapped) != 0) this.wrapped |= bit;
+            else this.wrapped &= ~bit;
+            if ((wrap & TerminalLineWrap.Padding) != 0) this.padded |= bit;
+            else this.padded &= ~bit;
             if (line is null) return;
             this.cells ??= new PackedCell[PageRows * columns];
-            this.present |= 1UL << row;
+            this.present |= bit;
             for (var column = 0; column < columns; column++)
             {
                 var cell = line[column];
@@ -163,6 +179,7 @@ internal sealed class TerminalPageScrollback(int limit, int columns) : ITerminal
 
         public void Resize(int oldColumns, int columns)
         {
+            this.padded = 0;
             if (this.cells is not { } old) return;
             var resized = new PackedCell[PageRows * columns];
             for (var row = 0; row < PageRows; row++)
@@ -184,6 +201,9 @@ internal sealed class TerminalPageScrollback(int limit, int columns) : ITerminal
 
         public void ClearRow(int row, int columns)
         {
+            var bit = 1UL << row;
+            this.wrapped &= ~bit;
+            this.padded &= ~bit;
             if (!this.HasRow(row)) return;
             var start = row * columns;
             for (var column = 0; column < columns; column++)
@@ -192,7 +212,7 @@ internal sealed class TerminalPageScrollback(int limit, int columns) : ITerminal
                 this.Release(this.cells![index]);
                 this.cells[index] = default;
             }
-            this.present &= ~(1UL << row);
+            this.present &= ~bit;
         }
 
         public void Clear(int columns)

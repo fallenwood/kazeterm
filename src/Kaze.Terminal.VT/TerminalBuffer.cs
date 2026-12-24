@@ -37,6 +37,8 @@ public sealed class TerminalBuffer
     private ITerminalScrollback scrollback;
     private TerminalCell[]?[] lines;
     private TerminalCell[]?[] savedLines = [];
+    private TerminalLineWrap[] lineWraps;
+    private TerminalLineWrap[] savedLineWraps = [];
     private TerminalStyle style;
     private TerminalStyle savedStyle;
     private string sequence = string.Empty;
@@ -77,6 +79,7 @@ public sealed class TerminalBuffer
         this.scrollback = CreateScrollback(scrollbackMode, scrollbackLimit, this.Columns);
         this.SyncGraphicsHistory();
         this.lines = new TerminalCell[]?[this.Rows];
+        this.lineWraps = new TerminalLineWrap[this.Rows];
         this.bottom = this.Rows - 1;
         this.Protocols.Response += value => this.Response?.Invoke(value);
         this.Graphics.Response += value => this.Response?.Invoke(value);
@@ -144,6 +147,16 @@ public sealed class TerminalBuffer
         }
     }
 
+    public (bool Wrapped, bool Padding) GetLineWrap(int row)
+    {
+        lock (this.gate)
+        {
+            if (row < -this.scrollback.Count || row >= this.Rows) return default;
+            var wrap = row < 0 ? this.scrollback.GetWrap(this.scrollback.Count + row) : this.lineWraps[row];
+            return ((wrap & TerminalLineWrap.Wrapped) != 0, (wrap & TerminalLineWrap.Padding) != 0);
+        }
+    }
+
     internal static TerminalCell Cell(TerminalCell[] line, int column) => Cell(line[column], column > 0 && line[column - 1].Width == 2);
 
     internal static TerminalCell Cell(TerminalCell cell, bool previousWide)
@@ -164,7 +177,7 @@ public sealed class TerminalBuffer
             var replacement = CreateScrollback(mode, this.scrollback.Limit, this.Columns);
             if (mode == TerminalScrollbackMode.PageBuffer || replacement.Limit > 0)
             {
-                for (var index = 0; index < this.scrollback.Count; index++) replacement.Add(this.scrollback.GetLine(index));
+                for (var index = 0; index < this.scrollback.Count; index++) replacement.Add(this.scrollback.GetLine(index), this.scrollback.GetWrap(index));
             }
             this.scrollback = replacement;
             this.scrollOffset = Math.Min(this.scrollOffset, this.scrollback.Count);
@@ -220,6 +233,7 @@ public sealed class TerminalBuffer
         lock (this.gate)
         {
             Array.Clear(this.lines);
+            Array.Clear(this.lineWraps);
             this.ClearScrollback();
             this.Graphics.Clear();
             this.x = this.y = 0;
@@ -245,6 +259,8 @@ public sealed class TerminalBuffer
             var oldBottom = this.bottom;
             this.lines = ResizeLines(this.lines, oldRows, rows, oldColumns, columns);
             this.savedLines = ResizeLines(this.savedLines, this.savedLines.Length, rows, oldColumns, columns);
+            this.lineWraps = ResizeWraps(this.lineWraps, rows, oldColumns != columns);
+            this.savedLineWraps = ResizeWraps(this.savedLineWraps, rows, oldColumns != columns);
             if (oldColumns != columns)
             {
                 this.scrollback.Resize(columns);
@@ -391,20 +407,32 @@ public sealed class TerminalBuffer
 
         if (char.IsControl(value) || char.IsSurrogate(value) && char.IsLowSurrogate(value))
         {
-            if (char.IsLowSurrogate(value) && this.x > 0)
+            if (char.IsLowSurrogate(value) && (this.x > 0 || this.wrapPending))
             {
                 var line = this.Line(this.y);
-                var index = line[this.x - 1].Width == 0 ? this.x - 2 : this.x - 1;
+                var position = this.wrapPending ? this.x : this.x - 1;
+                var index = line[position].Width == 0 ? position - 1 : position;
                 var text = index >= 0 ? line[index].Text : null;
                 if (text is { Length: 1 } && char.IsHighSurrogate(text[0]))
                 {
                     var wide = char.ConvertToUtf32(text[0], value) is >= 0x1f300 and <= 0x1faff or >= 0x20000 and <= 0x3fffd;
-                    line[index] = line[index] with { Text = text + value, Width = wide ? 2 : 1 };
-                    if (wide && index + 1 < this.Columns && line[index + 1].Text is not { Length: > 0 })
+                    var original = line[index];
+                    if (wide && index == this.Columns - 1)
+                    {
+                        if (!this.autoWrap) { line[index] = default; return; }
+                        line[index] = default;
+                        this.x = 0;
+                        this.LineFeed(TerminalLineWrap.Wrapped | TerminalLineWrap.Padding);
+                        line = this.Line(this.y);
+                        index = 0;
+                    }
+                    line[index] = original with { Text = text + value, Width = wide ? 2 : 1 };
+                    if (wide && index + 1 < this.Columns && (line[index + 1].Text is not { Length: > 0 } || index == 0 && this.x == 0))
                     {
                         line[index + 1] = new(string.Empty, this.style, 0);
-                        if (index + 1 == this.x) this.x = Math.Min(this.Columns - 1, this.x + 1);
+                        if (index == 0 && this.x == 0 || index + 1 == this.x) this.x = Math.Min(this.Columns - 1, index + 2);
                     }
+                    if (wide && index + 2 >= this.Columns) this.wrapPending = this.autoWrap;
                 }
             }
 
@@ -415,10 +443,11 @@ public sealed class TerminalBuffer
             or System.Globalization.UnicodeCategory.SpacingCombiningMark
             or System.Globalization.UnicodeCategory.EnclosingMark)
         {
-            if (this.x > 0)
+            if (this.x > 0 || this.wrapPending)
             {
                 var line = this.Line(this.y);
-                var index = line[this.x - 1].Width == 0 ? this.x - 2 : this.x - 1;
+                var position = this.wrapPending ? this.x : this.x - 1;
+                var index = line[position].Width == 0 ? position - 1 : position;
                 if (index >= 0 && line[index].Text is { Length: > 0 })
                 {
                     line[index] = line[index] with { Text = line[index].Text + value };
@@ -432,7 +461,7 @@ public sealed class TerminalBuffer
         if (this.wrapPending && this.autoWrap)
         {
             this.x = 0;
-            this.LineFeed();
+            this.LineFeed(TerminalLineWrap.Wrapped);
         }
 
         if (width == 2 && this.x == this.Columns - 1)
@@ -440,7 +469,7 @@ public sealed class TerminalBuffer
             if (this.autoWrap)
             {
                 this.x = 0;
-                this.LineFeed();
+                this.LineFeed(TerminalLineWrap.Wrapped | TerminalLineWrap.Padding);
             }
             else return;
         }
@@ -610,9 +639,10 @@ public sealed class TerminalBuffer
 
     private TerminalCell[] Line(int row) => this.lines[row] ??= new TerminalCell[this.Columns];
 
-    private void LineFeed()
+    private void LineFeed(TerminalLineWrap wrap = TerminalLineWrap.None)
     {
         this.wrapPending = false;
+        this.lineWraps[this.y] = wrap;
         if (this.y == this.bottom) this.ScrollUp(this.top, this.bottom);
         else if (this.y < this.Rows - 1) this.y++;
     }
@@ -628,19 +658,21 @@ public sealed class TerminalBuffer
         if (record && top == 0 && bottom == this.Rows - 1 && !this.alternateActive)
         {
             this.scrollbackSequence++;
-            this.scrollback.Add(this.lines[top]);
+            this.scrollback.Add(this.lines[top], this.lineWraps[top]);
             if (this.scrollOffset > 0 && this.scrollOffset < this.scrollback.Count) this.scrollOffset++;
         }
 
-        for (var row = top; row < bottom; row++) this.lines[row] = this.lines[row + 1];
+        for (var row = top; row < bottom; row++) { this.lines[row] = this.lines[row + 1]; this.lineWraps[row] = this.lineWraps[row + 1]; }
         this.lines[bottom] = null;
+        this.lineWraps[bottom] = TerminalLineWrap.None;
         if (record && top == 0 && bottom == this.Rows - 1 && !this.alternateActive) this.Graphics.Scroll(1);
     }
 
     private void ScrollDown(int top, int bottom)
     {
-        for (var row = bottom; row > top; row--) this.lines[row] = this.lines[row - 1];
+        for (var row = bottom; row > top; row--) { this.lines[row] = this.lines[row - 1]; this.lineWraps[row] = this.lineWraps[row - 1]; }
         this.lines[top] = null;
+        this.lineWraps[top] = TerminalLineWrap.None;
     }
 
     private void InsertLines(int count)
@@ -682,6 +714,7 @@ public sealed class TerminalBuffer
         if (mode == 0) this.EraseCells(this.x, this.Columns - this.x);
         else if (mode == 1) this.EraseCells(0, this.x + 1);
         else if (mode == 2) this.lines[this.y] = null;
+        if (mode == 2 || mode == 0 && this.x == 0 || mode == 1 && this.x == this.Columns - 1) this.lineWraps[this.y] = TerminalLineWrap.None;
     }
 
     private void EraseDisplay(int mode)
@@ -689,17 +722,17 @@ public sealed class TerminalBuffer
         if (mode == 0)
         {
             this.EraseLine(0);
-            for (var row = this.y + 1; row < this.Rows; row++) this.lines[row] = null;
+            for (var row = this.y + 1; row < this.Rows; row++) { this.lines[row] = null; this.lineWraps[row] = TerminalLineWrap.None; }
         }
         else if (mode == 1)
         {
             this.EraseLine(1);
-            for (var row = 0; row < this.y; row++) this.lines[row] = null;
+            for (var row = 0; row < this.y; row++) { this.lines[row] = null; this.lineWraps[row] = TerminalLineWrap.None; }
         }
         else if (mode == 2 || mode == 3)
         {
             if (mode == 3) this.ClearScrollback();
-            for (var row = 0; row < this.Rows; row++) this.lines[row] = null;
+            for (var row = 0; row < this.Rows; row++) { this.lines[row] = null; this.lineWraps[row] = TerminalLineWrap.None; }
             this.Graphics.Clear();
         }
     }
@@ -724,8 +757,10 @@ public sealed class TerminalBuffer
         if (this.alternateActive) return;
         if (save) this.SaveCursor();
         this.savedLines = this.lines;
+        this.savedLineWraps = this.lineWraps;
         this.savedScrollback = this.scrollOffset;
         this.lines = new TerminalCell[]?[this.Rows];
+        this.lineWraps = new TerminalLineWrap[this.Rows];
         this.alternateActive = true;
         this.scrollOffset = 0;
         this.x = this.y = 0;
@@ -736,7 +771,9 @@ public sealed class TerminalBuffer
     {
         if (!this.alternateActive) return;
         this.lines = this.savedLines;
+        this.lineWraps = this.savedLineWraps;
         this.savedLines = [];
+        this.savedLineWraps = [];
         this.alternateActive = false;
         this.scrollOffset = Math.Min(this.savedScrollback, this.scrollback.Count);
         if (restore) this.RestoreCursor();
@@ -745,6 +782,7 @@ public sealed class TerminalBuffer
     private void Reset()
     {
         Array.Clear(this.lines);
+        Array.Clear(this.lineWraps);
         this.ClearScrollback();
         this.style = default;
         this.x = this.y = this.top = 0;
@@ -778,6 +816,14 @@ public sealed class TerminalBuffer
         Array.Copy(line, resized, Math.Min(line.Length, columns));
         if (columns < line.Length && resized[^1].Width == 2) resized[^1] = default;
         return resized;
+    }
+
+    private static TerminalLineWrap[] ResizeWraps(TerminalLineWrap[] source, int rows, bool columnsChanged)
+    {
+        var result = new TerminalLineWrap[rows];
+        Array.Copy(source, result, Math.Min(source.Length, rows));
+        if (columnsChanged) for (var index = 0; index < result.Length; index++) result[index] &= ~TerminalLineWrap.Padding;
+        return result;
     }
 
     private static bool IsWide(char value)

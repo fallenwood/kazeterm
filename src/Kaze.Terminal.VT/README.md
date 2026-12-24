@@ -19,6 +19,8 @@ Console.WriteLine($"Shell exited: {await exited.Task}");
 
 `TerminalBuffer` accepts incremental UTF-8 and ANSI/VT input, tracks styled cells, the cursor, scrollback and an alternate screen, and exposes `GetCell`, `GetText`, `Resize`, and `Scroll`. `TerminalSession` provides shell input, key mapping, bracketed paste, resizing, lifecycle events, and the raw `Output` byte event. `TerminalWorkspace` manages multiple sessions and panel visibility without depending on a renderer.
 
+`TerminalBuffer.GetLineWrap(row)` reports whether a screen or scrollback row continues on the next row through automatic wrapping, and whether its final column is padding for a wide character. Terminal selection joins soft-wrapped rows without inserting a newline; explicit line breaks remain in copied text.
+
 `TerminalSession.SendKey` and `Paste` return to the live screen when history is being viewed; raw `Write` and incoming shell output do not change the scroll position.
 
 `TerminalBuffer` keeps the newest scrollback rows (default 10,000), and `SetScrollbackLimit` changes the limit at runtime. A limit of 0 disables history in both modes; a negative limit retains unlimited history in Page buffer mode and disables history in Ring buffer mode. `GetCellAt` accepts negative row indexes for history: `-1` is the newest historical row, and `-ScrollbackCount` is the oldest.

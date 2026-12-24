@@ -277,6 +277,51 @@ public sealed class TerminalTests
         Assert.Equal(".", buffer.GetCell(0, 1).Text);
     }
 
+    [Theory]
+    [InlineData(TerminalScrollbackMode.RingBuffer)]
+    [InlineData(TerminalScrollbackMode.PageBuffer)]
+    public void SoftWrapMetadataSurvivesScrollbackSwitchesAndEviction(TerminalScrollbackMode mode)
+    {
+        var buffer = new TerminalBuffer(4, 2, 3, mode);
+        buffer.Write("abcdefghi\r\nj");
+        Assert.Equal(2, buffer.ScrollbackCount);
+        Assert.Equal((true, false), buffer.GetLineWrap(-2));
+        Assert.Equal((true, false), buffer.GetLineWrap(-1));
+        Assert.Equal((false, false), buffer.GetLineWrap(0));
+        Assert.Equal((false, false), buffer.GetLineWrap(-3));
+
+        buffer.SetScrollbackMode(mode == TerminalScrollbackMode.RingBuffer ? TerminalScrollbackMode.PageBuffer : TerminalScrollbackMode.RingBuffer);
+        Assert.Equal((true, false), buffer.GetLineWrap(-2));
+        Assert.Equal((true, false), buffer.GetLineWrap(-1));
+        buffer.SetScrollbackLimit(1);
+        Assert.Equal((true, false), buffer.GetLineWrap(-1));
+        buffer.SetScrollbackLimit(3);
+        buffer.Write("klmn");
+        buffer.Write("opqr");
+        Assert.Equal((true, false), buffer.GetLineWrap(-1));
+        Assert.Equal((false, false), buffer.GetLineWrap(1));
+        buffer.Write("\u001b[3J");
+        Assert.Equal((false, false), buffer.GetLineWrap(-1));
+    }
+
+    [Fact]
+    public void WideCharactersWrapWithoutAnExtraColumnAndContinueAfterSurrogatePairs()
+    {
+        var buffer = new TerminalBuffer(4, 3);
+        buffer.Write("abc😀xy");
+        Assert.Equal((true, true), buffer.GetLineWrap(0));
+        Assert.Equal("😀", buffer.GetCell(0, 1).Text);
+        Assert.Equal(0, buffer.GetCell(1, 1).Width);
+        Assert.Equal("x", buffer.GetCell(2, 1).Text);
+        Assert.Equal("y", buffer.GetCell(3, 1).Text);
+
+        buffer.Clear();
+        buffer.Write("ab😀x");
+        Assert.Equal((true, false), buffer.GetLineWrap(0));
+        Assert.Equal("😀", buffer.GetCell(2, 0).Text);
+        Assert.Equal("x", buffer.GetCell(0, 1).Text);
+    }
+
     [Fact]
     public void WorkspaceMaintainsTheActiveSessionWhenTabsClose()
     {

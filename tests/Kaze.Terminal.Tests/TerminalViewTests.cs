@@ -164,6 +164,89 @@ public sealed class TerminalViewTests
         Assert.Equal("E", view.SelectedText(buffer));
     }
 
+    [Theory]
+    [InlineData(TerminalScrollbackMode.RingBuffer)]
+    [InlineData(TerminalScrollbackMode.PageBuffer)]
+    public void SelectionJoinsSoftWrapsButPreservesExplicitNewlinesAcrossHistory(TerminalScrollbackMode mode)
+    {
+        using var view = new TerminalView(15);
+        var buffer = new TerminalBuffer(4, 5, 8, mode);
+        buffer.Write("abcdefghi\r\njklm\n\rnopq");
+        buffer.Write("\r\nend");
+        buffer.ScrollTo(buffer.ScrollbackCount);
+
+        view.Select(buffer, (1, 0));
+        view.Select(buffer, (2, 4), true);
+        Assert.Equal("bcdefghi\njklm\nno", view.SelectedText(buffer));
+
+        view.Select(buffer, (2, 4));
+        view.Select(buffer, (1, 0), true);
+        Assert.Equal("bcdefghi\njklm\nno", view.SelectedText(buffer));
+
+        buffer.SetScrollbackMode(mode == TerminalScrollbackMode.RingBuffer ? TerminalScrollbackMode.PageBuffer : TerminalScrollbackMode.RingBuffer);
+        Assert.Equal("bcdefghi\njklm\nno", view.SelectedText(buffer));
+    }
+
+    [Fact]
+    public void SelectionPreservesPrintedSpacesAtSoftWrapsAndDoesNotCopyWidePadding()
+    {
+        using var view = new TerminalView(15);
+        var buffer = new TerminalBuffer(4, 3);
+        buffer.Write("ab  cd");
+        view.Select(buffer, (0, 0));
+        view.Select(buffer, (2, 1), true);
+        Assert.Equal("ab  cd", view.SelectedText(buffer));
+
+        buffer.Clear();
+        buffer.Write("abc界x");
+        view.Select(buffer, (0, 0));
+        view.Select(buffer, (2, 1), true);
+        Assert.Equal("abc界", view.SelectedText(buffer));
+        view.Select(buffer, (0, 0));
+        view.Select(buffer, (4, 0), true);
+        Assert.Equal("abc", view.SelectedText(buffer));
+
+        buffer.Clear();
+        buffer.Write("abc😀x");
+        view.Select(buffer, (0, 0));
+        view.Select(buffer, (3, 1), true);
+        Assert.Equal("abc😀x", view.SelectedText(buffer));
+    }
+
+    [Fact]
+    public void SelectionDistinguishesAnExactMarginFromASoftWrapAndPreservesBlankHardLines()
+    {
+        using var view = new TerminalView(15);
+        var buffer = new TerminalBuffer(4, 4);
+        buffer.Write("abcd\r\n\r\nefgh\u001b[31mi");
+        view.Select(buffer, (0, 0));
+        view.Select(buffer, (1, 3), true);
+        Assert.Equal("abcd\n\nefghi", view.SelectedText(buffer));
+        view.Select(buffer, (0, 2));
+        view.Select(buffer, (1, 3), true);
+        Assert.Equal("efghi", view.SelectedText(buffer));
+
+        buffer.Clear();
+        buffer.Write("abcd\u001b[?7l\r\nxy");
+        view.Select(buffer, (0, 0));
+        view.Select(buffer, (2, 1), true);
+        Assert.Equal("abcd\nxy", view.SelectedText(buffer));
+    }
+
+    [Fact]
+    public void SelectionWrapsStayWithTheirScreenAcrossAlternateMode()
+    {
+        using var view = new TerminalView(15);
+        var buffer = new TerminalBuffer(4, 3);
+        buffer.Write("abcdef");
+        view.Select(buffer, (0, 0));
+        view.Select(buffer, (2, 1), true);
+        buffer.Write("\u001b[?1049h123456");
+        Assert.Equal("123456", view.SelectedText(buffer));
+        buffer.Write("\u001b[?1049l");
+        Assert.Equal("abcdef", view.SelectedText(buffer));
+    }
+
     [Fact]
     public void WordSelectionAndSelectAllKeepTheirOriginalVisibleLines()
     {

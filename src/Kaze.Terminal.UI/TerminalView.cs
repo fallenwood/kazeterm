@@ -123,9 +123,16 @@ public sealed class TerminalView : IDisposable
         var text = new System.Text.StringBuilder();
         for (var row = first; row <= last; row++)
         {
-            if (row != first) text.Append('\n');
+            if (row != first && !buffer.GetLineWrap((int)(row - sequence - 1)).Wrapped) text.Append('\n');
             var left = row == start.Row ? start.Column : 0;
             var right = row == end.Row ? end.Column : buffer.Columns;
+            var wrap = buffer.GetLineWrap((int)(row - sequence));
+            var wrapped = row != end.Row && wrap.Wrapped;
+            if (wrapped || wrap.Wrapped && right == buffer.Columns)
+            {
+                if (wrap.Padding) right = Math.Min(right, buffer.Columns - 1);
+                while (right > left && buffer.GetCellAt(right - 1, (int)(row - sequence)).Text is { Length: 0 }) right--;
+            }
             var line = new System.Text.StringBuilder();
             for (var column = left; column < Math.Min(right, buffer.Columns); column++)
             {
@@ -134,7 +141,7 @@ public sealed class TerminalView : IDisposable
                 else if (cell.Width != 0) line.Append(' ');
             }
 
-            text.Append(row == end.Row ? line.ToString() : line.ToString().TrimEnd());
+            text.Append(row == end.Row || wrapped ? line.ToString() : line.ToString().TrimEnd());
         }
 
         return text.ToString();

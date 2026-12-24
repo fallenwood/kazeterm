@@ -164,6 +164,26 @@ public sealed partial class TerminalUiTests
     }
 
     [Fact]
+    public void CopyJoinsSoftWrappedRowsAndKeepsExplicitLineBreaks()
+    {
+        using var app = MouseApplication();
+        var pane = app.layout.Add(shell: "kaze-missing-shell").Active!;
+        var buffer = pane.Session!.Buffer;
+        buffer.Resize(4, 4);
+        buffer.Write("abcdefgh\r\nij");
+        var view = app.sessions.View(pane);
+        view.Select(buffer, (0, 0));
+        view.Select(buffer, (2, 2), true);
+        var keyboard = KeyboardAt();
+        app.keyboard = keyboard;
+
+        Press(keyboard, Key.ControlLeft);
+        app.inputController.Keyboard.KeyDown(keyboard, Key.C, 0);
+
+        Assert.Equal("abcdefgh\nij", keyboard.ClipboardText);
+    }
+
+    [Fact]
     public void TerminalOutputAndProtocolResponsesDoNotReturnToTheBottom()
     {
         using var app = MouseApplication();
