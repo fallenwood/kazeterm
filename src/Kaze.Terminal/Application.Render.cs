@@ -72,9 +72,13 @@ internal sealed partial class Application
     }
 
     internal static ISurfaceRenderer EnsureWindowsTransparencyRenderer(ISurfaceRenderer renderer, nint window, int width, int height)
+        => EnsureWindowsTransparencyRenderer(renderer, OperatingSystem.IsWindows(), renderer is WgpuSurfaceRenderer,
+            () => new D3D12SurfaceRenderer(window, width, height));
+
+    internal static ISurfaceRenderer EnsureWindowsTransparencyRenderer(ISurfaceRenderer renderer, bool windows, bool wgpu, Func<ISurfaceRenderer> createFallback)
     {
-        if (!OperatingSystem.IsWindows() || renderer is not WgpuSurfaceRenderer || renderer.SupportsTransparency) return renderer;
-        var fallback = new D3D12SurfaceRenderer(window, width, height);
+        if (!windows || !wgpu || renderer.SupportsTransparency) return renderer;
+        var fallback = createFallback();
         renderer.Dispose();
         return fallback;
     }

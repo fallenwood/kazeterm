@@ -86,7 +86,6 @@ public sealed unsafe class WgpuSurfaceRenderer : ISurfaceRenderer
             this.queue = this.webGpu.DeviceGetQueue(this.device);
             this.surfaceFormat = this.SelectSurfaceFormat();
             this.alphaMode = this.SelectAlphaMode();
-            this.CreatePipeline();
             this.ConfigureSurface((uint)Math.Max(1, window.FramebufferSize.X), (uint)Math.Max(1, window.FramebufferSize.Y));
         }
         catch
@@ -107,6 +106,16 @@ public sealed unsafe class WgpuSurfaceRenderer : ISurfaceRenderer
         var width = (uint)Math.Max(1, framebufferWidth);
         var height = (uint)Math.Max(1, framebufferHeight);
         this.ConfigureSurface(width, height);
+        // Windows can replace an opaque wgpu surface before it draws a frame.
+        if (this.pipeline is null)
+        {
+            try { this.CreatePipeline(); }
+            catch
+            {
+                this.Dispose();
+                throw;
+            }
+        }
         this.EnsureFrameTexture((uint)Math.Max(1, bitmap.Width), (uint)Math.Max(1, bitmap.Height));
         this.UploadBitmap(bitmap);
 

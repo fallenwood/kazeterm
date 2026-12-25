@@ -108,7 +108,7 @@ dotnet test tests/Kaze.UI.Framework.Tests/Kaze.UI.Framework.Tests.csproj
 dotnet test Kazeterm.slnx --collect:"XPlat Code Coverage" --results-directory coverage
 ```
 
-Coverage writes `coverage/**/coverage.cobertura.xml`. Native shell tests launch a shell or PTY; they are separate from headless parser and UI tests. Linux native rendering requires a working X11/Wayland environment and GPU drivers; the tests do not require a visible desktop. Windows uses ConPTY (Windows 10 1809 or later); builds bundle Microsoft's host for the selected runtime, with the inbox fallback if unavailable. Linux and macOS use native PTYs.
+Coverage writes `coverage/**/coverage.cobertura.xml`. Native shell tests launch a shell or PTY; they are separate from headless parser and UI tests. Linux native rendering requires a working X11/Wayland environment and GPU drivers; the tests do not require a visible desktop. The Windows wgpu integration test checks surface capabilities and the Direct3D 12 transparency fallback; set `KAZE_TEST_NATIVE_WGPU=1` to also exercise native wgpu presentation. Windows uses ConPTY (Windows 10 1809 or later); builds bundle Microsoft's host for the selected runtime, with the inbox fallback if unavailable. Linux and macOS use native PTYs.
 
 ## Publish NativeAOT
 

@@ -191,6 +191,11 @@ public sealed class NativeWindowChromeTests
         new NativeWindowTransparency().PrepareWindows(hwnd);
         using var wgpu = new WgpuSurfaceRenderer(window);
         var supportsTransparency = wgpu.SupportsTransparency;
+        if (string.Equals(Environment.GetEnvironmentVariable("KAZE_TEST_NATIVE_WGPU"), "1", StringComparison.Ordinal))
+        {
+            using var bitmap = new SkiaSharp.SKBitmap(new SkiaSharp.SKImageInfo(320, 240, SkiaSharp.SKColorType.Rgba8888, SkiaSharp.SKAlphaType.Premul));
+            wgpu.Draw(bitmap, 320, 240);
+        }
         using var actual = Application.EnsureWindowsTransparencyRenderer(wgpu, hwnd, 320, 240);
         if (!supportsTransparency) Assert.IsType<D3D12SurfaceRenderer>(actual);
         else Assert.Same(wgpu, actual);

@@ -152,6 +152,40 @@ public sealed class TerminalBackendTests
         Assert.Equal(CompositeAlphaMode.Opaque, WgpuSurfaceRenderer.SelectAlphaMode([]));
     }
 
+    [Theory]
+    [InlineData(false, true, false, false)]
+    [InlineData(true, false, false, false)]
+    [InlineData(true, true, true, false)]
+    [InlineData(true, true, false, true)]
+    public void WindowsTransparencyFallbackIsCreatedOnlyForOpaqueWgpu(bool windows, bool wgpu, bool supportsTransparency, bool fallbackExpected)
+    {
+        using var renderer = new TestRenderer(supportsTransparency);
+        using var fallback = new TestRenderer(true);
+        var calls = 0;
+        ISurfaceRenderer CreateFallback()
+        {
+            calls++;
+            return fallback;
+        }
+
+        var actual = Application.EnsureWindowsTransparencyRenderer(renderer, windows, wgpu, CreateFallback);
+
+        Assert.Same(fallbackExpected ? fallback : renderer, actual);
+        Assert.Equal(fallbackExpected ? 1 : 0, calls);
+        Assert.Equal(fallbackExpected, renderer.Disposed);
+        Assert.False(fallback.Disposed);
+    }
+
+    [Fact]
+    public void WindowsTransparencyKeepsWgpuWhenFallbackCreationFails()
+    {
+        using var renderer = new TestRenderer(false);
+        var error = new InvalidOperationException("fallback unavailable");
+        Assert.Same(error, Assert.Throws<InvalidOperationException>(() =>
+            Application.EnsureWindowsTransparencyRenderer(renderer, true, true, () => throw error)));
+        Assert.False(renderer.Disposed);
+    }
+
     [Fact]
     public void D3D12SwizzlesSkiaRgbaToBgraWithoutChangingAlpha()
     {
@@ -161,5 +195,13 @@ public sealed class TerminalBackendTests
         Assert.Equal(new byte[] { 30, 20, 10, 40, 70, 60, 50, 80 }, destination);
         D3D12SurfaceRenderer.CopyBitmapRow(source, destination, SKColorType.Bgra8888);
         Assert.Equal(source, destination);
+    }
+
+    private sealed class TestRenderer(bool supportsTransparency) : ISurfaceRenderer
+    {
+        public bool SupportsTransparency => supportsTransparency;
+        public bool Disposed { get; private set; }
+        public void Draw(SKBitmap bitmap, int framebufferWidth, int framebufferHeight) { }
+        public void Dispose() => this.Disposed = true;
     }
 }
