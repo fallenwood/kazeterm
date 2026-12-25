@@ -1,6 +1,6 @@
 # Kazeterm
 
-A lightweight cross-platform terminal emulator for Windows, Linux, and macOS. Kazeterm is the standalone C# terminal in the Kaze workspace. It uses .NET 11, NativeAOT, Silk.NET, Direct3D 12/wgpu, and SkiaSharp. The editor and the former Rust implementation are not part of this repository.
+A lightweight cross-platform terminal emulator for Windows, Linux, and macOS. Kazeterm is the standalone C# terminal in the Kaze workspace. It uses .NET 11, NativeAOT, Silk.NET, Direct3D 12/wgpu, and SkiaSharp.
 
 ## Screenshot
 
@@ -15,14 +15,14 @@ dotnet restore Kazeterm.slnx
 dotnet run --project src/Kaze.Terminal/Kaze.Terminal.csproj
 ```
 
-Windows defaults to Direct3D 12. Use `--backend directx12` or `--backend d3d12` explicitly, or select wgpu with `--backend wgpu`. Linux and macOS use wgpu. `KAZE_BACKEND` is also supported; an explicit `--backend` takes precedence. The `KAZE_UI_SCALE` environment variable overrides automatic display scaling; values from `0.75` to `3` are accepted, including percentages such as `125%`. The legacy `SILKY_BACKEND` and `SILKY_UI_SCALE` variables remain fallbacks. Linux also accepts `KAZE_LINUX_IME_BACKEND`, with `SILKY_LINUX_IME_BACKEND` as a fallback.
+Windows defaults to Direct3D 12. Use `--backend directx12` or `--backend d3d12` explicitly, or select wgpu with `--backend wgpu`. Linux and macOS use wgpu. `KAZE_BACKEND` is also supported; an explicit `--backend` takes precedence. The `KAZE_UI_SCALE` environment variable overrides automatic display scaling; values from `0.75` to `3` are accepted, including percentages such as `125%`. Linux also accepts `KAZE_LINUX_IME_BACKEND`.
 
 ```powershell
 dotnet run --project src/Kaze.Terminal/Kaze.Terminal.csproj -- --help
 dotnet run --project src/Kaze.Terminal/Kaze.Terminal.csproj -- --shell pwsh --working-directory . --no-restore
 ```
 
-Use `--profile <name>` to select a shell profile and `--config <path>` to select a TOML file. `--no-restore` starts without restoring the saved workspace. The standalone terminal does not open an editor workspace. Windows prefers `pwsh`, `powershell`, then `cmd`; Unix uses `$SHELL` or `/bin/sh`.
+Use `--profile <name>` to select a shell profile and `--config <path>` to select a TOML file. `--no-restore` starts without restoring saved terminal tabs and panes. Windows prefers `pwsh`, `powershell`, then `cmd`; Unix uses `$SHELL` or `/bin/sh`.
 
 ## Terminal features
 
@@ -50,7 +50,7 @@ Mouse-aware programs receive mouse input. Hold `Shift` to select locally, Shift+
 
 ## Settings and workspace
 
-The shared configuration is `%APPDATA%\kazeterm\kazeterm.toml` on Windows and `~/.config/kazeterm/kazeterm.toml` on Linux/macOS. Existing Kazeterm TOML is read without modifying imported files. The application preserves unrelated keys and comments when it saves. The standalone workspace is stored separately in the Kaze application-data directory as `terminal-workspace.json`; an existing Silky workspace is loaded if the Kaze file is absent. The former Rust workspace format is not supported.
+The shared configuration is `%APPDATA%\kazeterm\kazeterm.toml` on Windows and `~/.config/kazeterm/kazeterm.toml` on Linux/macOS. Existing Kazeterm TOML is read without modifying imported files. The application preserves unrelated keys and comments when it saves. The standalone workspace is stored separately in the Kaze application-data directory as `terminal-workspace.json`. The former Rust workspace format is not supported.
 
 ```toml
 imports = ["~/kazeterm.windows.toml"]
@@ -75,7 +75,7 @@ ui_font_family = ""
 ui_font_size = 18
 ```
 
-Later imports override earlier imports; imported files override the base file. Relative paths resolve from the declaring file; nested imports are supported. `[kaze]` is the canonical standalone settings table. The legacy `[silky]` table is still read; `[kaze]` wins when both appear in the same file. An explicit save moves known legacy fields to `[kaze]` and preserves unknown keys. The settings page can edit profiles, keybindings, theme, UI and terminal fonts, cursor, environment, notifications, and updates. Save applies and persists; Close discards unapplied edits. The primary TOML and recursive imports hot-reload, including newly created files and atomic replacements. Local unsaved conflicts are reported and take precedence over external edits to the same field.
+Later imports override earlier imports; imported files override the base file. Relative paths resolve from the declaring file; nested imports are supported. `[kaze]` is the canonical standalone settings table. Explicit saves preserve unknown keys. The settings page can edit profiles, keybindings, theme, UI and terminal fonts, cursor, environment, notifications, and updates. Save applies and persists; Close discards unapplied edits. The primary TOML and recursive imports hot-reload, including newly created files and atomic replacements. Local unsaved conflicts are reported and take precedence over external edits to the same field.
 
 Cascadia Code NF is bundled and selected as the default terminal font; no installation is required. Choose **Font → Font family** to select another installed font, or `System` for the platform monospace font. The UI font remains independent and uses the platform default unless changed.
 
@@ -123,7 +123,7 @@ The standalone terminal publishes as `kazeterm` or `kazeterm.exe`. The packaging
 
 ## Workspace and documentation
 
-The Kaze project and namespace names are canonical. The root solution contains only the standalone terminal and its dependencies; the editor, its plugins, and the Rust workspace are not copied or retained. See [architecture](docs/architecture.md), [Kitty graphics](docs/kitty-graphics.md), and [the repository map](codemap.md).
+The Kaze project and namespace names are canonical. The root solution contains only the standalone terminal and its dependencies. See [architecture](docs/architecture.md), [Kitty graphics](docs/kitty-graphics.md), and [the repository map](codemap.md).
 
 The headless `Kaze.Terminal.VT` package can be packed independently:
 
