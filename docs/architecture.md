@@ -1,6 +1,6 @@
 # Workspace architecture
 
-Kazeterm is a C# / .NET 11 standalone terminal. The Kaze project and namespace names are canonical; the executable assembly is `kazeterm`. The root solution contains only the terminal and its dependencies. It does not include an editor or a Rust workspace.
+Kazeterm is a C# / .NET 11 standalone terminal. The Kaze project and namespace names are canonical; the executable assembly is `kazeterm`. The root solution contains only the terminal and its dependencies.
 
 ## Project map
 
@@ -41,7 +41,7 @@ Kaze.Terminal (kazeterm executable)
 5. `TerminalBuffer` consumes incremental UTF-8/ANSI/VT input and owns styled cells, scrollback, alternate screen, graphics, and protocols. `TerminalView` renders the cell grid through SkiaSharp.
 6. `TerminalUiController` composes the declarative shell and owns settings, search, menu, overlay, and status components. The window manager shares configuration reloads and manages independent windows.
 
-The application reads `%APPDATA%\kazeterm\kazeterm.toml` on Windows and `~/.config/kazeterm/kazeterm.toml` on Linux/macOS. Recursive TOML imports have higher priority than the base file; later imports win. `TerminalConfigurationWatcher` observes the primary file and imports, including missing files created later and atomic replacements. Explicit saves preserve unrelated keys and comments. The canonical standalone settings table is `[kaze]`; `[silky]` is read as a legacy alias, and explicit saves migrate known fields while preserving unknown keys. The former Rust workspace JSON is not migrated; standalone workspace persistence uses the Kaze application-data directory, with a read fallback to the legacy Silky directory.
+The application reads `%APPDATA%\kazeterm\kazeterm.toml` on Windows and `~/.config/kazeterm/kazeterm.toml` on Linux/macOS. Recursive TOML imports have higher priority than the base file; later imports win. `TerminalConfigurationWatcher` observes the primary file and imports, including missing files created later and atomic replacements. Explicit saves preserve unrelated keys and comments. The canonical standalone settings table is `[kaze]`. The former Rust workspace JSON is not migrated; standalone workspace persistence uses the Kaze application-data directory.
 
 ## Graphics and platform boundaries
 

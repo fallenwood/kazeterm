@@ -1,6 +1,6 @@
-The standalone terminal uses `kazeterm.toml`. On Windows the path is `%APPDATA%\kazeterm\kazeterm.toml`; on Linux and macOS it is `~/.config/kazeterm/kazeterm.toml`. The app shares this file with existing Kazeterm settings. The `[kaze]` table contains the standalone-only fields; the legacy `[silky]` table is still accepted.
+The standalone terminal uses `kazeterm.toml`. On Windows the path is `%APPDATA%\kazeterm\kazeterm.toml`; on Linux and macOS it is `~/.config/kazeterm/kazeterm.toml`. The app shares this file with existing Kazeterm settings. The `[kaze]` table contains the standalone-only fields.
 
-The config file can be opened from the terminal menu or settings. Hot reload observes the primary file and recursive imports. Imported files have higher priority, and later imports override earlier ones; imported files are never modified by the settings editor.
+The config file can be opened from the terminal menu or settings. Hot reload observes the primary file and recursive imports. Imported files have higher priority, and later imports override earlier ones; imported files are never modified by the settings UI.
 
 ## Configuration sections
 

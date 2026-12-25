@@ -1,5 +1,7 @@
 namespace Kaze.Terminal.Tests;
 
+using System.Formats.Tar;
+using System.IO.Compression;
 using System.Reflection;
 using System.Text;
 using Kaze.Terminal.VT;
@@ -1231,6 +1233,76 @@ public sealed class TerminalFeatureTests
         var invalid = new TerminalUpdate("https://example.com/manifest.json", invalidClient);
         await invalid.Check(new Version(1, 0));
         await Assert.ThrowsAsync<InvalidDataException>(() => invalid.Download());
+    }
+
+    [Theory]
+    [InlineData("tar.gz")]
+    [InlineData("zip")]
+    public async Task UpdateExtractsReleaseArchives(string format)
+    {
+        var bytes = CreateUpdateArchive(format, "kazeterm.exe");
+        var digest = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(bytes));
+        using var client = new HttpClient(new TestUpdateHandler(digest, bytes));
+        var update = new TerminalUpdate("https://example.com/manifest.json", client);
+        await update.Check(new Version(1, 0));
+        var path = await update.Download();
+        try
+        {
+            Assert.True(Directory.Exists(path));
+            Assert.Equal("executable", File.ReadAllText(Path.Combine(path, "kazeterm.exe")));
+            Assert.Equal("native", File.ReadAllText(Path.Combine(path, "runtimes", "win-x64", "native", "conpty.dll")));
+        }
+        finally { Directory.Delete(Path.GetDirectoryName(path)!, true); }
+    }
+
+    [Theory]
+    [InlineData("zip", "../escape.txt", false, "Unsafe update archive")]
+    [InlineData("tar.gz", "../escape.txt", false, "Unsafe update archive")]
+    [InlineData("zip", "kazeterm.exe", true, "Update archive contains a symbolic link")]
+    [InlineData("tar.gz", "kazeterm.exe", true, "Update archive contains a symbolic link")]
+    public async Task UpdateRejectsUnsafeArchiveEntries(string format, string name, bool link, string message)
+    {
+        var bytes = CreateUpdateArchive(format, name, link);
+        var digest = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(bytes));
+        using var client = new HttpClient(new TestUpdateHandler(digest, bytes));
+        var update = new TerminalUpdate("https://example.com/manifest.json", client);
+        await update.Check(new Version(1, 0));
+        var exception = await Assert.ThrowsAsync<InvalidDataException>(() => update.Download());
+        Assert.Equal(message, exception.Message);
+    }
+
+    private static byte[] CreateUpdateArchive(string format, string name, bool link = false)
+    {
+        using var output = new MemoryStream();
+        if (format == "zip")
+        {
+            using var archive = new ZipArchive(output, ZipArchiveMode.Create, true);
+            var entry = archive.CreateEntry(name);
+            if (link) entry.ExternalAttributes = unchecked((int)(0xA1FF << 16));
+            else
+            {
+                using var stream = entry.Open();
+                stream.Write(Encoding.UTF8.GetBytes("executable"));
+            }
+            var native = archive.CreateEntry("runtimes/win-x64/native/conpty.dll");
+            using var nativeStream = native.Open();
+            nativeStream.Write(Encoding.UTF8.GetBytes("native"));
+        }
+        else
+        {
+            using var gzip = new GZipStream(output, CompressionLevel.Optimal, true);
+            using var archive = new TarWriter(gzip, TarEntryFormat.Pax, true);
+            archive.WriteEntry(new PaxTarEntry(TarEntryType.Directory, "./"));
+            var entry = new PaxTarEntry(link ? TarEntryType.SymbolicLink : TarEntryType.RegularFile, name);
+            if (link) entry.LinkName = "../escape.txt";
+            else entry.DataStream = new MemoryStream(Encoding.UTF8.GetBytes("executable"));
+            archive.WriteEntry(entry);
+            entry.DataStream?.Dispose();
+            var native = new PaxTarEntry(TarEntryType.RegularFile, "./runtimes/win-x64/native/conpty.dll") { DataStream = new MemoryStream(Encoding.UTF8.GetBytes("native")) };
+            archive.WriteEntry(native);
+            native.DataStream.Dispose();
+        }
+        return output.ToArray();
     }
 
     private sealed class TestUpdateHandler(string digest, byte[] bytes) : HttpMessageHandler

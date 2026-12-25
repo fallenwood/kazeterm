@@ -1,6 +1,6 @@
 # Kazeterm
 
-A lightweight cross-platform terminal emulator for Windows, Linux, and macOS. Kazeterm is the standalone C# terminal in the Kaze workspace. It uses .NET 11, NativeAOT, Silk.NET, Direct3D 12/wgpu, and SkiaSharp. The editor and the former Rust implementation are not part of this repository.
+A lightweight cross-platform terminal emulator for Windows, Linux, and macOS. Kazeterm is the standalone C# terminal in the Kaze workspace. It uses .NET 11, NativeAOT, Silk.NET, Direct3D 12/wgpu, and SkiaSharp.
 
 ## Screenshot
 
@@ -15,14 +15,14 @@ dotnet restore Kazeterm.slnx
 dotnet run --project src/Kaze.Terminal/Kaze.Terminal.csproj
 ```
 
-Windows defaults to Direct3D 12. Use `--backend directx12` or `--backend d3d12` explicitly, or select wgpu with `--backend wgpu`. Linux and macOS use wgpu. `KAZE_BACKEND` is also supported; an explicit `--backend` takes precedence. The `KAZE_UI_SCALE` environment variable overrides automatic display scaling; values from `0.75` to `3` are accepted, including percentages such as `125%`. The legacy `SILKY_BACKEND` and `SILKY_UI_SCALE` variables remain fallbacks. Linux also accepts `KAZE_LINUX_IME_BACKEND`, with `SILKY_LINUX_IME_BACKEND` as a fallback.
+Windows defaults to Direct3D 12. Use `--backend directx12` or `--backend d3d12` explicitly, or select wgpu with `--backend wgpu`. Linux and macOS use wgpu. `KAZE_BACKEND` is also supported; an explicit `--backend` takes precedence. The `KAZE_UI_SCALE` environment variable overrides automatic display scaling; values from `0.75` to `3` are accepted, including percentages such as `125%`. Linux also accepts `KAZE_LINUX_IME_BACKEND`.
 
 ```powershell
 dotnet run --project src/Kaze.Terminal/Kaze.Terminal.csproj -- --help
 dotnet run --project src/Kaze.Terminal/Kaze.Terminal.csproj -- --shell pwsh --working-directory . --no-restore
 ```
 
-Use `--profile <name>` to select a shell profile and `--config <path>` to select a TOML file. `--no-restore` starts without restoring the saved workspace. The standalone terminal does not open an editor workspace. Windows prefers `pwsh`, `powershell`, then `cmd`; Unix uses `$SHELL` or `/bin/sh`.
+Use `--profile <name>` to select a shell profile and `--config <path>` to select a TOML file. `--no-restore` starts without restoring saved terminal tabs and panes. Windows prefers `pwsh`, `powershell`, then `cmd`; Unix uses `$SHELL` or `/bin/sh`.
 
 ## Terminal features
 
@@ -50,7 +50,7 @@ Mouse-aware programs receive mouse input. Hold `Shift` to select locally, Shift+
 
 ## Settings and workspace
 
-The shared configuration is `%APPDATA%\kazeterm\kazeterm.toml` on Windows and `~/.config/kazeterm/kazeterm.toml` on Linux/macOS. Existing Kazeterm TOML is read without modifying imported files. The application preserves unrelated keys and comments when it saves. The standalone workspace is stored separately in the Kaze application-data directory as `terminal-workspace.json`; an existing Silky workspace is loaded if the Kaze file is absent. The former Rust workspace format is not supported.
+The shared configuration is `%APPDATA%\kazeterm\kazeterm.toml` on Windows and `~/.config/kazeterm/kazeterm.toml` on Linux/macOS. Existing Kazeterm TOML is read without modifying imported files. The application preserves unrelated keys and comments when it saves. The standalone workspace is stored separately in the Kaze application-data directory as `terminal-workspace.json`. The former Rust workspace format is not supported.
 
 ```toml
 imports = ["~/kazeterm.windows.toml"]
@@ -75,7 +75,7 @@ ui_font_family = ""
 ui_font_size = 18
 ```
 
-Later imports override earlier imports; imported files override the base file. Relative paths resolve from the declaring file; nested imports are supported. `[kaze]` is the canonical standalone settings table. The legacy `[silky]` table is still read; `[kaze]` wins when both appear in the same file. An explicit save moves known legacy fields to `[kaze]` and preserves unknown keys. The settings page can edit profiles, keybindings, theme, UI and terminal fonts, cursor, environment, notifications, and updates. Save applies and persists; Close discards unapplied edits. The primary TOML and recursive imports hot-reload, including newly created files and atomic replacements. Local unsaved conflicts are reported and take precedence over external edits to the same field.
+Later imports override earlier imports; imported files override the base file. Relative paths resolve from the declaring file; nested imports are supported. `[kaze]` is the canonical standalone settings table. Explicit saves preserve unknown keys. The settings page can edit profiles, keybindings, theme, UI and terminal fonts, cursor, environment, notifications, and updates. Save applies and persists; Close discards unapplied edits. The primary TOML and recursive imports hot-reload, including newly created files and atomic replacements. Local unsaved conflicts are reported and take precedence over external edits to the same field.
 
 Cascadia Code NF is bundled and selected as the default terminal font; no installation is required. Choose **Font → Font family** to select another installed font, or `System` for the platform monospace font. The UI font remains independent and uses the platform default unless changed.
 
@@ -87,7 +87,7 @@ In **Appearance**, set **Background opacity** from `0` (fully transparent) to `1
 
 Remote control is disabled by default. Enable it in **Settings → Environment** and choose a name. The default name is `kaze-terminal`. See [remote control](.github/docs/event-system.md) for commands and event output. The copied standalone remote protocol differs from the former Rust event system.
 
-To check for updates, configure an HTTPS manifest URL in **Settings → Updates**. The JSON manifest needs `version`, `url`, and a 64-character SHA-256 `sha256`. The download must match the digest and can be one executable or a ZIP bundle. CI releases ZIP bundles for all platforms. The updater does not automatically discover GitHub releases.
+To check for updates, configure an HTTPS manifest URL in **Settings → Updates**. The JSON manifest needs `version`, `url`, and a 64-character SHA-256 `sha256`. The download must match the digest and can be one executable or a bundle: `.zip` for Windows or `.tar.gz` for Linux/macOS. The updater does not automatically discover GitHub releases.
 
 ## Build and test
 
@@ -119,11 +119,11 @@ pwsh -NoProfile -File scripts/package-terminal.ps1 -Runtime win-x64 -Tag wip
 
 Supported CI targets: `win-x64`, `win-arm64`, `linux-x64`, `linux-arm64`, `osx-x64` (Intel), and `osx-arm64` (Apple Silicon). CI uses only Windows hosts: native Windows targets use their matching architecture, and both Linux and macOS architectures are cross-published from Windows ARM64 using `Fallenwood.PublishAotCross` and Zig 0.17.1. CI installs Zig for Unix targets and passes `-p:UseExternalZig=true`; local cross-builds can use the bundled Zig toolchain or install Zig on `PATH` and pass the same property. No Apple SDK is needed. Native Windows targets need the C++ toolchain. For native Linux builds outside CI, install Clang and development headers for zlib, fontconfig, OpenGL, X11, and Wayland. Native macOS builds use Xcode command-line tools. The project generates minimal linker stubs for the macOS system libraries and frameworks; their symbols resolve on macOS at runtime.
 
-The standalone terminal publishes as `kazeterm` or `kazeterm.exe`. The packaging script includes native assets and emits `dists/kazeterm-<platform>-<arch>-<tag>.zip`; Linux/macOS also get a `.tar.gz`, with executable permissions preserved even when packaged on Windows. macOS additionally gets `-app.tar.gz` containing `Kazeterm.app` for Finder. The Finder icon fallback is checked in at `assets/icons/kazeterm.icns`. The flat ZIP can be used by the updater. Release archives exclude debug symbols (`.pdb`, `.dbg`, `.debug`, `.dSYM`, `.dwarf`, and `.sym`); the publish directory is left unchanged. The old Rust release assets are not compatible with this build.
+The standalone terminal publishes as `kazeterm` or `kazeterm.exe`. The packaging script includes native assets and emits `dists/kazeterm-windows-<arch>-<tag>.zip` or `dists/kazeterm-<linux|macos>-<arch>-<tag>.tar.gz`, with executable permissions preserved even when packaged on Windows. macOS additionally gets `-app.tar.gz` containing `Kazeterm.app` for Finder. The Finder icon fallback is checked in at `assets/icons/kazeterm.icns`. The flat ZIP/tar.gz archives can be used by the updater. Release archives exclude debug symbols (`.pdb`, `.dbg`, `.debug`, `.dSYM`, `.dwarf`, and `.sym`); the publish directory is left unchanged. The old Rust release assets are not compatible with this build.
 
 ## Workspace and documentation
 
-The Kaze project and namespace names are canonical. The root solution contains only the standalone terminal and its dependencies; the editor, its plugins, and the Rust workspace are not copied or retained. See [architecture](docs/architecture.md), [Kitty graphics](docs/kitty-graphics.md), and [the repository map](codemap.md).
+The Kaze project and namespace names are canonical. The root solution contains only the standalone terminal and its dependencies. See [architecture](docs/architecture.md), [Kitty graphics](docs/kitty-graphics.md), and [the repository map](codemap.md).
 
 The headless `Kaze.Terminal.VT` package can be packed independently:
 

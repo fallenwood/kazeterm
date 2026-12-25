@@ -55,7 +55,7 @@ function Get-WorkspaceViolations {
     $manifest = Join-Path $Root $path
     if (-not (Test-Path -LiteralPath $manifest)) { $violations.Add("${name}: missing project $path"); continue }
     [xml]$project = Get-Content -LiteralPath $manifest -Raw
-    if ($project.Project.Sdk -ne 'Microsoft.NET.Sdk') { $violations.Add("${name}: expected Microsoft.NET.Sdk") }
+    if ($project.Project.GetAttribute('Sdk') -ne 'Microsoft.NET.Sdk') { $violations.Add("${name}: expected Microsoft.NET.Sdk") }
     if (@($project.SelectNodes('//PropertyGroup/TargetFramework') | ForEach-Object { $_.InnerText }) -notcontains 'net11.0') { $violations.Add("${name}: expected TargetFramework net11.0") }
     foreach ($reference in $project.SelectNodes('//ProjectReference')) {
       $include = $reference.Include.Replace('\', '/')

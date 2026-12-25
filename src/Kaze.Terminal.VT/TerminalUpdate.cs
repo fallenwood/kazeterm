@@ -1,6 +1,7 @@
 namespace Kaze.Terminal.VT;
 
 using System.Diagnostics;
+using System.Formats.Tar;
 using System.IO.Compression;
 using System.Security.Cryptography;
 using System.Text.Json;
@@ -17,6 +18,7 @@ public sealed class TerminalUpdateManifest
 
 public sealed class TerminalUpdate(string url, HttpClient? client = null)
 {
+    private const int MaximumArchiveSize = 256 * 1024 * 1024;
     private readonly HttpClient http = client ?? new HttpClient { Timeout = TimeSpan.FromSeconds(20) };
     private TerminalUpdateManifest? manifest;
     private string? staged;
@@ -58,29 +60,84 @@ public sealed class TerminalUpdate(string url, HttpClient? client = null)
         var directory = Directory.CreateTempSubdirectory("kaze-update-");
         var path = Path.Combine(directory.FullName, "update.bin");
         await File.WriteAllBytesAsync(path, bytes);
-        if (bytes.Length >= 2 && bytes[0] == 0x50 && bytes[1] == 0x4b)
+        var zip = bytes.Length >= 2 && bytes[0] == 0x50 && bytes[1] == 0x4b;
+        var gzip = bytes.Length >= 2 && bytes[0] == 0x1f && bytes[1] == 0x8b;
+        if (zip || gzip)
         {
-            using var input = new MemoryStream(bytes);
-            using var zip = new ZipArchive(input, ZipArchiveMode.Read);
             var output = Path.Combine(directory.FullName, "contents");
             Directory.CreateDirectory(output);
-            foreach (var entry in zip.Entries)
+            var extracted = false;
+            try
             {
-                var relative = entry.FullName.Replace('\\', '/');
-                if (relative.StartsWith('/') || relative.Contains(':') || relative.Split('/').Any(part => part is ".." or ".")) throw new InvalidDataException(TerminalStrings.UnsafeUpdateArchive);
-                if (((entry.ExternalAttributes >> 16) & 0xF000) == 0xA000) throw new InvalidDataException(TerminalStrings.UpdateSymbolicLink);
-                var target = Path.GetFullPath(Path.Combine(output, relative));
-                if (!target.StartsWith(output + Path.DirectorySeparatorChar, StringComparison.Ordinal)) throw new InvalidDataException(TerminalStrings.UnsafeUpdatePath);
-                if (entry.Name.Length == 0) { Directory.CreateDirectory(target); continue; }
-                Directory.CreateDirectory(Path.GetDirectoryName(target)!);
-                entry.ExtractToFile(target);
+                using var input = new MemoryStream(bytes);
+                long remaining = MaximumArchiveSize;
+                if (zip)
+                {
+                    using var archive = new ZipArchive(input, ZipArchiveMode.Read);
+                    foreach (var entry in archive.Entries)
+                    {
+                        var directoryEntry = entry.Name.Length == 0;
+                        if (((entry.ExternalAttributes >> 16) & 0xF000) == 0xA000) throw new InvalidDataException(TerminalStrings.UpdateSymbolicLink);
+                        var target = UpdateTarget(output, entry.FullName, directoryEntry);
+                        if (directoryEntry) { Directory.CreateDirectory(target); continue; }
+                        using var stream = entry.Open();
+                        remaining -= await ExtractUpdateEntry(stream, target, remaining);
+                    }
+                }
+                else
+                {
+                    using var gzipStream = new GZipStream(input, CompressionMode.Decompress);
+                    using var archive = new TarReader(gzipStream);
+                    while (archive.GetNextEntry() is { } entry)
+                    {
+                        if (entry.EntryType is TarEntryType.SymbolicLink or TarEntryType.HardLink) throw new InvalidDataException(TerminalStrings.UpdateSymbolicLink);
+                        if (entry.EntryType is not (TarEntryType.RegularFile or TarEntryType.Directory) && entry.EntryType != (TarEntryType)0) throw new InvalidDataException(TerminalStrings.UnsafeUpdateArchive);
+                        var directoryEntry = entry.EntryType == TarEntryType.Directory;
+                        var target = UpdateTarget(output, entry.Name, directoryEntry);
+                        if (directoryEntry) { Directory.CreateDirectory(target); continue; }
+                        if (entry.DataStream is not { } stream) throw new InvalidDataException(TerminalStrings.UnsafeUpdateArchive);
+                        remaining -= await ExtractUpdateEntry(stream, target, remaining);
+                    }
+                }
+                File.Delete(path);
+                this.staged = output;
+                this.archive = true;
+                extracted = true;
             }
-            File.Delete(path);
-            this.staged = output;
-            this.archive = true;
+            finally { if (!extracted) Directory.Delete(directory.FullName, true); }
         }
         else { this.staged = path; this.archive = false; }
         return this.staged;
+    }
+
+    private static string UpdateTarget(string output, string? name, bool directory)
+    {
+        if (string.IsNullOrEmpty(name)) throw new InvalidDataException(TerminalStrings.UnsafeUpdateArchive);
+        var relative = name.Replace('\\', '/');
+        if (relative.StartsWith('/') || relative.Contains(':')) throw new InvalidDataException(TerminalStrings.UnsafeUpdateArchive);
+        if (relative.StartsWith("./", StringComparison.Ordinal)) relative = relative[2..];
+        if (relative is "" or ".") return directory ? output : throw new InvalidDataException(TerminalStrings.UnsafeUpdateArchive);
+        if (relative.Split('/').Any(part => part is ".." or ".")) throw new InvalidDataException(TerminalStrings.UnsafeUpdateArchive);
+        var target = Path.GetFullPath(Path.Combine(output, relative));
+        if (!target.StartsWith(output + Path.DirectorySeparatorChar, StringComparison.Ordinal)) throw new InvalidDataException(TerminalStrings.UnsafeUpdatePath);
+        return target;
+    }
+
+    private static async Task<long> ExtractUpdateEntry(Stream stream, string target, long remaining)
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+        await using var file = new FileStream(target, FileMode.CreateNew, FileAccess.Write);
+        var buffer = new byte[8192];
+        long written = 0;
+        int count;
+        while ((count = await stream.ReadAsync(buffer)) > 0)
+        {
+            if (count > remaining) throw new InvalidDataException(TerminalStrings.UpdateFileTooLarge);
+            await file.WriteAsync(buffer.AsMemory(0, count));
+            remaining -= count;
+            written += count;
+        }
+        return written;
     }
 
     public void Install()
