@@ -58,16 +58,11 @@ public sealed class NativeWindowChromeTests
         Assert.False(NativeWindowChrome.ShouldEnforceMaximizedWorkArea(false, true, frameChanged, false));
     }
 
-    [Theory]
+    [WindowsNativeTheory]
     [InlineData(false)]
     [InlineData(true)]
     public void WindowsTaskbarRestoreReturnsAMaximizedWindowToItsOriginalMonitor(bool glfw)
     {
-        if (!OperatingSystem.IsWindows())
-        {
-            return;
-        }
-
         var monitors = new List<(nint Handle, NativeWindowChrome.NativeRect Work, bool Primary)>();
         MonitorCallback callback = (handle, _, _, _) =>
         {
@@ -78,10 +73,8 @@ public sealed class NativeWindowChromeTests
             }
             return true;
         };
-        if (!EnumDisplayMonitors(0, 0, callback, 0) || monitors.Count == 0)
-        {
-            return;
-        }
+        Assert.True(EnumDisplayMonitors(0, 0, callback, 0), "Could not enumerate Windows monitors.");
+        Assert.NotEmpty(monitors);
 
         IWindow? window = null;
         nint hwnd;
@@ -143,10 +136,10 @@ public sealed class NativeWindowChromeTests
         GC.KeepAlive(callback);
     }
 
-    [Fact]
+    [WindowsNativeFact]
     public void WindowsDirect3DWindowCanPresentTransparentAndOpaqueFrames()
     {
-        if (!OperatingSystem.IsWindows() || GetSystemMetrics(80) == 0) return;
+        Assert.True(GetSystemMetrics(80) > 0, "A Windows desktop is required for native presentation tests.");
         GlfwWindowing.RegisterPlatform();
         using var window = Window.Create(WindowOptions.Default with
         {
@@ -174,10 +167,10 @@ public sealed class NativeWindowChromeTests
         transparency.Apply(hwnd, false, false);
     }
 
-    [Fact]
+    [WindowsNativeFact(wgpu: true)]
     public void WindowsWgpuUsesDirectCompositionWhenItCannotPresentAlpha()
     {
-        if (!OperatingSystem.IsWindows() || GetSystemMetrics(80) == 0) return;
+        Assert.True(GetSystemMetrics(80) > 0, "A Windows desktop is required for native presentation tests.");
         GlfwWindowing.RegisterPlatform();
         using var window = Window.Create(WindowOptions.Default with
         {
@@ -200,6 +193,19 @@ public sealed class NativeWindowChromeTests
         if (!supportsTransparency) Assert.IsType<D3D12SurfaceRenderer>(actual);
         else Assert.Same(wgpu, actual);
         Assert.True(actual.SupportsTransparency);
+    }
+
+    [Theory]
+    [InlineData(false, "1", "1", false, "Native Windows integration tests require Windows.")]
+    [InlineData(true, null, null, false, "Set KAZE_TEST_NATIVE_WINDOWS=1 to run native Windows integration tests.")]
+    [InlineData(true, "0", null, false, "Set KAZE_TEST_NATIVE_WINDOWS=1 to run native Windows integration tests.")]
+    [InlineData(true, "1", null, false, null)]
+    [InlineData(true, null, "1", true, null)]
+    [InlineData(true, null, "1", false, "Set KAZE_TEST_NATIVE_WINDOWS=1 to run native Windows integration tests.")]
+    [InlineData(true, "1", "0", true, null)]
+    public void NativeWindowsIntegrationTestsAreOptIn(bool windows, string? native, string? wgpu, bool wgpuTest, string? skipReason)
+    {
+        Assert.Equal(skipReason, WindowsNativeTest.SkipReason(windows, native, wgpu, wgpuTest));
     }
 
     private static void AssertBounds(NativeWindowChrome.NativeRect monitor, NativeWindowChrome.NativeRect work, int x, int y, int width, int height)

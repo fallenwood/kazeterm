@@ -50,11 +50,26 @@ jobs:
         run: dotnet build Kazeterm.slnx --no-restore -c Debug
 
       - name: Test
-        run: dotnet test Kazeterm.slnx --no-build -c Debug
+        id: test
+        run: dotnet test Kazeterm.slnx --no-build -c Debug --logger "console;verbosity=normal" --logger "trx;LogFilePrefix=tests" --results-directory TestResults --blame-crash --blame-crash-dump-type mini
 
       - name: Coverage
+        id: coverage
         if: matrix.runtime == 'win-x64'
-        run: dotnet test Kazeterm.slnx --no-build -c Debug --collect:"XPlat Code Coverage" --results-directory coverage -- DataCollectionRunSettings.DataCollectors.DataCollector.Configuration.Format=cobertura
+        run: dotnet test Kazeterm.slnx --no-build -c Debug --logger "console;verbosity=normal" --logger "trx;LogFilePrefix=coverage" --blame-crash --blame-crash-dump-type mini --collect:"XPlat Code Coverage" --results-directory coverage -- DataCollectionRunSettings.DataCollectors.DataCollector.Configuration.Format=cobertura
+
+      - name: Upload test diagnostics
+        if: failure() && (steps.test.outcome == 'failure' || steps.coverage.outcome == 'failure')
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: test-diagnostics-${{ matrix.runtime }}
+          path: |
+            TestResults/**
+            coverage/**/Sequence*.xml
+            coverage/**/*.trx
+            coverage/**/*.dmp
+          if-no-files-found: ignore
+          retention-days: 7
 
       - name: Upload coverage artifact
         if: matrix.runtime == 'win-x64'

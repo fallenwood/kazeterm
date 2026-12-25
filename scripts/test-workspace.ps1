@@ -131,6 +131,29 @@ try {
       }
     }
   }
+  Invoke-RegressionTest 'Test workflows preserve failure diagnostics and coverage' {
+    foreach ($name in @('ci', 'pr')) {
+      $workflow = Get-Content -LiteralPath (Join-Path $PSScriptRoot "../.github/workflows/$name.yaml") -Raw
+      $test = [regex]::Match($workflow, '(?m)^[ \t]+- name: Test\r?\n[ \t]+id: test\r?\n[ \t]+run: ([^\r\n]+)')
+      $coverage = [regex]::Match($workflow, '(?m)^[ \t]+- name: Coverage\r?\n[ \t]+id: coverage\r?\n[ \t]+if: ([^\r\n]+)\r?\n[ \t]+run: ([^\r\n]+)')
+      Assert-True ($test.Success -and $coverage.Success) "$name workflow must identify the test and coverage steps"
+      foreach ($command in @($test.Groups[1].Value, $coverage.Groups[2].Value)) {
+        foreach ($flag in @('--logger "console;verbosity=normal"', '--logger "trx;', '--blame-crash', '--blame-crash-dump-type mini')) {
+          Assert-True ($command.Contains($flag)) "$name workflow is missing $flag"
+        }
+        Assert-True (-not $command.Contains('--blame-crash-collect-always')) "$name workflow must collect dumps only when the host crashes"
+      }
+      Assert-True ($test.Groups[1].Value.Contains('--results-directory TestResults')) "$name workflow must store test diagnostics"
+      Assert-True ($coverage.Groups[2].Value.Contains('--collect:"XPlat Code Coverage" --results-directory coverage')) "$name workflow must still collect coverage"
+      $diagnostics = [regex]::Match($workflow, '(?m)^[ \t]+- name: Upload test diagnostics\r?\n[ \t]+if: ([^\r\n]+)\r?\n[ \t]+uses: [^\r\n]+\r?\n[ \t]+with:\r?\n[ \t]+name: ([^\r\n]+)\r?\n[ \t]+path: \|\r?\n((?:[ \t]+[^\r\n]+\r?\n)+)[ \t]+if-no-files-found: ignore')
+      Assert-True $diagnostics.Success "$name workflow must upload diagnostics after a failed test"
+      Assert-True ($diagnostics.Groups[1].Value -eq "failure() && (steps.test.outcome == 'failure' || steps.coverage.outcome == 'failure')") "$name workflow must upload diagnostics for failed tests or coverage"
+      Assert-True ($diagnostics.Groups[2].Value.Contains('test-diagnostics-${{ matrix.runtime }}')) "$name workflow must keep diagnostics per target"
+      foreach ($path in @('TestResults/**', 'coverage/**/Sequence*.xml', 'coverage/**/*.trx', 'coverage/**/*.dmp')) {
+        Assert-True ($diagnostics.Groups[3].Value.Contains($path)) "$name workflow must upload $path"
+      }
+    }
+  }
   Invoke-RegressionTest 'Unix cross-builds install and use Zig from Windows' {
     $cross = "startsWith(matrix.runtime, 'linux-') || startsWith(matrix.runtime, 'osx-')"
     $zigVersion = ''
