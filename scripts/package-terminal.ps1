@@ -64,7 +64,6 @@ $variant = $Runtime.Replace('win-', 'windows-').Replace('osx-', 'macos-')
 $safeTag = [regex]::Replace($Tag, '[^A-Za-z0-9._-]', '-')
 if ([string]::IsNullOrWhiteSpace($safeTag)) { $safeTag = 'wip' }
 $base = "kazeterm-$variant-$safeTag"
-$zip = Join-Path $output "$base.zip"
 try {
   Get-ChildItem -LiteralPath $publish -Force | ForEach-Object { Copy-Item -LiteralPath $_.FullName -Destination $stage -Recurse -Force }
   $symbols = @(Get-ChildItem -LiteralPath $stage -Recurse -Force | Where-Object { $_.Name -match '\.(pdb|dbg|debug|dsym|dwarf|sym)$' } | Sort-Object { $_.FullName.Length })
@@ -77,18 +76,14 @@ try {
   if ($Runtime.StartsWith('linux-', [StringComparison]::Ordinal)) {
     Copy-Item -LiteralPath (Join-Path $root 'assets/linux/kazeterm.desktop') -Destination (Join-Path $stage 'kazeterm.desktop') -Force
   }
-  if (Test-Path -LiteralPath $zip) { Remove-Item -LiteralPath $zip }
-  [IO.Compression.ZipFile]::CreateFromDirectory($stage, $zip, [IO.Compression.CompressionLevel]::Optimal, $false)
-  if (-not $windows) {
-    $archive = [IO.Compression.ZipFile]::Open($zip, [IO.Compression.ZipArchiveMode]::Update)
-    try {
-      $entry = $archive.GetEntry($executable)
-      $entry.ExternalAttributes = (0x81ed -shl 16) -bor 0x20
-    } finally { $archive.Dispose() }
-  }
-  Write-Host $zip
-
-  if (-not $windows) {
+  if ($windows) {
+    $zip = Join-Path $output "$base.zip"
+    if (Test-Path -LiteralPath $zip) { Remove-Item -LiteralPath $zip }
+    [IO.Compression.ZipFile]::CreateFromDirectory($stage, $zip, [IO.Compression.CompressionLevel]::Optimal, $false)
+    Write-Host $zip
+  } else {
+    $oldZip = Join-Path $output "$base.zip"
+    if (Test-Path -LiteralPath $oldZip) { Remove-Item -LiteralPath $oldZip }
     $tar = Join-Path $output "$base.tar.gz"
     Write-UnixTar -Root $stage -RootName '.' -Output $tar -Executable (Join-Path $stage $executable)
     Write-Host $tar

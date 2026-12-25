@@ -87,7 +87,7 @@ In **Appearance**, set **Background opacity** from `0` (fully transparent) to `1
 
 Remote control is disabled by default. Enable it in **Settings → Environment** and choose a name. The default name is `kaze-terminal`. See [remote control](.github/docs/event-system.md) for commands and event output. The copied standalone remote protocol differs from the former Rust event system.
 
-To check for updates, configure an HTTPS manifest URL in **Settings → Updates**. The JSON manifest needs `version`, `url`, and a 64-character SHA-256 `sha256`. The download must match the digest and can be one executable or a ZIP bundle. CI releases ZIP bundles for all platforms. The updater does not automatically discover GitHub releases.
+To check for updates, configure an HTTPS manifest URL in **Settings → Updates**. The JSON manifest needs `version`, `url`, and a 64-character SHA-256 `sha256`. The download must match the digest and can be one executable or a bundle: `.zip` for Windows or `.tar.gz` for Linux/macOS. The updater does not automatically discover GitHub releases.
 
 ## Build and test
 
@@ -119,7 +119,7 @@ pwsh -NoProfile -File scripts/package-terminal.ps1 -Runtime win-x64 -Tag wip
 
 Supported CI targets: `win-x64`, `win-arm64`, `linux-x64`, `linux-arm64`, `osx-x64` (Intel), and `osx-arm64` (Apple Silicon). CI uses only Windows hosts: native Windows targets use their matching architecture, and both Linux and macOS architectures are cross-published from Windows ARM64 using `Fallenwood.PublishAotCross` and Zig 0.17.1. CI installs Zig for Unix targets and passes `-p:UseExternalZig=true`; local cross-builds can use the bundled Zig toolchain or install Zig on `PATH` and pass the same property. No Apple SDK is needed. Native Windows targets need the C++ toolchain. For native Linux builds outside CI, install Clang and development headers for zlib, fontconfig, OpenGL, X11, and Wayland. Native macOS builds use Xcode command-line tools. The project generates minimal linker stubs for the macOS system libraries and frameworks; their symbols resolve on macOS at runtime.
 
-The standalone terminal publishes as `kazeterm` or `kazeterm.exe`. The packaging script includes native assets and emits `dists/kazeterm-<platform>-<arch>-<tag>.zip`; Linux/macOS also get a `.tar.gz`, with executable permissions preserved even when packaged on Windows. macOS additionally gets `-app.tar.gz` containing `Kazeterm.app` for Finder. The Finder icon fallback is checked in at `assets/icons/kazeterm.icns`. The flat ZIP can be used by the updater. Release archives exclude debug symbols (`.pdb`, `.dbg`, `.debug`, `.dSYM`, `.dwarf`, and `.sym`); the publish directory is left unchanged. The old Rust release assets are not compatible with this build.
+The standalone terminal publishes as `kazeterm` or `kazeterm.exe`. The packaging script includes native assets and emits `dists/kazeterm-windows-<arch>-<tag>.zip` or `dists/kazeterm-<linux|macos>-<arch>-<tag>.tar.gz`, with executable permissions preserved even when packaged on Windows. macOS additionally gets `-app.tar.gz` containing `Kazeterm.app` for Finder. The Finder icon fallback is checked in at `assets/icons/kazeterm.icns`. The flat ZIP/tar.gz archives can be used by the updater. Release archives exclude debug symbols (`.pdb`, `.dbg`, `.debug`, `.dSYM`, `.dwarf`, and `.sym`); the publish directory is left unchanged. The old Rust release assets are not compatible with this build.
 
 ## Workspace and documentation
 
