@@ -93,7 +93,7 @@ public sealed class TerminalView : IDisposable
         this.Select(buffer, (buffer.Columns, buffer.Rows - 1), true);
     }
 
-    public string? HyperlinkAt(TerminalBuffer buffer, (int Column, int Row) point) => buffer.GetCell(point.Column, point.Row).Hyperlink;
+    public string? HyperlinkAt(TerminalBuffer buffer, (int Column, int Row) point) => TerminalLinks.Find(buffer, point.Column, point.Row)?.Target;
 
     public string WordAt(TerminalBuffer buffer, (int Column, int Row) point)
     {
@@ -148,9 +148,13 @@ public sealed class TerminalView : IDisposable
     }
 
     public void Draw(SKCanvas canvas, TerminalBuffer buffer, SKRect rect, TerminalPalette palette, bool focused, bool caret)
+        => this.Draw(canvas, buffer, rect, palette, focused, caret, null);
+
+    public void Draw(SKCanvas canvas, TerminalBuffer buffer, SKRect rect, TerminalPalette palette, bool focused, bool caret, (int Column, int Row)? hyperlinkHover)
     {
         if (rect.Width <= 0 || rect.Height <= 0) return;
         this.UseBuffer(buffer);
+        var link = hyperlinkHover is { } hover ? TerminalLinks.Find(buffer, hover.Column, hover.Row) : null;
         buffer.Graphics.SetCellSize(this.CellWidth, this.CellHeight);
         var placements = buffer.Graphics.Placements.OrderBy(value => value.Z).ToArray();
         this.PruneImages(buffer.Graphics, placements);
@@ -169,6 +173,7 @@ public sealed class TerminalView : IDisposable
         for (var row = 0; row < rows; row++)
         {
             var y = originY + row * this.CellHeight;
+            var range = link?.Ranges.FirstOrDefault(value => value.Row == row);
             for (var column = 0; column < columns; column++)
             {
                 var cell = buffer.GetCell(column, row);
@@ -210,7 +215,7 @@ public sealed class TerminalView : IDisposable
                     : (attributes & TerminalAttributes.Italic) != 0 ? this.italic : this.font;
                 this.paint.Color = foreground;
                 canvas.DrawText(cell.Text, x, y + this.CellHeight - (this.CellHeight - font.Size) / 2 - 1, SKTextAlign.Left, font, this.paint);
-                if ((attributes & TerminalAttributes.Underline) != 0)
+                if ((attributes & TerminalAttributes.Underline) != 0 || range is { } span && column >= span.Start && column < span.End)
                 {
                     canvas.DrawLine(x, y + this.CellHeight - 2, x + this.CellWidth * Math.Max(1, cell.Width), y + this.CellHeight - 2, this.paint);
                 }

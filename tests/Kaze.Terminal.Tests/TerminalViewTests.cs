@@ -11,6 +11,34 @@ public sealed class TerminalViewTests
     private static readonly TerminalPalette Palette = new(SKColors.Black, SKColors.White, new SKColor(10, 120, 220), SKColors.White);
 
     [Fact]
+    public void HyperlinkUnderlineAppearsOnlyOnTheHoveredLinkAndFollowsItsFullRange()
+    {
+        using var view = new TerminalView(15);
+        var buffer = new TerminalBuffer(60, 3);
+        buffer.Write("\u001b]8;;https://target.test\u001b\\one two\u001b]8;;\u001b\\! https://example.test");
+        using var bitmap = new SKBitmap(600, 100);
+        using var canvas = new SKCanvas(bitmap);
+        var bounds = new SKRect(0, 0, 600, 100);
+        var y = 6 + (int)view.CellHeight - 2;
+        int X(int column) => (int)(10 + (column + 0.5f) * view.CellWidth);
+
+        view.Draw(canvas, buffer, bounds, Palette, false, false);
+        Assert.Equal(Palette.Background, bitmap.GetPixel(X(3), y));
+        Assert.Equal(Palette.Background, bitmap.GetPixel(X(17), y));
+        view.Draw(canvas, buffer, bounds, Palette, false, false, (1, 0));
+        Assert.NotEqual(Palette.Background, bitmap.GetPixel(X(3), y));
+        Assert.Equal(Palette.Background, bitmap.GetPixel(X(7), y));
+        Assert.Equal(Palette.Background, bitmap.GetPixel(X(17), y));
+        view.Draw(canvas, buffer, bounds, Palette, false, false, (17, 0));
+        Assert.Equal(Palette.Background, bitmap.GetPixel(X(3), y));
+        Assert.NotEqual(Palette.Background, bitmap.GetPixel(X(17), y));
+        Assert.Equal("https://example.test", view.HyperlinkAt(buffer, (17, 0)));
+        Assert.Null(view.HyperlinkAt(buffer, (7, 0)));
+        view.Draw(canvas, buffer, bounds, Palette, false, false);
+        Assert.Equal(Palette.Background, bitmap.GetPixel(X(17), y));
+    }
+
+    [Fact]
     public void DeletedAndUnplacedImagesAreReleasedAndNewBuffersDoNotReuseTheirBitmaps()
     {
         using var view = new TerminalView(15);
