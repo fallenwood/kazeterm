@@ -11,8 +11,13 @@ using SkiaSharp;
 
 internal sealed class TerminalMouseController(Application app) : TerminalApplicationPart(app)
 {
+    private IMouse? pointer;
+    private IKeyboard? modifierKeyboard;
+    internal Action<Uri> OpenLink { get; set; } = uri => { using var process = Process.Start(new ProcessStartInfo(uri.AbsoluteUri) { UseShellExecute = true }); };
+
     internal void MouseDown(IMouse mouse, MouseButton button)
     {
+        this.pointer = mouse;
         var point = this.app.LayoutPosition(mouse.Position.X, mouse.Position.Y);
         if (button == MouseButton.Left && !this.State.mousePressed)
         {
@@ -58,14 +63,40 @@ internal sealed class TerminalMouseController(Application app) : TerminalApplica
         this.HandlePaneClick(mouse, point);
     }
 
-    private bool ShiftPressed() => this.app.keyboard is { } keyboard && (keyboard.IsKeyPressed(Key.ShiftLeft) || keyboard.IsKeyPressed(Key.ShiftRight));
+    private bool ShiftPressed() => (this.app.keyboard ?? this.modifierKeyboard) is { } keyboard && (keyboard.IsKeyPressed(Key.ShiftLeft) || keyboard.IsKeyPressed(Key.ShiftRight));
+
+    private static bool ControlPressed(IKeyboard keyboard) => keyboard.IsKeyPressed(Key.ControlLeft) || keyboard.IsKeyPressed(Key.ControlRight);
+
+    internal bool ControlPressed() => this.app.keyboard is { } keyboard && ControlPressed(keyboard) || this.modifierKeyboard is { } modifier && ControlPressed(modifier);
+
+    internal void ControlChanged(IKeyboard keyboard)
+    {
+        this.modifierKeyboard = keyboard;
+        this.app.Invalidate();
+        if (this.pointer is { } mouse) this.UpdateCursor(mouse, this.State.hover);
+    }
+
+    internal (int Column, int Row)? HyperlinkHover(TerminalPane pane, SKRect rect, SKPoint? hover = null)
+    {
+        var point = hover ?? this.State.hover;
+        if (!this.ControlPressed() || this.State.settingsVisible || this.State.overlay is not null || this.State.menu is not null || this.State.searchVisible && this.State.searchCard.Contains(point) || !rect.Contains(point) || pane.Session is not { } session) return null;
+        return this.app.sessions.View(pane).CellAt(point.X, point.Y, rect.Left, rect.Top, session.Buffer);
+    }
+
+    private bool HyperlinkHovered(SKPoint point)
+    {
+        var pane = this.State.paneRects.FirstOrDefault(value => value.Rect.Contains(point));
+        if (pane.Pane?.Session is not { } session) return false;
+        var content = TerminalScrollBarGeometry.Content(pane.Rect, this.app.config.ShowMinimap);
+        return this.HyperlinkHover(pane.Pane, content, point) is { } position && this.app.sessions.View(pane.Pane).HyperlinkAt(session.Buffer, position) is not null;
+    }
 
     private int MouseModifiers()
     {
-        if (this.app.keyboard is not { } keyboard) return 0;
+        if ((this.app.keyboard ?? this.modifierKeyboard) is not { } keyboard) return 0;
         return (this.ShiftPressed() ? 4 : 0) +
             (keyboard.IsKeyPressed(Key.AltLeft) || keyboard.IsKeyPressed(Key.AltRight) ? 8 : 0) +
-            (keyboard.IsKeyPressed(Key.ControlLeft) || keyboard.IsKeyPressed(Key.ControlRight) ? 16 : 0);
+            (ControlPressed(keyboard) ? 16 : 0);
     }
 
     private static int MouseButtonCode(MouseButton button) => button == MouseButton.Middle ? 1 : button == MouseButton.Right ? 2 : 0;
@@ -404,10 +435,11 @@ internal sealed class TerminalMouseController(Application app) : TerminalApplica
         this.State.searchFocused = false;
         var view = this.app.sessions.View(pane.Pane);
         var position = view.CellAt(point.X, point.Y, pane.Rect.Left, pane.Rect.Top, session.Buffer);
-        if (this.app.keyboard?.IsKeyPressed(Key.ControlLeft) == true && view.HyperlinkAt(session.Buffer, position) is { } link && Uri.TryCreate(link, UriKind.Absolute, out var uri) && uri.Scheme is "https" or "http")
+        if (this.ControlPressed() && view.HyperlinkAt(session.Buffer, position) is { } link && Uri.TryCreate(link, UriKind.Absolute, out var uri))
         {
-            try { Process.Start(new ProcessStartInfo(uri.AbsoluteUri) { UseShellExecute = true }); }
-            catch (Exception exception) when (exception is InvalidOperationException or System.ComponentModel.Win32Exception) { this.State.error = exception.Message; }
+            this.State.lastClick = 0;
+            try { this.OpenLink(uri); }
+            catch (Exception exception) when (exception is InvalidOperationException or System.ComponentModel.Win32Exception) { this.State.error = exception.Message; this.app.Invalidate(); }
             return;
         }
         if (session.Buffer.ApplicationMouse && !this.ShiftPressed()) { this.ApplicationPaneMouse(point, MouseButton.Left); return; }
@@ -425,6 +457,7 @@ internal sealed class TerminalMouseController(Application app) : TerminalApplica
 
     internal void MouseMove(IMouse mouse, Vector2 position)
     {
+        this.pointer = mouse;
         var point = this.app.LayoutPosition(position.X, position.Y);
         if (this.State.mousePressed && !mouse.IsButtonPressed(MouseButton.Left))
         {
@@ -702,6 +735,7 @@ internal sealed class TerminalMouseController(Application app) : TerminalApplica
             _ when this.State.menu is not null && this.State.menuRects.Count > 0 && this.State.menuRect.Contains(point) => StandardCursor.Default,
             _ when this.State.searchVisible && this.State.searchCard.Contains(point) => this.State.inputHit.Contains(point) ? StandardCursor.IBeam : StandardCursor.Default,
             _ when divider is not null => divider.Vertical ? StandardCursor.HResize : StandardCursor.VResize,
+            _ when !this.State.settingsVisible && this.HyperlinkHovered(point) => StandardCursor.Hand,
             _ when !this.State.settingsVisible && this.State.paneRects.Any(value => value.Rect.Contains(point)) => StandardCursor.IBeam,
             _ => StandardCursor.Default
         };
@@ -792,7 +826,7 @@ internal sealed class TerminalMouseController(Application app) : TerminalApplica
             else this.State.settingsScroll = Math.Max(0, this.State.settingsScroll - (int)Math.Round(wheel.Y * (this.State.settingsPage == TerminalSettingsPage.Appearance && this.State.settingsQuery.Length == 0 ? 1 : 3)));
             this.app.Invalidate(); return;
         }
-        if (this.app.keyboard is not null && (this.app.keyboard.IsKeyPressed(Key.ControlLeft) || this.app.keyboard.IsKeyPressed(Key.ControlRight)))
+        if (this.ControlPressed())
         {
             this.app.config.FontSize = Math.Clamp(this.app.config.FontSize + Math.Sign(wheel.Y), 8, 40);
             this.app.MarkSettingsDirty();

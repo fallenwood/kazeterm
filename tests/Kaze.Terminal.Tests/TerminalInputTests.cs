@@ -1,6 +1,7 @@
 namespace Kaze.Terminal.Tests;
 
 using System.Numerics;
+using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Text;
 using Silk.NET.Input;
@@ -124,6 +125,84 @@ public sealed partial class TerminalUiTests
         app.inputController.Mouse.MouseDown(MouseAt(first.X, first.Y), MouseButton.Left);
         app.inputController.Mouse.MouseMove(MouseAt(second.X, second.Y), new Vector2(second.X, second.Y));
         Assert.NotEmpty(view.SelectedText(session.Buffer));
+    }
+
+    [Fact]
+    public void CtrlHoverUnderlinesAndEitherCtrlClickOpensOnlyLinksWithoutSelectingOrReportingThem()
+    {
+        using var app = MouseApplication();
+        var pane = app.layout.Add(shell: "kaze-missing-shell").Active!;
+        var buffer = pane.Session!.Buffer;
+        buffer.Write("\u001b]8;;https://target.test\u001b\\one two\u001b]8;;\u001b\\! https://example.test");
+        using var bitmap = new SKBitmap(800, 400);
+        using var canvas = new SKCanvas(bitmap);
+        app.ui.Render(canvas, new Kaze.UI.Framework.Components.UiRect(0, 0, 800, 400));
+        var rect = app.State.paneRects.Single().Rect;
+        var view = app.sessions.View(pane);
+        var keyboard = KeyboardAt();
+        app.keyboard = keyboard;
+        var mouse = MouseAt(0, 0);
+        var cursor = DispatchProxy.Create<ICursor, CursorStub>();
+        ((MouseStub)(object)mouse).Cursor = cursor;
+        var opened = new List<string>();
+        app.inputController.Mouse.OpenLink = uri => opened.Add(uri.AbsoluteUri);
+        void Move(int column)
+        {
+            var position = new Vector2(rect.Left + 10 + (column + 0.5f) * view.CellWidth, rect.Top + 6 + view.CellHeight / 2);
+            ((MouseStub)(object)mouse).Position = position;
+            app.inputController.Mouse.MouseMove(mouse, position);
+        }
+        void Click(int column, MouseButton button = MouseButton.Left)
+        {
+            Move(column);
+            app.inputController.Mouse.MouseDown(mouse, button);
+            ((MouseStub)(object)mouse).LeftPressed = false;
+            app.inputController.Mouse.MouseUp(mouse, button);
+            ((MouseStub)(object)mouse).LeftPressed = true;
+        }
+        void Render() => app.ui.Render(canvas, new Kaze.UI.Framework.Components.UiRect(0, 0, 800, 400));
+        int X(int column) => (int)(rect.Left + 10 + (column + 0.5f) * view.CellWidth);
+        var y = (int)(rect.Top + 6 + view.CellHeight - 2);
+        var palette = app.State.Palette;
+
+        Move(3);
+        Render();
+        Assert.Equal(StandardCursor.IBeam, cursor.StandardCursor);
+        Assert.Equal(palette.Background, bitmap.GetPixel(X(3), y));
+        Press(keyboard, Key.ControlRight);
+        app.inputController.Keyboard.KeyDown(keyboard, Key.ControlRight, 0);
+        Render();
+        Assert.Equal(StandardCursor.Hand, cursor.StandardCursor);
+        Assert.NotEqual(palette.Background, bitmap.GetPixel(X(3), y));
+        Click(1);
+        Assert.Equal(["https://target.test/"], opened);
+        Assert.Empty(view.SelectedText(buffer));
+        Assert.Null(app.State.dragPane);
+        Move(17);
+        Render();
+        Assert.Equal(palette.Background, bitmap.GetPixel(X(3), y));
+        Assert.NotEqual(palette.Background, bitmap.GetPixel(X(17), y));
+        Click(17);
+        Assert.Equal(["https://target.test/", "https://example.test/"], opened);
+        Assert.Empty(view.SelectedText(buffer));
+        Click(7);
+        Click(17, MouseButton.Middle);
+        Assert.Equal(2, opened.Count);
+        Release(keyboard, Key.ControlRight);
+        app.inputController.Keyboard.KeyUp(keyboard, Key.ControlRight, 0);
+        Move(17);
+        Render();
+        Assert.Equal(StandardCursor.IBeam, cursor.StandardCursor);
+        Assert.Equal(palette.Background, bitmap.GetPixel(X(17), y));
+        Click(17);
+        Assert.Equal(2, opened.Count);
+        Press(keyboard, Key.ControlLeft);
+        app.inputController.Keyboard.KeyDown(keyboard, Key.ControlLeft, 0);
+        buffer.Write("\u001b[?1000h\u001b[?1006h");
+        Click(17);
+        Assert.Equal(3, opened.Count);
+        Assert.Null(app.State.applicationMouseButton);
+        Assert.Null(app.State.dragPane);
     }
 
     [Fact]

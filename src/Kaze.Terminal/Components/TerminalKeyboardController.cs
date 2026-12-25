@@ -44,6 +44,7 @@ internal sealed class TerminalKeyboardController(Application app) : TerminalAppl
 
     internal void KeyDown(IKeyboard keyboard, Key key, int scancode)
     {
+        if (key is Key.ControlLeft or Key.ControlRight) this.app.inputController.Mouse.ControlChanged(keyboard);
         if (this.repeat is { } current && current.Key == key && ReferenceEquals(current.Keyboard, keyboard)) return;
         if (key is not (Key.ControlLeft or Key.ControlRight or Key.ShiftLeft or Key.ShiftRight or Key.AltLeft or Key.AltRight)) this.StopRepeat();
         var control = keyboard.IsKeyPressed(Key.ControlLeft) || keyboard.IsKeyPressed(Key.ControlRight);
@@ -58,6 +59,7 @@ internal sealed class TerminalKeyboardController(Application app) : TerminalAppl
 
     internal void KeyUp(IKeyboard keyboard, Key key, int _)
     {
+        if (key is Key.ControlLeft or Key.ControlRight) this.app.inputController.Mouse.ControlChanged(keyboard);
         if (this.repeat is { } current && current.Key == key && ReferenceEquals(current.Keyboard, keyboard)) this.StopRepeat();
     }
 
