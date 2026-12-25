@@ -1,374 +1,140 @@
-# KazeTerm
+# Kazeterm
 
-## Under development
-
-A lightweight cross-platform terminal app based on Alacritty, inspired by Windows Terminal.
+A lightweight cross-platform terminal emulator for Windows, Linux, and macOS. Kazeterm is the standalone C# terminal in the Kaze workspace. It uses .NET 11, NativeAOT, Silk.NET, Direct3D 12/wgpu, and SkiaSharp. The editor and the former Rust implementation are not part of this repository.
 
 ## Screenshot
 
-![screenshot](./assets/screenshots/Screenshot_2026-03-14.webp "Screenshot")
+![Screenshot](./assets/screenshots/Screenshot_2026-03-14.webp "Screenshot")
 
-## Documentation
-More details can be found at [wiki](https://github.com/fallenwood/kazeterm/wiki "")
+## Run
 
-## Visual settings
+Install the .NET 11 SDK. The SDK pin is in `global.json`; package versions are managed centrally in `Directory.Packages.props`.
 
-Choose **Settings** in the new-tab dropdown menu to open the settings page in the
-current window. The sidebar groups startup, appearance, fonts, tabs, panes,
-terminal, cursor, notifications, animation, and update settings. Profiles,
-shortcuts, environment variables, and ordered config imports also have visual
-editors. The page uses the configured UI font and compact labeled controls.
-Running terminal sessions stay alive while you edit.
+```powershell
+dotnet restore Kazeterm.slnx
+dotnet run --project src/Kaze.Terminal/Kaze.Terminal.csproj
+```
 
-Use **Save** (Ctrl+S / Cmd+S) to write changes and immediately apply them through
-the same hot-reload path used for external config edits, without closing the
-settings page or restarting terminals. Use **Revert changes** to discard the
-draft, or **Back to terminal** to return. Leaving with unsaved changes asks for
-confirmation. **Reload file** reads external edits; saving refuses to overwrite
-a file that changed since it was loaded. **Open TOML file** remains available.
-Numeric fields reject invalid characters while typing or pasting, allowing whole
-numbers or decimals as appropriate. Completed values are range-checked on save.
-Dropdown lists and menus grow with their content up to the available window
-height, leaving a small edge margin. They scroll only when the content does not fit.
+Windows defaults to Direct3D 12. Use `--backend directx12` or `--backend d3d12` explicitly, or select wgpu with `--backend wgpu`. Linux and macOS use wgpu. `KAZE_BACKEND` is also supported; an explicit `--backend` takes precedence. The `KAZE_UI_SCALE` environment variable overrides automatic display scaling; values from `0.75` to `3` are accepted, including percentages such as `125%`. The legacy `SILKY_BACKEND` and `SILKY_UI_SCALE` variables remain fallbacks. Linux also accepts `KAZE_LINUX_IME_BACKEND`, with `SILKY_LINUX_IME_BACKEND` as a fallback.
 
-The editor shows the **base file**, not the merged configuration. Imported files
-keep their higher priority and are never modified by the editor. Theme, fonts,
-keybindings, and other live settings update in all open windows after saving.
-Window and session defaults apply when new windows or terminals are created.
-Saving normalizes TOML formatting and does not preserve comments.
+```powershell
+dotnet run --project src/Kaze.Terminal/Kaze.Terminal.csproj -- --help
+dotnet run --project src/Kaze.Terminal/Kaze.Terminal.csproj -- --shell pwsh --working-directory . --no-restore
+```
 
-## Config Overlays
+Use `--profile <name>` to select a shell profile and `--config <path>` to select a TOML file. `--no-restore` starts without restoring the saved workspace. The standalone terminal does not open an editor workspace. Windows prefers `pwsh`, `powershell`, then `cmd`; Unix uses `$SHELL` or `/bin/sh`.
 
-Kazeterm loads `kazeterm.toml` as the base config and can merge extra TOML files listed in `imports`.
-Imported files have higher priority than the base file, and later imports override earlier ones.
+## Terminal features
+
+- Horizontal or vertical tabs, tab reordering, pinning and groups; recursive horizontal/vertical split panes, directional focus, and pane swapping.
+- Native window controls, a resizable tab sidebar, window transitions, a configurable UI style, and a workspace restored between launches.
+- Search in screen and scrollback: case sensitivity, whole words, regular expressions, and previous/next navigation.
+- Scrollback ring buffer (default) or Ghostty-inspired page buffer; minimap, scrollbar, selection, and clipboard.
+- Shell profiles, default profile, per-profile working directories and environment, SSH aliases, and Docker/Podman discovery.
+- Kitty graphics: RGB/RGBA/PNG, chunked transfers, zlib, placements and deletion, animation, and named shared memory. See [Kitty graphics](docs/kitty-graphics.md).
+- OSC 7 working directories, OSC 8 hyperlinks, OSC 52 clipboard, OSC 133 prompts, and OSC 7501 program status.
+- Optional same-user remote control and a configured HTTPS updater with SHA-256 verification.
+
+| Shortcut | Action |
+| --- | --- |
+| `Ctrl+Shift+T` | New tab |
+| `Ctrl+Shift+D` / `Ctrl+Shift+E` | Split right / down |
+| `Ctrl+Shift+W` | Close pane |
+| `Ctrl+Shift+F` | Search |
+| `Ctrl+Shift+N` | New window |
+| `F11` | Toggle fullscreen |
+| `Ctrl+Shift+C` / `Ctrl+Shift+V` | Copy / paste |
+| `Ctrl+F` in Settings | Search settings |
+
+Mouse-aware programs receive mouse input. Hold `Shift` to select locally, Shift+right-click to open the pane menu, or Shift+middle-click to paste. Typing, sending a key, or pasting returns to the live screen; shell output and copying a selection keep the history position.
+
+## Settings and workspace
+
+The shared configuration is `%APPDATA%\kazeterm\kazeterm.toml` on Windows and `~/.config/kazeterm/kazeterm.toml` on Linux/macOS. Existing Kazeterm TOML is read without modifying imported files. The application preserves unrelated keys and comments when it saves. The standalone workspace is stored separately in the Kaze application-data directory as `terminal-workspace.json`; an existing Silky workspace is loaded if the Kaze file is absent. The former Rust workspace format is not supported.
 
 ```toml
 imports = ["~/kazeterm.windows.toml"]
-```
 
-Relative import paths are resolved from the file that declares them, and nested imports are supported.
+[colors]
+theme = "one"
+theme_mode = "dark"
 
-### Themes
+[appearance]
+background_opacity = 1.0
+background_blur = false
 
-Theme files in `assets/themes/*.toml` are seed-based. Most UI colors are derived from:
-
-- `background`
-- `foreground`
-- `accent`
-- `border`
-- ANSI `black`..`white` plus optional `bright_*`
-
-Kazeterm also supports a small set of optional semantic overrides when the derived defaults are not enough:
-
-- `cursor`
-- `overlay`
-- `selection`
-- `search_match`
-- `search_highlight`
-
-### Terminal kernel
-
-Terminal backends are selected through the terminal kernel abstraction:
-
-```toml
 [terminal]
-kernel = "alacritty"
+scrollback_lines = 10000
+copy_on_select = false
+
+[kaze]
+scrollback_mode = "page"
+ui_style = "winui3"
+transitions = true
+ui_font_family = ""
+ui_font_size = 18
 ```
 
-Supported values are `alacritty` (default) and `vte` (Linux only). Unsupported kernels fail explicitly instead of silently falling back.
+Later imports override earlier imports; imported files override the base file. Relative paths resolve from the declaring file; nested imports are supported. `[kaze]` is the canonical standalone settings table. The legacy `[silky]` table is still read; `[kaze]` wins when both appear in the same file. An explicit save moves known legacy fields to `[kaze]` and preserves unknown keys. The settings page can edit profiles, keybindings, theme, UI and terminal fonts, cursor, environment, notifications, and updates. Save applies and persists; Close discards unapplied edits. The primary TOML and recursive imports hot-reload, including newly created files and atomic replacements. Local unsaved conflicts are reported and take precedence over external edits to the same field.
 
-### Program status (OSC 7501)
+Cascadia Code NF is bundled and selected as the default terminal font; no installation is required. Choose **Font → Font family** to select another installed font, or `System` for the platform monospace font. The UI font remains independent and uses the platform default unless changed.
 
-Both kernels support the [Program Status Protocol, revision 0.4](https://www.superlogical.com/rex/docs/build/program-status).
-Programs can report `idle`, `working`, `done`, `blocked`, or `error`, with optional
-progress, application identity, a label, and a message. Horizontal and vertical
-tabs show a status indicator and percentage; hover it for details from each pane.
-Blocked tasks take priority, followed by errors, completed work, and running work.
+In **Terminal → Scrollback mode**, choose Ring buffer or Page buffer. `0` disables history in both modes. A negative limit enables unlimited history only in Page buffer mode. In **Appearance → UI style**, choose Default or WinUI 3. `ui_style = "default"` restores the original style. Fluent, Solarized, One, and Kanagawa themes are available; `theme = "one"` selects Fluent in shared TOML.
 
-```sh
-printf '\033]7501;state=working:app=cargo:progress=40:msg=QnVpbGRpbmc=\033\\'
-printf '\033]7501;state=done:app=cargo:msg=QnVpbGQgY29tcGxldGU=\033\\'
-printf '\033]7501;state=clear\033\\'
-```
+In **Appearance**, set **Background opacity** from `0` (fully transparent) to `1` (opaque, the default); terminal and interface text remain opaque. Enable **Blur behind window** to blur the desktop when transparency is active, if supported. The equivalent TOML keys are `[appearance] background_opacity` and `background_blur`. Transparency requires compositor support; blur is supported on Windows and macOS, not on Linux/Wayland. Windows also requires **Settings → Personalization → Colors → Transparency effects**; if that is off, Kazeterm keeps the transparent backdrop without blur. If wgpu cannot present transparent frames on Windows, Kazeterm switches to Direct3D 12 composition when transparency is enabled. Settings and external TOML changes apply to open windows.
 
-Feature queries (`OSC 7501 ; ? ST`) receive the supported states and blocked
-kinds. Reports replace a record completely; hierarchical IDs support independent
-tasks, inherited application identities, and subtree clearing. Working and blocked
-records expire on OSC 133 A or attached-process exit; done and error records survive.
-Kazeterm's Bash and PowerShell prompt hooks emit OSC 133 A automatically.
-RIS clears all records, while soft resets and alternate-screen switches preserve
-them. Storage is capped at 256 records per pane with least-recently-updated eviction.
-Malformed reports and text/size violations are handled according to the protocol;
-messages and labels are displayed literally with invisible formatting removed.
+### Remote control and updates
 
-### Key debug overlay
+Remote control is disabled by default. Enable it in **Settings → Environment** and choose a name. The default name is `kaze-terminal`. See [remote control](.github/docs/event-system.md) for commands and event output. The copied standalone remote protocol differs from the former Rust event system.
 
-Enable the bottom-right shortcut inspector with:
+To check for updates, configure an HTTPS manifest URL in **Settings → Updates**. The JSON manifest needs `version`, `url`, and a 64-character SHA-256 `sha256`. The download must match the digest and can be one executable or a ZIP bundle. CI releases ZIP bundles for all platforms. The updater does not automatically discover GitHub releases.
 
-```toml
-[window]
-key_debug_mode = true
-```
+## Build and test
 
-### Desktop notifications
-
-Desktop notifications are disabled by default. To enable them, use
-**Settings → Notifications → Enable desktop notifications**, or set:
-
-```toml
-[notification]
-enabled = true
-osc7501_enabled = true
-long_running_threshold_secs = 10
-interval_secs = 0
-```
-
-Set `enabled = false` to disable all desktop notifications. This does not mute
-the terminal bell sound or hide visual bell indicators. Imported settings keep
-their usual higher priority. The notification interval is shared across windows.
-The idle threshold applies to command-completion and Bell fallback notifications;
-explicit OSC 7501 status notifications do not require a minimum idle time.
-
-Use **Enable OSC 7501 notifications** or `osc7501_enabled = false` to disable only
-the structured status notification source. This switch defaults to `true` to
-preserve existing behavior, but both switches must be enabled for OSC notifications.
-Saving applies the change without restarting a terminal. Status indicators and
-event deduplication remain active while this source is disabled. Re-enabling it
-does not replay old statuses; a Bell or prompt signal cannot bypass suppression
-of the same structured event. Ordinary commands without OSC status can still
-notify when the desktop-notification master switch is enabled.
-
-Notification titles and messages identify their source:
-
-- **Command finished** uses the terminal title recorded before the prompt returned,
-  or the current title if the previous one is empty. It does not report an exit status.
-- **Terminal bell** uses the current terminal/program title. A bell does not imply
-  that a command finished or succeeded.
-- **OSC 7501 program status** notifies on `done`, `error`, and `blocked`, including
-  permission, question, and authentication requests. Content includes the
-  application, task title/ID, and message. `idle` and `working` only update the UI.
-
-The tab name is included when it adds context. Missing titles use a source-specific
-message instead of a blank notification.
-
-Repeated OSC reports for the same terminal, task ID, state, and blocked kind do
-not notify again, even when `interval_secs = 0`. Text/progress refreshes do not
-create a new event. A new `working`/`idle` phase or clearing/recreating the task
-allows a later completion/request to notify again, even if intermediate reports
-arrive between UI snapshots. Other terminals and task IDs remain independent.
-Bell and prompt-return fallback signals are coalesced for 200 ms, with structured
-OSC content taking priority. An already-delivered fallback is also coalesced with
-the next late structured event in that input cycle. New input cancels a stale
-pending fallback. Deduplication follows terminals across tab/window moves; closed
-terminals do not deliver pending notifications.
-
-### Transition animations
-
-Geometry changes such as vertical tab-bar transitions and window resizing share
-one transition configuration. Set `enabled = false` to apply changes immediately.
-
-```toml
-[animation]
-enabled = true
-duration_ms = 180
-frame_interval_ms = 15
-# Supported values: "linear", "ease_in", "ease_out", "ease_in_out"
-easing = "ease_in_out"
-```
-
-`duration_ms` is capped at 5000 ms and `frame_interval_ms` is clamped to
-4–1000 ms.
-
-### Auto update
-
-Kazeterm can check GitHub releases and apply matching packages for the current
-platform:
-
-```toml
-[auto_update]
-# Supported values: "never", "once_a_day", "always"
-check = "once_a_day"
-# Optional; omit when no proxy is needed.
-proxy = "http://127.0.0.1:7890"
-```
-
-Local/dev builds always skip auto-update checks. CI-packaged pinned builds such
-as `0.1.0` ignore the `wip` release and update only to the latest pinned tag.
-CI-packaged `wip` builds track the `wip` release by commit hash or release
-timestamp. Updates are staged in the system temp directory; Kazeterm saves the
-workspace, swaps the executable on restart, and restores the saved workspace.
-Updater state, including the daily-check timestamp and one-shot restore flag, is
-kept in the same `kazeterm.toml` under `[auto_update]`.
-
-## Workspace structure
-
-```text
-apps/kazeterm/                   # Desktop executable and application composition
-crates/
-├── config/                      # Persisted configuration and migrations
-├── kazeterm-event-system/       # Event protocol and GPUI dispatch integration
-├── kazeterm-ui-tree/            # Serializable UI state, actions, and reducer
-├── themeing/                    # Configuration-to-GPUI theme bridge
-└── terminal/
-    ├── core/                    # Headless contracts, sessions, PTY and OSC support
-    ├── view/                    # GPUI terminal model, input, and rendering
-    └── backends/
-        ├── alacritty/           # Default cross-platform backend
-        └── vte/                 # Linux-only backend
-```
-
-Package names and `cargo test --package ...` commands remain unchanged.
-Internal dependency paths are centralized in root `[workspace.dependencies]`.
-The terminal core and backends do not depend on GPUI or application configuration:
-the executable translates settings into `SessionOptions`, then converts a
-backend's `TerminalSession` into the GPUI terminal model. See
-[the architecture guide](docs/architecture.md) for dependency boundaries.
-
-## How to Build
-
-### Environment Setup
-
-#### Windows
-
-MSVC target is required for release build.
-
-#### Fedora
-
-```
-dnf install -y \
-  clang \
-  llvm \
-  libxcb-devel \
-  libxkbcommon-devel \
-  libxkbcommon-x11-devel
-```
-
-#### Ubuntu
-
-```
-apt install -y \
-  clang \
-  llvm \
-  libxcb1-dev \
-  libxkbcommon-dev \
-  libxkbcommon-x11-dev
-```
-
-#### macOS
-
-XCode is needed for metal sdk
-
-```
-xcode-select --switch /Applications/Xcode.app/Contents/Developer
-xcodebuild -runFirstLaunch
-xcodebuild -downloadComponent MetalToolchain
-```
-
-### Run Build Commands
-
-For debug build, run:
-
-```
-cargo build
-```
-
-For release build, run:
-
-```
-cargo build --release
-```
-
-On Windows, debug symbols are stored in PDB files, and on Linux they are in the binary.
-To strip symbols from the binary, run:
-
-```
-llvm-objcopy --strip-all ./target/release/kazeterm
-```
-
-## Testing and Coverage
-
-Run all unit and integration tests:
-
-```
-cargo test --workspace
-```
-
-Check workspace dependency boundaries and their regression tests (PowerShell 7+;
-no additional modules required; also runs in CI):
-
-```sh
+```powershell
+dotnet build Kazeterm.slnx
+dotnet test Kazeterm.slnx
 pwsh -NoProfile -File scripts/check-workspace.ps1
 pwsh -NoProfile -File scripts/test-workspace.ps1
 ```
 
-The terminal core and backends can also be tested without compiling GPUI:
+Invariant globalization is enabled for all projects in `Directory.Build.props`; the application and tests use the invariant culture and English resources.
 
-```sh
-cargo test -p terminal-kernel -p terminal-kernel-alacritty -p terminal-kernel-vte
+Focused tests and coverage:
+
+```powershell
+dotnet test tests/Kaze.Terminal.Tests/Kaze.Terminal.Tests.csproj --filter FullyQualifiedName~TerminalFeatureTests
+dotnet test tests/Kaze.UI.Framework.Tests/Kaze.UI.Framework.Tests.csproj
+dotnet test Kazeterm.slnx --collect:"XPlat Code Coverage" --results-directory coverage
 ```
 
-`cargo build --workspace` works on every supported platform. The VTE crate and
-its dependencies are enabled only on Linux; no platform-specific workspace
-exclusions or aggregation crate are needed.
+Coverage writes `coverage/**/coverage.cobertura.xml`. Native shell tests launch a shell or PTY; they are separate from headless parser and UI tests. Linux native rendering requires a working X11/Wayland environment and GPU drivers; the tests do not require a visible desktop. Windows native window, Direct3D 12 and wgpu integration tests are opt-in: set `KAZE_TEST_NATIVE_WINDOWS=1` to run them on an interactive Windows desktop with GPU drivers. `KAZE_TEST_NATIVE_WGPU=1` runs just the wgpu integration test and also exercises native wgpu presentation; it checks surface capabilities and the Direct3D 12 transparency fallback. CI records test results and crash dumps for failed test or coverage steps as `test-diagnostics-<runtime>` artifacts. Windows uses ConPTY (Windows 10 1809 or later); builds bundle Microsoft's host for the selected runtime, with the inbox fallback if unavailable. Linux and macOS use native PTYs.
 
-### UI test coverage
+## Publish NativeAOT
 
-Kazeterm's GPUI-based UI is exercised headlessly via `gpui`'s `test-support`
-feature (enabled as a dev-dependency on the `kazeterm` crate):
-
-- **Component tests** live next to the components they exercise
-  (`apps/kazeterm/src/components/*_dialog.rs`, `search_bar.rs`, …) and use
-  `#[gpui::test]` with a shared helper in `apps/kazeterm/src/test_support.rs`
-  that installs a default `Config` + `SettingsStore` for each test window.
-- **Keybinding regression tests** in
-  `crates/config/tests/default_keybindings.rs` lock down the default bindings
-  shipped with `KeybindingConfig::default()`.
-- **Event-protocol tests** in
-  `crates/kazeterm-event-system/tests/json_event_protocol.rs` guard the
-  stdin/socket JSON wire format.
-- **Headless terminal tests** in `crates/terminal/view/tests/headless_terminal.rs`
-  drive an in-memory `alacritty_terminal::Term` through the ANSI parser — no
-  PTY, no child process — and assert on the resulting grid. This is the
-  foundation for behavioural testing of escape-sequence handling.
-- **Snapshot tests** in `crates/terminal/view/tests/snapshot_grid.rs` use
-  [`insta`](https://insta.rs) to snapshot rendered grids for a set of canned
-  ANSI scenarios. Run `cargo insta review --workspace` to accept intentional
-  changes; set `INSTA_UPDATE=always` when bulk-regenerating.
-- **End-to-end tests** in
-  `apps/kazeterm/src/components/main_window_e2e_tests.rs` boot a real
-  `MainWindow` against a fake terminal-session factory
-  (`terminal::test_support::fake_terminal_session`). They verify that
-  `insert_new_tab` wires through to the factory and that `MainWindow.items`
-  is updated. No child process is ever spawned.
-
-Running just the UI-level tests:
-
-```
-cargo test --package kazeterm --bin kazeterm
-cargo test --package config --test default_keybindings
-cargo test --package kazeterm-event-system --test json_event_protocol
-cargo test --package terminal --test headless_terminal
-cargo test --package terminal --test snapshot_grid
-cargo test --package terminal --test fake_session
+```powershell
+dotnet publish src/Kaze.Terminal/Kaze.Terminal.csproj -c Release -r win-x64 --self-contained true -o artifacts/terminal-win-x64
+pwsh -NoProfile -File scripts/package-terminal.ps1 -Runtime win-x64 -Tag wip
 ```
 
-End-to-end tests now boot `MainWindow` against a fake session factory (see
-`apps/kazeterm/src/components/main_window_e2e_tests.rs`). The only remaining
-layer is optional GPU visual snapshots, which are deliberately not shipped
-(documented in plan.md under "Still not shipped").
+Supported CI targets: `win-x64`, `win-arm64`, `linux-x64`, `linux-arm64`, `osx-x64` (Intel), and `osx-arm64` (Apple Silicon). CI uses only Windows hosts: native Windows targets use their matching architecture, and both Linux and macOS architectures are cross-published from Windows ARM64 using `Fallenwood.PublishAotCross` and Zig 0.17.1. CI installs Zig for Unix targets and passes `-p:UseExternalZig=true`; local cross-builds can use the bundled Zig toolchain or install Zig on `PATH` and pass the same property. No Apple SDK is needed. Native Windows targets need the C++ toolchain. For native Linux builds outside CI, install Clang and development headers for zlib, fontconfig, OpenGL, X11, and Wayland. Native macOS builds use Xcode command-line tools. The project generates minimal linker stubs for the macOS system libraries and frameworks; their symbols resolve on macOS at runtime.
 
-Generate coverage (requires `cargo-llvm-cov`):
+The standalone terminal publishes as `kazeterm` or `kazeterm.exe`. The packaging script includes native assets and emits `dists/kazeterm-<platform>-<arch>-<tag>.zip`; Linux/macOS also get a `.tar.gz`, with executable permissions preserved even when packaged on Windows. macOS additionally gets `-app.tar.gz` containing `Kazeterm.app` for Finder. The Finder icon fallback is checked in at `assets/icons/kazeterm.icns`. The flat ZIP can be used by the updater. Release archives exclude debug symbols (`.pdb`, `.dbg`, `.debug`, `.dSYM`, `.dwarf`, and `.sym`); the publish directory is left unchanged. The old Rust release assets are not compatible with this build.
 
+## Workspace and documentation
+
+The Kaze project and namespace names are canonical. The root solution contains only the standalone terminal and its dependencies; the editor, its plugins, and the Rust workspace are not copied or retained. See [architecture](docs/architecture.md), [Kitty graphics](docs/kitty-graphics.md), and [the repository map](codemap.md).
+
+The headless `Kaze.Terminal.VT` package can be packed independently:
+
+```powershell
+dotnet pack src/Kaze.Terminal.VT/Kaze.Terminal.VT.csproj -c Release
 ```
-cargo llvm-cov --workspace --all-features --lcov --output-path coverage/lcov.info
-```
 
-This produces `coverage/lcov.info`.
+See [the VT package README](src/Kaze.Terminal.VT/README.md) for its API and the [terminal benchmark instructions](benchmarks/README.md).
 
 ## License
 
-- Some code is derived from Zed; this code inherits Zed's GPL-v3 license.
-
-- The bundled Cascadia Code fonts follow the SIL Open Font License.
-
-- The bundled lucide icons follows original MIT license.
+- Kazeterm is distributed under the BSD 3-Clause License; see [LICENSE](LICENSE).
+- The copied Lucide icons use the ISC license in `src/Kaze.UI.Framework/Icons/LICENSE`.
+- The bundled Cascadia Code NF font follows the SIL Open Font License in `assets/fonts/LICENSE`; publications include it as `LICENSE-CascadiaCodeNF`.

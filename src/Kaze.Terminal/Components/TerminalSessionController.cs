@@ -1,0 +1,112 @@
+namespace Kaze.Terminal;
+
+using Kaze.Terminal.UI;
+using Kaze.Terminal.VT;
+
+internal sealed class TerminalSessionController(Application app) : TerminalApplicationPart(app)
+{
+    internal void NewTab(string? profile = null)
+    {
+        var selected = this.Profile(profile);
+        var shell = this.app.options.Shell ?? selected?.Shell;
+        var args = this.app.options.Shell is null ? selected?.Arguments.ToArray() : null;
+        var tab = this.app.layout.Add(this.app.options.Directory ?? selected?.WorkingDirectory ?? this.app.config.WorkingDirectory, shell, args, selected?.Name, environment: this.ProfileEnvironment(selected));
+        if (tab.Active?.Session is { } session) this.Configure(session.Buffer);
+        this.State.settingsVisible = false;
+        this.app.Invalidate();
+    }
+
+    internal void Split(bool vertical)
+    {
+        if (this.app.layout.Active is not { } tab) return;
+        var profile = this.Profile();
+        var directory = tab.Active?.Session?.WorkingDirectory ?? this.app.options.Directory ?? profile?.WorkingDirectory ?? this.app.config.WorkingDirectory;
+        var pane = this.app.layout.Split(tab, vertical, directory, profile?.Shell, profile?.Arguments.ToArray(), this.ProfileEnvironment(profile));
+        if (pane.Session is { } session) this.Configure(session.Buffer);
+    }
+
+    internal void CloseTab(TerminalTab tab)
+    {
+        if (tab.Pinned || !this.app.layout.Tabs.Contains(tab)) return;
+        if (this.app.layout.Tabs.Count == 1 && this.app.config.CloseOnLastTab)
+        {
+            this.app.Close();
+            return;
+        }
+        this.app.layout.CloseTab(tab);
+        if (this.app.layout.Tabs.Count == 0) this.NewTab();
+    }
+
+    internal void ClosePane(TerminalTab tab, TerminalPane pane)
+    {
+        if (ReferenceEquals(tab.Root, pane)) this.CloseTab(tab);
+        else this.app.layout.ClosePane(tab, pane);
+    }
+
+    internal void ApplyConfiguration()
+    {
+        this.State.SyncFonts();
+        foreach (var tab in this.app.layout.Tabs)
+        foreach (var pane in tab.Panes())
+        {
+            if (pane.Session is { } session) this.Configure(session.Buffer);
+            if (this.State.views.TryGetValue(pane, out var view))
+            {
+                view.SetFontFamily(this.app.config.FontFamily);
+                view.SetFontSize(this.app.config.FontSize);
+                view.CursorShape = this.app.config.Cursor;
+            }
+        }
+        if (this.State.editProfile is { } editing && !this.app.config.Profiles.Contains(editing))
+            this.State.editProfile = this.app.config.Profiles.FirstOrDefault(profile => profile.Name == editing.Name);
+    }
+
+    internal void Configure(TerminalBuffer buffer)
+    {
+        buffer.SetScrollbackMode(this.app.config.ScrollbackMode);
+        buffer.SetScrollbackLimit(this.app.config.Scrollback);
+    }
+
+    internal TerminalProfile? Profile(string? name = null) => this.app.config.Profile(name) ??
+        (name is null ? null : this.app.services.SshProfiles.FirstOrDefault(profile => string.Equals(profile.Name, name, StringComparison.OrdinalIgnoreCase)));
+
+    internal Dictionary<string, string> ProfileEnvironment(TerminalProfile? profile)
+    {
+        var environment = new Dictionary<string, string>(this.app.config.Environment, StringComparer.Ordinal);
+        if (profile is not null) foreach (var value in profile.Environment) environment[value.Key] = value.Value;
+        return environment;
+    }
+
+    internal TerminalView View(TerminalPane pane)
+    {
+        if (!this.State.views.TryGetValue(pane, out var value))
+        {
+            value = new TerminalView(this.app.config.FontSize, this.app.config.FontFamily);
+            this.State.views[pane] = value;
+        }
+        value.SetFontFamily(this.app.config.FontFamily);
+        value.SetFontSize(this.app.config.FontSize);
+        value.CursorShape = this.app.config.Cursor;
+        return value;
+    }
+
+    internal TerminalSearch Search(TerminalPane pane)
+    {
+        if (!this.State.searches.TryGetValue(pane, out var value)) this.State.searches[pane] = value = new TerminalSearch();
+        return value;
+    }
+
+    internal void Copy(TerminalPane? pane = null)
+    {
+        pane ??= this.app.layout.Active?.Active;
+        if (pane?.Session is not { } session || this.app.keyboard is null) return;
+        var selection = this.View(pane).SelectedText(session.Buffer);
+        if (selection.Length > 0) TerminalClipboard.Write(this.app.keyboard, selection);
+    }
+
+    internal void Paste(TerminalPane? pane = null)
+    {
+        pane ??= this.app.layout.Active?.Active;
+        pane?.Session?.Paste(this.app.ClipboardText);
+    }
+}

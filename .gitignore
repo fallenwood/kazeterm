@@ -1,12 +1,13 @@
-target
-.vs
-dists
-coverage
-*-debug.log
-target_codex*
-.claude
-wiki
-
-# insta pending snapshots (local-only; reviewed via `cargo insta review`)
-*.snap.new
-.insta.pending-snap*
+bin/
+obj/
+artifacts/
+BenchmarkDotNet.Artifacts/
+TestResults/
+.vs/
+*.user
+*.suo
+dists/
+coverage/
+*.log
+.claude/
+/wiki/

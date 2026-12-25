@@ -1,24 +1,14 @@
 {
-    "configurations": [
-        {
-            "type": "cppvsdbg",
-            "request": "launch",
-            "name": "Launch (Windows)",
-            "program": "${workspaceRoot}/target/debug/kazeterm",
-            "args": [],
-            "env": [],
-            "cwd": "${workspaceRoot}",
-            "preLaunchTask": "rust: cargo build",
-        },
-        {
-            "type": "lldb-dap",
-            "request": "launch",
-            "name": "Launch (Linux)",
-            "program": "${workspaceRoot}/target/debug/kazeterm",
-            "args": [],
-            "env": [],
-            "cwd": "${workspaceRoot}",
-            "preLaunchTask": "rust: cargo build"
-        }
-    ]
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "Kazeterm",
+      "type": "coreclr",
+      "request": "launch",
+      "program": "${workspaceFolder}/src/Kaze.Terminal/bin/Debug/net11.0/kazeterm.dll",
+      "args": [],
+      "cwd": "${workspaceFolder}",
+      "preLaunchTask": "dotnet: build"
+    }
+  ]
 }

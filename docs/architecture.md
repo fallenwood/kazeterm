@@ -1,124 +1,61 @@
 # Workspace architecture
 
-Kazeterm separates the desktop composition root from reusable libraries and
-headless terminal backends. Package names remain stable even where directories
-have moved, so existing `cargo ... -p <package>` commands still work.
+Kazeterm is a C# / .NET 11 standalone terminal. The Kaze project and namespace names are canonical; the executable assembly is `kazeterm`. The root solution contains only the terminal and its dependencies. It does not include an editor or a Rust workspace.
 
-## Directory and package map
+## Project map
 
-| Directory | Cargo package | Responsibility |
-| --- | --- | --- |
-| `apps/kazeterm` | `kazeterm` | Desktop executable, windows, UI composition, services, and platform integration |
-| `crates/config` | `config` | Configuration schema, loading, validation, migrations, profiles, and palettes |
-| `crates/themeing` | `themeing` | GPUI theme and zoom globals |
-| `crates/kazeterm-event-system` | `kazeterm-event-system` | JSON event ingress and GPUI main-thread dispatch |
-| `crates/kazeterm-ui-tree` | `kazeterm-ui-tree` | Serializable UI state, actions, reducer, and diffs |
-| `crates/terminal/core` | `terminal-kernel` | Backend port, session resources/options, PTY process information, and protocols |
-| `crates/terminal/view` | `terminal` | GPUI terminal model, interaction, image decoding/storage, and painting |
-| `crates/terminal/backends/alacritty` | `terminal-kernel-alacritty` | Cross-platform Alacritty session factory |
-| `crates/terminal/backends/vte` | `terminal-kernel-vte` | Linux-only VTE emulator and session factory |
-
-`assets/` remains at repository root. The app's embedded fonts, icons, Windows
-resources, and macOS bundle metadata retain their existing paths relative to the
-app manifest (`../../assets`). Build outputs remain in root `target/`.
+| Project | Responsibility |
+| --- | --- |
+| `src/Kaze.Terminal` | Native executable, application lifecycle, window manager, controllers, and services |
+| `src/Kaze.Terminal.VT` | Headless VT parser, styled buffer, scrollback, shell sessions, PTYs, configuration, protocols, and remote control |
+| `src/Kaze.Terminal.UI` | Skia terminal viewport, selection, theme palettes, chrome, fonts, and scroll controls |
+| `src/Kaze.UI.Framework` | Signals, effects, memos, retained components, layout, and embedded Lucide icons |
+| `src/Kaze.Workbench.UI` | Generic shell and split-pane components; no application dependency |
+| `src/Kaze.Graphics` | Direct3D 12 and wgpu native surface rendering |
+| `src/Kaze.Platform` | Platform integration, native window chrome, input methods, and display scale |
+| `tests/Kaze.Terminal.Tests` | VT, terminal UI, configuration, native shell, and publish tests |
+| `tests/Kaze.UI.Framework.Tests` | Reactivity and layout tests |
+| `benchmarks/Kaze.Terminal.Benchmarks` | Ring and page scrollback performance benchmarks |
 
 ## Dependency direction
 
 ```text
-kazeterm (composition root)
-  ├── config
-  ├── themeing ──> config
-  ├── kazeterm-event-system
-  ├── kazeterm-ui-tree
-  ├── terminal (GPUI view) ──> config, themeing, terminal-kernel
-  ├── terminal-kernel-alacritty ──> terminal-kernel
-  └── terminal-kernel-vte [Linux] ──> terminal-kernel
+Kaze.Terminal (kazeterm executable)
+  ├── Kaze.Graphics
+  ├── Kaze.Platform
+  ├── Kaze.Terminal.UI ──> Kaze.Terminal.VT, Kaze.UI.Framework, Kaze.Workbench.UI
+  ├── Kaze.UI.Framework
+  └── Kaze.Workbench.UI ──> Kaze.UI.Framework
 ```
 
-- Core and backends must not depend on the terminal view, application config,
-  theme bridge, or GPUI. They can compile and run protocol/emulator tests without
-  compiling the desktop framework.
-- `terminal-kernel` still uses Alacritty's grid, event, PTY, and ANSI types as the
-  shared terminal vocabulary, and contains its existing `AlacrittyBackend`
-  adapter. This refactor does not replace those types with a new emulator model.
-- The GPUI view owns interaction and presentation state, not session creation.
-- Only the executable selects backends and translates persisted configuration.
-- `config` still uses GPUI color types, and the event-system crate still integrates
-  with GPUI dispatch. They are not claimed to be headless domain-only crates.
-- Declare internal paths once in root `[workspace.dependencies]`; member
-  manifests use `workspace = true` instead of relative dependency paths.
+`Kaze.Terminal.VT` references no project and must remain independent of GUI packages. It uses Tomlyn for Kazeterm TOML and Microsoft's ConPTY package for Windows native assets. It is NativeAOT-compatible and can be packed independently. `Kaze.Terminal.UI` is a separate project so non-Skia hosts can use the VT package directly. The application translates settings to terminal sessions and viewport state.
 
-## Session creation and ownership
+`Directory.Packages.props` manages NuGet package versions centrally. `Directory.Build.targets` propagates the runtime identifier to transitive project references so ConPTY uses the selected Windows architecture, and removes stale native assets for other runtimes when republishing. The `kazeterm` assembly name is set on the executable; project and namespace names remain `Kaze.Terminal` for copied source and tests.
 
-1. The application resolves a shell/profile and translates `config::Config` into
-   `terminal_kernel::SessionOptions`: initial size, bounded scrollback, cursor
-   style, OSC 52 policy, and environment overrides.
-2. A selected backend creates the PTY, emulator, output observers, and event loop.
-   It returns `(TerminalSession, SessionEvents)` without constructing GPUI state.
-3. `TerminalSession` owns the backend and input/resize ports, process metadata,
-   shared keyboard/CNL atomics, graphics/CWD receivers, prompt file, and program
-   status tracker.
-4. The app converts that resource bundle with `terminal::Terminal::from(session)`
-   and creates a `TerminalView`. Conversion moves the existing resources; it
-   never opens a second PTY or restarts a process.
-5. Existing event batching, subscriptions, cross-window terminal transfers,
-   UI-tree reconciliation, and workspace persistence remain unchanged.
+## Terminal and window lifecycle
 
-Both factories use core's `ShellLaunch` to prepare PTY options without opening
-another PTY or creating a file. It centralizes terminal environment defaults,
-CWD-reporting paths, OSC 7/133 prompt hooks, and default PowerShell arguments.
-VTE supplies its own `VTE_VERSION=7600` default. User environment settings override
-terminal/backend defaults; integration variables and supported shells' prompt
-hooks are installed afterwards. Bash/sh continue to append the inherited
-`PROMPT_COMMAND`, zsh receives the hook alone, and explicit PowerShell arguments
-are never replaced. Emulator and event-loop setup remain backend-specific.
+1. `Program.cs` parses launch options and registers Silk.NET GLFW windowing and input.
+2. `Application` resolves the rendering backend, loads shared TOML, creates the window and controllers, and initializes the terminal layout.
+3. `TerminalSessionController` starts or restores shell sessions. `TerminalLayout` owns tabs and recursive split panes; a cross-window tab transfer detaches and attaches the existing session rather than restarting it.
+4. `TerminalSession` provides input, resize, output, and exit events. Windows uses `WindowsPseudoTerminal` and ConPTY; Unix uses `UnixPseudoTerminal` and a native PTY.
+5. `TerminalBuffer` consumes incremental UTF-8/ANSI/VT input and owns styled cells, scrollback, alternate screen, graphics, and protocols. `TerminalView` renders the cell grid through SkiaSharp.
+6. `TerminalUiController` composes the declarative shell and owns settings, search, menu, overlay, and status components. The window manager shares configuration reloads and manages independent windows.
 
-The core owns OSC 7/7501 observation, keyboard/DSR negotiation, and raw graphics
-interception. The view retains Kitty command decoding, GPU image storage,
-placements, and painting. Existing protocol/PTY exports under `terminal` remain
-available as re-exports for application code and tests. See
-[Kitty graphics status](kitty-graphics.md) for the static transfer pipeline,
-resource limits, reference implementation, and remaining compatibility gaps.
-Graphics commands, clear/reset markers, and deferred Unix-filter replies share
-an async `RawGraphicsEvent` FIFO. Terminal-owned decoder/consumer tasks start
-when the view is constructed (not first painted) and preserve graphics-query/DA
-reply order without blocking the PTY thread or adding GUI dependencies to core.
-Static placement geometry retains crop/native/automatic sizing independently of
-cell coverage, recomputes coverage on cell-size changes, and resolves two image
-bounds for texture sampling without allocating cropped copies. Visible images
-sort by z-index/internal creation identity and paint in three layers separated
-by non-default cell backgrounds and text, clipped to the terminal cell grid.
-Image storage and placements use internal identities independently of client
-IDs: anonymous images retain client ID zero, numbered uploads obtain free
-nonzero IDs, and replies/selectors resolve only the client namespace. Anonymous
-data is collected when its last placement is removed or before another upload
-if unplaced; all images still share the same storage quota and LRU.
+The application reads `%APPDATA%\kazeterm\kazeterm.toml` on Windows and `~/.config/kazeterm/kazeterm.toml` on Linux/macOS. Recursive TOML imports have higher priority than the base file; later imports win. `TerminalConfigurationWatcher` observes the primary file and imports, including missing files created later and atomic replacements. Explicit saves preserve unrelated keys and comments. The canonical standalone settings table is `[kaze]`; `[silky]` is read as a legacy alias, and explicit saves migrate known fields while preserving unknown keys. The former Rust workspace JSON is not migrated; standalone workspace persistence uses the Kaze application-data directory, with a read fallback to the legacy Silky directory.
 
-## Platform boundaries
+## Graphics and platform boundaries
 
-Alacritty remains the default backend on Windows, macOS, and Linux. VTE is
-selectable and compiled only on Linux. Both its source and manifest dependencies
-are target-gated, so other platforms build an empty VTE crate during workspace
-checks. The old `terminal-kernel-unix-bundle` is no longer needed.
+Windows defaults to Direct3D 12; `--backend wgpu` is available there. Linux and macOS use wgpu. Skia draws in CPU memory and the selected backend presents it. The native platform layer supports window chrome, DPI and scaling, and input methods. Windows bundles the ConPTY host for the selected architecture. Unix pseudo-terminals and named shared-memory transfers are implemented; Linux/macOS shared-memory paths are not verified here.
 
-Root `cargo build` and `cargo run` target the desktop app and its dependencies;
-`cargo build --workspace` and `cargo test --workspace` cover all packages on every
-supported platform without excluding VTE manually.
+The terminal frame scheduler caps visible rendering at 30 FPS, coalesces output, and waits for native events while idle. The blinking cursor redraws only when it changes, at 2 FPS; minimized windows do not render. Animations and input repeat timing have their own scheduling.
 
-## Validation and enforcement
+## Validation
 
-```sh
+```powershell
 pwsh -NoProfile -File scripts/check-workspace.ps1
 pwsh -NoProfile -File scripts/test-workspace.ps1
-cargo test -p terminal-kernel -p terminal-kernel-alacritty -p terminal-kernel-vte
-cargo fmt --all -- --check
-cargo check --workspace --locked
-cargo test --workspace --locked
-cargo build --workspace --locked
+dotnet test Kazeterm.slnx
+dotnet build Kazeterm.slnx -c Release
 ```
 
-The PowerShell 7 boundary checker reads Cargo metadata, including target-specific
-and test edges, rejects forbidden workspace dependencies and GUI dependencies in
-headless packages, and requires centralized internal paths. Its regression tests
-need no external PowerShell modules. Both checks run in PR and release CI. New
-crates must declare their allowed dependency boundary in the checker.
+The PowerShell checker reads solution and project XML; it enforces known projects, allowed project edges, centralized package versions, and VT's GUI independence without restoring packages. Its tests are dependency-free. CI runs the checker, test projects, and NativeAOT publication for all supported targets. See [Kitty graphics](kitty-graphics.md) for protocol implementation and test commands.

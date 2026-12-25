@@ -1,157 +1,97 @@
 #requires -Version 7.0
-<#
-.SYNOPSIS
-Checks workspace dependency boundaries using Cargo metadata and PowerShell only.
-#>
+<# Checks the .NET standalone terminal dependency graph without restoring packages. #>
 [CmdletBinding()]
-param()
+param([string]$Root = (Split-Path -Parent $PSScriptRoot))
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
+$script:ProjectPaths = [ordered]@{
+  'Kaze.Terminal.VT' = 'src/Kaze.Terminal.VT/Kaze.Terminal.VT.csproj'
+  'Kaze.UI.Framework' = 'src/Kaze.UI.Framework/Kaze.UI.Framework.csproj'
+  'Kaze.Workbench.UI' = 'src/Kaze.Workbench.UI/Kaze.Workbench.UI.csproj'
+  'Kaze.Terminal.UI' = 'src/Kaze.Terminal.UI/Kaze.Terminal.UI.csproj'
+  'Kaze.Graphics' = 'src/Kaze.Graphics/Kaze.Graphics.csproj'
+  'Kaze.Platform' = 'src/Kaze.Platform/Kaze.Platform.csproj'
+  'Kaze.Terminal' = 'src/Kaze.Terminal/Kaze.Terminal.csproj'
+  'Kaze.Terminal.Tests' = 'tests/Kaze.Terminal.Tests/Kaze.Terminal.Tests.csproj'
+  'Kaze.UI.Framework.Tests' = 'tests/Kaze.UI.Framework.Tests/Kaze.UI.Framework.Tests.csproj'
+  'Kaze.Terminal.Benchmarks' = 'benchmarks/Kaze.Terminal.Benchmarks/Kaze.Terminal.Benchmarks.csproj'
+}
 $script:AllowedDependencies = [ordered]@{
-  'config' = @()
-  'kazeterm-ui-tree' = @()
-  'kazeterm-event-system' = @()
-  'themeing' = @('config')
-  'terminal-kernel' = @()
-  'terminal-kernel-alacritty' = @('terminal-kernel')
-  'terminal-kernel-vte' = @('terminal-kernel')
-  'terminal' = @('config', 'themeing', 'terminal-kernel')
-  'kazeterm' = @(
-    'config', 'themeing', 'kazeterm-ui-tree', 'kazeterm-event-system',
-    'terminal', 'terminal-kernel', 'terminal-kernel-alacritty', 'terminal-kernel-vte'
-  )
-}
-$script:HeadlessPackages = @(
-  'terminal-kernel', 'terminal-kernel-alacritty', 'terminal-kernel-vte', 'kazeterm-ui-tree'
-)
-
-function Find-DependencyPath {
-  param([Parameter(Mandatory)][string]$Manifest)
-
-  # Cargo validates TOML. This lexer only locates explicit dependency path keys,
-  # skipping comments/string values and distinguishing tables from value arrays.
-  $pattern = @'
-(?xs)
-  (?<Comment> \#[^\r\n]* )
-| (?<String> """(?:\\.|(?!""")[^\\])*""" | '''.*?''' | "(?:\\.|[^"\\\r\n])*" | '[^'\r\n]*' )
-| (?<Newline> \r?\n )
-| (?<Key> [A-Za-z0-9_-]+ )
-| (?<Symbol> [\[\]{}=.] )
-'@
-  $tokens = [regex]::Matches($Manifest, $pattern)
-  $inDependencies = $false
-  $perDependency = $false
-  $lineStart = $true
-  $braces = 0
-  $arrays = 0
-  $previous = ''
-
-  for ($i = 0; $i -lt $tokens.Count; $i++) {
-    $token = $tokens[$i]
-    $value = $token.Value
-    if ($token.Groups['Comment'].Success) { continue }
-    if ($token.Groups['Newline'].Success) {
-      $lineStart = $true
-      continue
-    }
-    if ($lineStart -and $value -eq '[' -and $braces -eq 0 -and $arrays -eq 0) {
-      $keys = [System.Collections.Generic.List[string]]::new()
-      for ($i++; $i -lt $tokens.Count; $i++) {
-        $part = $tokens[$i]
-        if ($part.Value -eq ']' -or $part.Groups['Newline'].Success) { break }
-        if ($part.Groups['Key'].Success -or $part.Groups['String'].Success) {
-          $keys.Add($part.Value.Trim([char[]]@('"', "'")))
-        }
-      }
-      if ($i + 1 -lt $tokens.Count -and $tokens[$i + 1].Value -eq ']') { $i++ }
-      $offset = if ($keys.Count -ge 3 -and $keys[0] -ceq 'target') { 2 } else { 0 }
-      $inDependencies = $keys.Count -gt $offset -and
-        @('dependencies', 'dev-dependencies', 'build-dependencies') -ccontains $keys[$offset]
-      $perDependency = $inDependencies -and $keys.Count -gt ($offset + 1)
-      $lineStart = $false
-      $previous = ']'
-      continue
-    }
-
-    $key = $value.Trim([char[]]@('"', "'"))
-    if ($inDependencies -and $key -ceq 'path' -and
-        ($perDependency -or $braces -gt 0 -or $previous -eq '.')) {
-      $next = $i + 1
-      while ($next -lt $tokens.Count -and $tokens[$next].Groups['Comment'].Success) { $next++ }
-      if ($next -lt $tokens.Count -and $tokens[$next].Value -eq '=') {
-        # Return line numbers, not parsed path values (which Cargo already resolves).
-        1 + ([regex]::Matches($Manifest.Substring(0, $token.Index), '\n')).Count
-      }
-    }
-    switch ($value) {
-      '{' { $braces++ }
-      '}' { $braces-- }
-      '[' { $arrays++ }
-      ']' { $arrays-- }
-    }
-    $lineStart = $false
-    $previous = $value
-  }
+  'Kaze.Terminal.VT' = @()
+  'Kaze.UI.Framework' = @()
+  'Kaze.Workbench.UI' = @('Kaze.UI.Framework')
+  'Kaze.Terminal.UI' = @('Kaze.Terminal.VT', 'Kaze.UI.Framework', 'Kaze.Workbench.UI')
+  'Kaze.Graphics' = @()
+  'Kaze.Platform' = @()
+  'Kaze.Terminal' = @('Kaze.Graphics', 'Kaze.Platform', 'Kaze.Terminal.UI', 'Kaze.UI.Framework', 'Kaze.Workbench.UI')
+  'Kaze.Terminal.Tests' = @('Kaze.Terminal.VT', 'Kaze.Terminal.UI', 'Kaze.Terminal', 'Kaze.UI.Framework')
+  'Kaze.UI.Framework.Tests' = @('Kaze.UI.Framework')
+  'Kaze.Terminal.Benchmarks' = @('Kaze.Terminal.VT')
 }
 
-function Test-WorkspaceBoundaries {
-  param([Parameter(Mandatory)][AllowEmptyCollection()][object[]]$Packages)
+function Get-WorkspaceViolations {
+  param([Parameter(Mandatory)][string]$Root)
 
   $violations = [System.Collections.Generic.List[string]]::new()
-  $names = @($Packages | ForEach-Object { $_.name })
-  foreach ($required in $script:AllowedDependencies.Keys) {
-    if ($names -cnotcontains $required) {
-      $violations.Add("${required}: missing from workspace members")
+  $solution = Join-Path $Root 'Kazeterm.slnx'
+  $central = Join-Path $Root 'Directory.Packages.props'
+  $global = Join-Path $Root 'global.json'
+  if (-not (Test-Path -LiteralPath $solution)) { $violations.Add('Missing Kazeterm.slnx'); return $violations.ToArray() }
+  if (-not (Test-Path -LiteralPath $central)) { $violations.Add('Missing Directory.Packages.props'); return $violations.ToArray() }
+  if (-not (Test-Path -LiteralPath $global)) { $violations.Add('Missing global.json'); return $violations.ToArray() }
+  [xml]$solutionXml = Get-Content -LiteralPath $solution -Raw
+  [xml]$centralXml = Get-Content -LiteralPath $central -Raw
+  $sdk = Get-Content -LiteralPath $global -Raw | ConvertFrom-Json
+  if ($sdk.sdk.version -notlike '11.*') { $violations.Add('global.json must pin .NET 11') }
+  if (@($centralXml.SelectNodes('//PropertyGroup/ManagePackageVersionsCentrally') | ForEach-Object { $_.InnerText }) -notcontains 'true') { $violations.Add('Directory.Packages.props must enable central package versions') }
+  $versions = @($centralXml.Project.ItemGroup.PackageVersion | ForEach-Object { $_.Include })
+  $members = @($solutionXml.SelectNodes('//Project') | ForEach-Object { $_.Path.Replace('\', '/') })
+  foreach ($entry in $script:ProjectPaths.GetEnumerator()) {
+    $name = $entry.Key
+    $path = $entry.Value
+    if ($members -cnotcontains $path) { $violations.Add("${name}: missing from Kazeterm.slnx") }
+    $manifest = Join-Path $Root $path
+    if (-not (Test-Path -LiteralPath $manifest)) { $violations.Add("${name}: missing project $path"); continue }
+    [xml]$project = Get-Content -LiteralPath $manifest -Raw
+    if ($project.Project.Sdk -ne 'Microsoft.NET.Sdk') { $violations.Add("${name}: expected Microsoft.NET.Sdk") }
+    if (@($project.SelectNodes('//PropertyGroup/TargetFramework') | ForEach-Object { $_.InnerText }) -notcontains 'net11.0') { $violations.Add("${name}: expected TargetFramework net11.0") }
+    foreach ($reference in $project.SelectNodes('//ProjectReference')) {
+      $include = $reference.Include.Replace('\', '/')
+      $referencePath = [IO.Path]::GetFullPath((Join-Path (Split-Path -Parent $manifest) $include))
+      $referenceName = [IO.Path]::GetFileNameWithoutExtension($referencePath)
+      if (-not (Test-Path -LiteralPath $referencePath)) { $violations.Add("${name}: missing project reference $include") }
+      if ($script:AllowedDependencies[$name] -cnotcontains $referenceName) { $violations.Add("${name}: forbidden project dependency $referenceName") }
+    }
+    foreach ($package in $project.SelectNodes('//PackageReference')) {
+      $packageName = $package.Include
+      if ($package.HasAttribute('Version')) { $violations.Add("${name}: declare $packageName version in Directory.Packages.props") }
+      if ($versions -cnotcontains $packageName) { $violations.Add("${name}: $packageName is missing from Directory.Packages.props") }
+      if ($name -eq 'Kaze.Terminal.VT' -and ($packageName -match '^SkiaSharp' -or $packageName -match '^Silk\.NET\.' -or $packageName -match '^Kaze\.')) { $violations.Add("${name}: terminal kernel must remain independent of GUI packages ($packageName)") }
     }
   }
-  foreach ($package in $Packages) {
-    $name = $package.name
-    if (-not $script:AllowedDependencies.Contains($name)) {
-      $violations.Add("${name}: declare its dependency boundary in scripts/check-workspace.ps1")
-      continue
-    }
-    foreach ($dependency in $package.dependencies) {
-      $dependencyName = $dependency.name
-      if ($names -ccontains $dependencyName -and
-          $script:AllowedDependencies[$name] -cnotcontains $dependencyName) {
-        $violations.Add("$name must not depend on $dependencyName")
+  foreach ($member in $members) {
+    if ($script:ProjectPaths.Values -cnotcontains $member) { $violations.Add("${member}: undeclared solution member") }
+  }
+  foreach ($folder in @('src', 'tests', 'benchmarks')) {
+    $directory = Join-Path $Root $folder
+    if (Test-Path -LiteralPath $directory) {
+      Get-ChildItem -LiteralPath $directory -Filter '*.csproj' -Recurse -File | ForEach-Object {
+        $relative = [IO.Path]::GetRelativePath($Root, $_.FullName).Replace('\', '/')
+        if ($relative -match '(^|/)(bin|obj)/') { return }
+        if ($script:ProjectPaths.Values -cnotcontains $relative) { $violations.Add("${relative}: undeclared project") }
       }
-      if ($script:HeadlessPackages -ccontains $name -and
-          $dependencyName.StartsWith('gpui', [StringComparison]::Ordinal)) {
-        $violations.Add("$name must remain independent of GPUI ($dependencyName)")
-      }
-    }
-    $manifest = Get-Content -LiteralPath $package.manifest_path -Raw
-    foreach ($line in @(Find-DependencyPath -Manifest $manifest)) {
-      $violations.Add("${name}: declare dependency paths in workspace.dependencies (line $line)")
     }
   }
   $violations.ToArray()
 }
 
-function Invoke-WorkspaceCheck {
-  $root = Split-Path -Parent $PSScriptRoot
-  Push-Location -LiteralPath $root
-  try {
-    $json = & cargo metadata --no-deps --locked --format-version 1 | Out-String
-    if ($LASTEXITCODE -ne 0) { throw "cargo metadata failed (exit $LASTEXITCODE)" }
-  } finally {
-    Pop-Location
-  }
-  $metadata = ConvertFrom-Json -InputObject $json -AsHashtable
-  $violations = @(Test-WorkspaceBoundaries -Packages $metadata.packages)
-  if ($violations.Count -gt 0) {
-    throw ("Workspace boundary violations:`n- " + ($violations -join "`n- "))
-  }
-  Write-Host 'Workspace dependency boundaries are valid.'
-}
-
-# Dot-sourcing exposes the same checker to dependency-free regression tests.
 if ($MyInvocation.InvocationName -ne '.') {
   try {
-    Invoke-WorkspaceCheck
+    $violations = @(Get-WorkspaceViolations -Root $Root)
+    if ($violations.Count -gt 0) { throw ("Workspace boundary violations:`n- " + ($violations -join "`n- ")) }
+    Write-Host 'Workspace dependency boundaries are valid.'
   } catch {
     [Console]::Error.WriteLine($_.Exception.Message)
     exit 1

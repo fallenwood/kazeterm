@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="coverlet.collector" />
+    <PackageReference Include="Microsoft.NET.Test.Sdk" />
+    <PackageReference Include="SkiaSharp.NativeAssets.Linux.NoDependencies" />
+    <PackageReference Include="xunit" />
+    <PackageReference Include="xunit.runner.visualstudio" />
+    <ProjectReference Include="..\..\src\Kaze.Terminal.VT\Kaze.Terminal.VT.csproj" />
+    <ProjectReference Include="..\..\src\Kaze.Terminal.UI\Kaze.Terminal.UI.csproj" />
+    <ProjectReference Include="..\..\src\Kaze.Terminal\Kaze.Terminal.csproj" />
+    <ProjectReference Include="..\..\src\Kaze.UI.Framework\Kaze.UI.Framework.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <Using Include="Xunit" />
+    <AssemblyMetadata Include="KazeRepositoryRoot" Value="$(MSBuildThisFileDirectory)..\.." />
+  </ItemGroup>
+</Project>

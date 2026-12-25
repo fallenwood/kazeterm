@@ -4,62 +4,38 @@ on:
   pull_request:
     branches: [ master ]
 
+permissions:
+  contents: read
+
 jobs:
   build-debug:
-    name: Build ${{ matrix.target }} on ${{ matrix.os }}
+    name: Build ${{ matrix.runtime }} on ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
     strategy:
       matrix:
         include:
-          - os: ubuntu-latest
-            arch: X64
-            target: x86_64-unknown-linux-gnu
-          - os: ubuntu-24.04-arm
-            arch: ARM64
-            target: aarch64-unknown-linux-gnu
+          - os: windows-latest
+            runtime: win-x64
           - os: windows-11-arm
-            arch: ARM64
-            target: aarch64-pc-windows-msvc
+            runtime: win-arm64
           - os: windows-11-arm
-            arch: X64
-            target: x86_64-pc-windows-msvc
-          - os: macos-latest
-            arch: ARM64
-            target: aarch64-apple-darwin
-    permissions:
-      contents: write
+            runtime: linux-x64
+          - os: windows-11-arm
+            runtime: linux-arm64
+          - os: windows-11-arm
+            runtime: osx-x64
+          - os: windows-11-arm
+            runtime: osx-arm64
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
           persist-credentials: false
 
-      - name: Set rust vesrion
-        run: rustup override set 1.97.0
-
-      - name: Add Rust target
-        run: rustup target add ${{ matrix.target }}
-
-      - name: Cache
-        uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+      - uses: actions/setup-dotnet@v5
         with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            target
-          key: ${{ runner.os }}-${{ matrix.target }}-cargo-${{ hashFiles('**/Cargo.lock') }}
+          dotnet-version: 11.0.x
 
-      - name: Setup
-        if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update -y && sudo apt install -y \
-            clang \
-            llvm \
-            libfontconfig-dev \
-            libxcb1-dev \
-            libxkbcommon-dev \
-            libxkbcommon-x11-dev
-
-      - name: Test workspace boundary checker
+      - name: Test workspace and packaging scripts
         shell: pwsh
         run: ./scripts/test-workspace.ps1
 
@@ -67,26 +43,62 @@ jobs:
         shell: pwsh
         run: ./scripts/check-workspace.ps1
 
+      - name: Restore
+        run: dotnet restore Kazeterm.slnx
+
       - name: Build
-        run: cargo build --target ${{ matrix.target }} --workspace
+        run: dotnet build Kazeterm.slnx --no-restore -c Debug
 
-      - name: Install cargo-llvm-cov
-        if: runner.os != 'Windows'
-        run: cargo install cargo-llvm-cov --locked
+      - name: Test
+        id: test
+        run: dotnet test Kazeterm.slnx --no-build -c Debug --logger "console;verbosity=normal" --logger "trx;LogFilePrefix=tests" --results-directory TestResults --blame-crash --blame-crash-dump-type mini
 
-      - name: Run tests
-        if: runner.os == 'Windows' && matrix.arch == 'X64'
-        run: cargo test --target ${{ matrix.target }} --workspace --all-features
+      - name: Coverage
+        id: coverage
+        if: matrix.runtime == 'win-x64'
+        run: dotnet test Kazeterm.slnx --no-build -c Debug --logger "console;verbosity=normal" --logger "trx;LogFilePrefix=coverage" --blame-crash --blame-crash-dump-type mini --collect:"XPlat Code Coverage" --results-directory coverage -- DataCollectionRunSettings.DataCollectors.DataCollector.Configuration.Format=cobertura
 
-      - name: Run coverage (tests included)
-        if: runner.os != 'Windows'
-        run: |
-          mkdir -p ./coverage
-          cargo llvm-cov --target ${{ matrix.target }} --workspace --all-features --lcov --output-path coverage/lcov.info
+      - name: Upload test diagnostics
+        if: failure() && (steps.test.outcome == 'failure' || steps.coverage.outcome == 'failure')
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: test-diagnostics-${{ matrix.runtime }}
+          path: |
+            TestResults/**
+            coverage/**/Sequence*.xml
+            coverage/**/*.trx
+            coverage/**/*.dmp
+          if-no-files-found: ignore
+          retention-days: 7
 
       - name: Upload coverage artifact
+        if: matrix.runtime == 'win-x64'
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
-        if: runner.os == 'Linux' && runner.arch == 'X64'
         with:
-          name: coverage-lcov
-          path: coverage/lcov.info
+          name: coverage-cobertura
+          path: coverage/**/coverage.cobertura.xml
+
+      - name: Install Zig for Unix cross-builds
+        if: startsWith(matrix.runtime, 'linux-') || startsWith(matrix.runtime, 'osx-')
+        uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2.2.1
+        with:
+          version: 0.17.1
+
+      - name: Verify Zig
+        if: startsWith(matrix.runtime, 'linux-') || startsWith(matrix.runtime, 'osx-')
+        run: zig version
+
+      - name: Publish NativeAOT
+        run: dotnet publish src/Kaze.Terminal/Kaze.Terminal.csproj -c Release -r ${{ matrix.runtime }} --self-contained true -o artifacts/terminal-${{ matrix.runtime }} -p:UseExternalZig=${{ startsWith(matrix.runtime, 'linux-') || startsWith(matrix.runtime, 'osx-') }}
+
+      - name: Pack Windows cross-built Unix packages
+        if: runner.os == 'Windows' && (startsWith(matrix.runtime, 'osx-') || startsWith(matrix.runtime, 'linux-'))
+        shell: pwsh
+        run: ./scripts/package-terminal.ps1 -Runtime ${{ matrix.runtime }} -Tag pr
+
+      - name: Upload Windows cross-built Unix packages
+        if: runner.os == 'Windows' && (startsWith(matrix.runtime, 'osx-') || startsWith(matrix.runtime, 'linux-'))
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: terminal-${{ matrix.runtime }}-windows-cross
+          path: dists/*
