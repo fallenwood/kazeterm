@@ -79,6 +79,17 @@ try {
   Invoke-RegressionTest 'Allowed standalone graph and central versions' {
     $violations = @(Get-WorkspaceViolations -Root $fixture)
     Assert-True ($violations.Count -eq 0) ($violations -join '; ')
+    try {
+      Set-FixtureProject $fixture 'Kaze.Terminal' '<Sdk Name="PublishWithSatoriGC" Version="1.0" />'
+      $violations = @(Get-WorkspaceViolations -Root $fixture)
+      Assert-True ($violations.Count -eq 0) ($violations -join '; ')
+      $project = Join-Path $fixture $script:ProjectPaths['Kaze.Terminal']
+      [xml]$xml = Get-Content -LiteralPath $project -Raw
+      $xml.Project.SetAttribute('Sdk', 'Unexpected.Sdk')
+      $xml.Save($project)
+      $violations = @(Get-WorkspaceViolations -Root $fixture)
+      Assert-True (@($violations | Where-Object { $_ -like '*expected Microsoft.NET.Sdk*' }).Count -eq 1) ($violations -join '; ')
+    } finally { New-Fixture $fixture }
   }
   Invoke-RegressionTest 'VT rejects GUI packages and forbidden project edges' {
     Set-FixtureProject $fixture 'Kaze.Terminal.VT' '<PackageReference Include="SkiaSharp" /><ProjectReference Include="../Kaze.Terminal.UI/Kaze.Terminal.UI.csproj" />'
@@ -193,7 +204,7 @@ try {
     $flags = $linker.ItemGroup.LinkerArg | Where-Object { $_.GetAttribute('Include') -like '-F *' } | ForEach-Object { $_.GetAttribute('Include') }
     Assert-True ($flags -match '^-F ".*";-L ".*";-L ".*";') 'Framework and library paths must be separate quoted arguments'
     if ($IsWindows) {
-      $command = @('-NoProfile', '-File', "`"$arguments`"", '-isysroot', "`"$sdkRoot`"")
+      $command = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$arguments`"", '-isysroot', "`"$sdkRoot`"")
       $command += @('-F', "`"$sdkRoot/System/Library/Frameworks`"")
       $command += @('-L', "`"$sdkRoot/usr/lib`"")
       $passed = & $env:ComSpec /c "powershell.exe $($command -join ' ')"
