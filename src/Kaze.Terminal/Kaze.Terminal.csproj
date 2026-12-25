@@ -1,14 +1,17 @@
 <Project Sdk="Microsoft.NET.Sdk">
+  <Sdk Name="PublishWithSatoriGC" Version="11.0.2-satori.50427786344.1" />
+
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
     <AssemblyName>kazeterm</AssemblyName>
     <ApplicationIcon>../../assets/icons/kazeterm.ico</ApplicationIcon>
-    <Version>0.4.0</Version>
+    <Version>0.5.0</Version>
     <TargetFramework>net11.0</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <PublishAot>true</PublishAot>
+    <ServerGarbageCollection>false</ServerGarbageCollection>
   </PropertyGroup>
   <PropertyGroup Condition="$(RuntimeIdentifier.StartsWith('osx-')) And !$([MSBuild]::IsOSPlatform('OSX'))">
     <!-- The Windows PowerShell clang wrapper treats a backslash before a closing quote as an escape. -->
