@@ -46,6 +46,7 @@ internal sealed partial class Application : IDisposable
     private bool windowsTransparencyFallbackFailed;
     private float lastWindowOpacity = 1;
     private readonly NativeWindowTransparency transparency = new();
+    private LinuxWindowChrome? linuxChrome;
     private float minimumScale;
     private bool closeRequested;
     private readonly Func<WindowOptions, IWindow>? windowFactory;
@@ -79,6 +80,7 @@ internal sealed partial class Application : IDisposable
         {
             Title = TerminalStrings.ApplicationName, Size = new Vector2D<int>(this.config.Width, this.config.Height), API = GraphicsAPI.None,
             VSync = true, WindowBorder = OperatingSystem.IsLinux() ? WindowBorder.Hidden : WindowBorder.Resizable,
+            WindowClass = OperatingSystem.IsLinux() ? NativeWindowChrome.LinuxApplicationId : null,
             IsEventDriven = false, ShouldSwapAutomatically = false, IsVisible = false, TransparentFramebuffer = true
         });
         this.window.Load += this.Load;
@@ -98,8 +100,17 @@ internal sealed partial class Application : IDisposable
 
     private void Load()
     {
-        if (this.requestedPosition is { } position) this.window.Position = position;
-        else this.window.Center();
+        if (!this.IsWayland)
+        {
+            if (this.requestedPosition is { } position)
+            {
+                this.window.Position = position;
+            }
+            else
+            {
+                this.window.Center();
+            }
+        }
         this.RefreshScale();
         TerminalWindowIcon.Set(this.window);
         this.initialWindowSize = this.window.Size;
@@ -146,13 +157,41 @@ internal sealed partial class Application : IDisposable
             this.State.windowFade.Set(1, TerminalUiState.Now);
         }
         this.window.IsVisible = true;
+        if (OperatingSystem.IsLinux() && this.window.Native is { } native)
+        {
+            NativeWindowChrome.ConfigureLinuxWindow(native.Glfw ?? 0);
+            this.linuxChrome = LinuxWindowChrome.Create(native.Glfw ?? 0, native.X11, native.Wayland);
+        }
         this.Invalidate();
         this.Render();
     }
 
-    internal void Initialize() => this.window.Initialize();
+    internal void Initialize()
+    {
+        if (OperatingSystem.IsLinux() && this.windowFactory is null)
+        {
+            NativeWindowChrome.ConfigureLinuxWindowHints();
+        }
+        this.window.Initialize();
+    }
     internal bool IsClosing => this.window.IsClosing;
     internal bool IsInitialized => this.window.IsInitialized;
+    internal bool IsWayland => OperatingSystem.IsLinux() && this.window.Native?.Wayland is not null;
+    internal (int X, int Y) WindowPosition
+    {
+        get
+        {
+            if (this.IsWayland)
+            {
+                return (0, 0);
+            }
+
+            var position = this.window.Position;
+            return (position.X, position.Y);
+        }
+    }
+    internal bool BeginLinuxWindowMove(int x, int y) => this.linuxChrome?.BeginMove(x, y) == true;
+    internal bool BeginLinuxWindowResize(NativeWindowChrome.ResizeEdge edge, int x, int y) => this.linuxChrome?.BeginResize(edge, x, y) == true;
     internal void Events()
     {
         this.window.DoEvents();
@@ -255,6 +294,21 @@ internal sealed partial class Application : IDisposable
     internal bool WindowsBlurUnavailable => this.config.BackgroundBlur && this.config.BackgroundOpacity < 1 && this.transparency.WindowsBlurUnavailable;
     internal void Reset() => this.window.Reset();
     internal void Focus() => this.window.Focus();
+    internal unsafe void Minimize()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            NativeWindowChrome.Minimize(this.WindowHandle);
+        }
+        else if (OperatingSystem.IsLinux() && this.window.Native?.Glfw is { } handle && handle != 0)
+        {
+            Glfw.GetApi().IconifyWindow((WindowHandle*)handle);
+        }
+        else
+        {
+            this.window.WindowState = WindowState.Minimized;
+        }
+    }
     internal void ToggleMaximize()
     {
         var handle = this.WindowHandle;
@@ -262,17 +316,17 @@ internal sealed partial class Application : IDisposable
         else this.window.WindowState = this.window.WindowState == WindowState.Maximized ? WindowState.Normal : WindowState.Maximized;
         this.Invalidate();
     }
-    internal bool HitScreen(int x, int y) => this.window.IsInitialized && x >= this.window.Position.X && y >= this.window.Position.Y && x < this.window.Position.X + this.window.Size.X && y < this.window.Position.Y + this.window.Size.Y;
+    internal bool HitScreen(int x, int y) => this.window.IsInitialized && x >= this.WindowPosition.X && y >= this.WindowPosition.Y && x < this.WindowPosition.X + this.window.Size.X && y < this.WindowPosition.Y + this.window.Size.Y;
     internal bool HitTabBar(float x, float y) => !this.State.settingsVisible && this.config.TabBarVisible && x >= 0 && y >= 0 && x < this.LayoutWidth && y < this.LayoutHeight &&
         (this.config.VerticalTabs ? y >= TerminalChrome.TitleHeight && x < this.TabWidth(this.LayoutWidth) : y < TerminalChrome.TitleHeight);
     internal bool HitTabBarAtScreen(int x, int y)
     {
-        var point = this.LayoutPosition(x - this.window.Position.X, y - this.window.Position.Y);
+        var point = this.LayoutPosition(x - this.WindowPosition.X, y - this.WindowPosition.Y);
         return this.HitTabBar(point.X, point.Y);
     }
 
     internal SKPoint LayoutPosition(float x, float y) => new(x / this.LayoutScale, y / this.LayoutScale);
-    internal (int X, int Y) ScreenPosition(float x, float y) => (this.window.Position.X + TerminalDisplayScale.Pixels(x, this.LayoutScale), this.window.Position.Y + TerminalDisplayScale.Pixels(y, this.LayoutScale));
+    internal (int X, int Y) ScreenPosition(float x, float y) => (this.WindowPosition.X + TerminalDisplayScale.Pixels(x, this.LayoutScale), this.WindowPosition.Y + TerminalDisplayScale.Pixels(y, this.LayoutScale));
 
     private unsafe void RefreshScale()
     {
@@ -389,7 +443,7 @@ internal sealed partial class Application : IDisposable
         if (tab is not null && !this.layout.Tabs.Contains(tab)) return this;
         var options = new LaunchOptions { Restore = false, Backend = this.options.Backend, Config = this.options.Config, Shell = this.options.Shell, Directory = this.options.Directory, Profile = this.options.Profile };
         var application = new Application(options, this.manager, this.config, this.windowFactory);
-        var windowPosition = this.window.Position;
+        var windowPosition = this.WindowPosition;
         var offset = TerminalDisplayScale.Pixels(36, this.LayoutScale) * (this.manager.Count - 1);
         application.requestedPosition = position is { } requested ? new Vector2D<int>(requested.X, requested.Y) : new Vector2D<int>(windowPosition.X + offset, windowPosition.Y + offset);
         var index = tab is null ? -1 : this.layout.Tabs.ToList().IndexOf(tab);
@@ -428,6 +482,7 @@ internal sealed partial class Application : IDisposable
         this.remote?.Dispose();
         this.input?.Dispose();
         this.windowsInput?.Dispose();
+        this.linuxChrome?.Dispose();
         this.renderer?.Dispose();
         this.ui.Dispose();
         this.bitmap.Dispose();

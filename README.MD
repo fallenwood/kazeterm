@@ -24,6 +24,8 @@ dotnet run --project src/Kaze.Terminal/Kaze.Terminal.csproj -- --shell pwsh --wo
 
 Use `--profile <name>` to select a shell profile and `--config <path>` to select a TOML file. `--no-restore` starts without restoring saved terminal tabs and panes. Windows prefers `pwsh`, `powershell`, then `cmd`; Unix uses `$SHELL` or `/bin/sh`.
 
+On Linux, install the archive's `kazeterm` executable in `~/.local/bin` (or another directory on `PATH`), copy `kazeterm.desktop` to `~/.local/share/applications/`, and copy `kazeterm.png` to `~/.local/share/icons/hicolor/256x256/apps/`. Keep the filename `kazeterm.desktop` and do not rename the executable: the desktop entry and native window both use the `kazeterm` ID so the taskbar can group, pin, and restore the running window. Run `update-desktop-database ~/.local/share/applications` if available after installing the entry.
+
 ## Terminal features
 
 - Horizontal or vertical tabs, tab reordering, pinning and groups; recursive horizontal/vertical split panes, directional focus, and pane swapping.

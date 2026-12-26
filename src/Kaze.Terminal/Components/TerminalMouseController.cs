@@ -377,7 +377,7 @@ internal sealed class TerminalMouseController(Application app) : TerminalApplica
         var window = this.app.window;
         this.State.windowResize = edge;
         this.State.windowResizeOrigin = new SKPoint(screen.X, screen.Y);
-        this.State.windowResizeBounds = (window.Position.X, window.Position.Y, window.Size.X, window.Size.Y);
+        this.State.windowResizeBounds = (this.app.WindowPosition.X, this.app.WindowPosition.Y, window.Size.X, window.Size.Y);
         return true;
     }
 
@@ -502,8 +502,14 @@ internal sealed class TerminalMouseController(Application app) : TerminalApplica
                 var screen = this.app.ScreenPosition(point.X, point.Y);
                 var (minimumWidth, minimumHeight) = this.app.MinimumSize;
                 var bounds = WindowResizeBounds(this.State.windowResizeBounds, this.State.windowResize, screen.X - (int)this.State.windowResizeOrigin.X, screen.Y - (int)this.State.windowResizeOrigin.Y, minimumWidth, minimumHeight);
+                if (Math.Abs(screen.X - this.State.windowResizeOrigin.X) + Math.Abs(screen.Y - this.State.windowResizeOrigin.Y) >= 6 &&
+                    this.app.BeginLinuxWindowResize(this.State.windowResize, screen.X, screen.Y))
+                {
+                    this.State.windowResize = NativeWindowChrome.ResizeEdge.None;
+                    return;
+                }
                 var window = this.app.window;
-                if (window.Position.X != bounds.X || window.Position.Y != bounds.Y) window.Position = new Vector2D<int>(bounds.X, bounds.Y);
+                if (!this.app.IsWayland && (window.Position.X != bounds.X || window.Position.Y != bounds.Y)) window.Position = new Vector2D<int>(bounds.X, bounds.Y);
                 if (window.Size.X != bounds.Width || window.Size.Y != bounds.Height) window.Size = new Vector2D<int>(bounds.Width, bounds.Height);
             }
             return;
@@ -513,8 +519,21 @@ internal sealed class TerminalMouseController(Application app) : TerminalApplica
             if (!mouse.IsButtonPressed(MouseButton.Left)) this.State.windowDragging = false;
             else
             {
-                var window = this.app.window.Position;
-                this.app.window.Position = new Vector2D<int>(window.X + TerminalDisplayScale.Pixels(point.X - this.State.windowDragOrigin.X, this.app.LayoutScale), window.Y + TerminalDisplayScale.Pixels(point.Y - this.State.windowDragOrigin.Y, this.app.LayoutScale));
+                if (Math.Abs(point.X - this.State.windowDragOrigin.X) + Math.Abs(point.Y - this.State.windowDragOrigin.Y) >= 6)
+                {
+                    var screen = this.app.ScreenPosition(point.X, point.Y);
+                    if (this.app.BeginLinuxWindowMove(screen.X, screen.Y))
+                    {
+                        this.State.windowDragging = false;
+                        return;
+                    }
+                }
+                if (this.app.IsWayland)
+                {
+                    return;
+                }
+                var windowPosition = this.app.WindowPosition;
+                this.app.window.Position = new Vector2D<int>(windowPosition.X + TerminalDisplayScale.Pixels(point.X - this.State.windowDragOrigin.X, this.app.LayoutScale), windowPosition.Y + TerminalDisplayScale.Pixels(point.Y - this.State.windowDragOrigin.Y, this.app.LayoutScale));
             }
             return;
         }
@@ -605,22 +624,22 @@ internal sealed class TerminalMouseController(Application app) : TerminalApplica
         if (!drag.Started && Math.Abs(screen.X - drag.Origin.X) + Math.Abs(screen.Y - drag.Origin.Y) >= TerminalDisplayScale.Pixels(6, drag.Source.LayoutScale)) drag.Started = true;
         if (!drag.Started) return;
         var previous = drag.Target;
-        var owner = this.app.manager.Applications.FirstOrDefault(value => value.HitScreen(screen.X, screen.Y));
+        var owner = this.app.IsWayland ? null : this.app.manager.Applications.FirstOrDefault(value => value.HitScreen(screen.X, screen.Y));
         if (owner is null && point.X >= 0 && point.Y >= 0 && point.X < this.app.LayoutWidth && point.Y < this.app.LayoutHeight) owner = this.app;
         if (owner is null || owner == drag.Source)
         {
             var target = owner ?? drag.Source;
-            var local = owner is null ? point : target.LayoutPosition(screen.X - target.window.Position.X, screen.Y - target.window.Position.Y);
+            var local = owner is null ? point : target.LayoutPosition(screen.X - target.WindowPosition.X, screen.Y - target.WindowPosition.Y);
             drag.Target = target;
             drag.Drop = target.HitTabBar(local.X, local.Y) ? this.TabDrop(target, drag.Tab, local) : new(TerminalTabDropKind.NewWindow);
         }
         else
         {
             drag.Target = owner;
-            var local = owner.LayoutPosition(screen.X - owner.window.Position.X, screen.Y - owner.window.Position.Y);
+            var local = owner.LayoutPosition(screen.X - owner.WindowPosition.X, screen.Y - owner.WindowPosition.Y);
             drag.Drop = owner.HitTabBar(local.X, local.Y) ? this.TabDrop(owner, drag.Tab, local) : default;
         }
-        if (drag.Target is { } destination && drag.Drop.Kind is not TerminalTabDropKind.None and not TerminalTabDropKind.NewWindow) this.ScrollTabDrag(drag, destination, destination.LayoutPosition(screen.X - destination.window.Position.X, screen.Y - destination.window.Position.Y));
+        if (drag.Target is { } destination && drag.Drop.Kind is not TerminalTabDropKind.None and not TerminalTabDropKind.NewWindow) this.ScrollTabDrag(drag, destination, destination.LayoutPosition(screen.X - destination.WindowPosition.X, screen.Y - destination.WindowPosition.Y));
         if (previous is not null && previous != drag.Target) previous.Invalidate();
         drag.Target?.Invalidate();
         drag.Source.Invalidate();
@@ -854,7 +873,7 @@ internal sealed class TerminalMouseController(Application app) : TerminalApplica
     {
         switch (label)
         {
-            case TerminalIds.Minimize: if (OperatingSystem.IsWindows()) NativeWindowChrome.Minimize(this.app.WindowHandle); else this.app.window.WindowState = WindowState.Minimized; return true;
+            case TerminalIds.Minimize: this.app.Minimize(); return true;
             case TerminalIds.Maximize: this.app.ToggleMaximize(); return true;
             case TerminalIds.CloseWindow: this.app.Close(); return true;
             case TerminalIds.ToggleTabBar: this.app.config.TabBarVisible = !this.app.config.TabBarVisible; this.app.MarkSettingsDirty(); return true;

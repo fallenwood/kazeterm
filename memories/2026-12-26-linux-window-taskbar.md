@@ -1,0 +1,7 @@
+# Linux window and taskbar integration
+
+- Added compositor-native title dragging and edge resizing: Wayland uses XDG toplevel move/resize with a real pointer-button serial; X11 uses `_NET_WM_MOVERESIZE`. The headless/manual fallback remains available outside Wayland.
+- Linux native windows advertise `kazeterm` as their Wayland app ID and X11 class/instance, matching `kazeterm.desktop` and its `StartupWMClass`. The application minimizes directly through GLFW, and avoids unsupported Wayland window-position and runtime-icon calls. The README documents installation for taskbar pinning.
+- Shared Wayland seat/pointer registration across windows, guarded GLFW 3.4 toplevel lookup, and native tests for X11 class hints and EWMH requests, Wayland app ID and toplevel setup, pointer-serial gating, and the headless drag fallback.
+- Validation: `dotnet test Kazeterm.slnx` passed (395 terminal and 9 framework tests; 3 Windows-only tests skipped); focused terminal selection passed (26 tests, 3 Windows-only skips); `pwsh -NoProfile -File scripts/test-workspace.ps1` passed all 9 script tests; `pwsh -NoProfile -File scripts/check-workspace.ps1`, `desktop-file-validate assets/linux/kazeterm.desktop`, and `git diff --check` passed.
+- The native X11 check also passed in an isolated test process, and the live COSMIC Wayland trace confirmed `xdg_toplevel.set_app_id("kazeterm")` and client-side decoration mode 1. Physical mouse dragging and taskbar pin/restore were not manually exercised.

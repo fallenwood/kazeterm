@@ -193,7 +193,7 @@ internal sealed class TerminalChromeComponent(Application app) : TerminalUiCompo
         var vertical = this.app.config.VerticalTabs;
         if (drag.Drop.Kind == TerminalTabDropKind.NewWindow)
         {
-            var point = this.app.LayoutPosition(drag.Point.X - this.app.window.Position.X, drag.Point.Y - this.app.window.Position.Y);
+            var point = this.app.LayoutPosition(drag.Point.X - this.app.WindowPosition.X, drag.Point.Y - this.app.WindowPosition.Y);
             var cardWidth = Math.Min(220, width - 16);
             if (cardWidth < 80 || height < 70) return;
             var x = Math.Clamp(point.X + 12, 8, width - cardWidth - 8);

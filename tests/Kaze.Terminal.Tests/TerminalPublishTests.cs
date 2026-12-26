@@ -26,6 +26,19 @@ public sealed class TerminalPublishTests
     }
 
     [Fact]
+    public void LinuxDesktopEntryMatchesTheNativeApplicationId()
+    {
+        var root = typeof(TerminalPublishTests).Assembly.GetCustomAttributes<AssemblyMetadataAttribute>()
+            .Single(attribute => attribute.Key == "KazeRepositoryRoot").Value!;
+        var entry = File.ReadAllLines(Path.Combine(root, "assets", "linux", "kazeterm.desktop"));
+        Assert.Contains("Exec=kazeterm", entry);
+        Assert.Contains("Icon=kazeterm", entry);
+        Assert.Contains("StartupWMClass=kazeterm", entry);
+        Assert.Contains("Terminal=false", entry);
+        Assert.Contains("Type=Application", entry);
+    }
+
+    [Fact]
     public void ConPtyCopiesOnlyTheSelectedRuntime()
     {
         var host = OperatingSystem.IsWindows() ? RuntimeInformation.ProcessArchitecture switch

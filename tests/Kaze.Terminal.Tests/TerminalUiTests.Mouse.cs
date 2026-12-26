@@ -910,6 +910,20 @@ public sealed partial class TerminalUiTests
         Assert.Equal(175, app.State.tabBarWidth);
     }
 
+    [Fact]
+    public void TitleDragKeepsTheHeadlessWindowPositionFallback()
+    {
+        using var app = MouseApplication();
+        app.window.Position = new Silk.NET.Maths.Vector2D<int>(100, 100);
+        app.State.titleDrag = new SKRect(0, 0, 1000, TerminalChrome.TitleHeight);
+        app.inputController.Mouse.MouseDown(MouseAt(500, 15), MouseButton.Left);
+        Assert.True(app.State.windowDragging);
+        app.inputController.Mouse.MouseMove(MouseAt(520, 25), new Vector2(520, 25));
+        Assert.Equal(new Silk.NET.Maths.Vector2D<int>(120, 110), app.window.Position);
+        app.inputController.Mouse.MouseUp(MouseAt(520, 25), MouseButton.Left);
+        Assert.False(app.State.windowDragging);
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

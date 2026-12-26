@@ -87,7 +87,7 @@ internal sealed class TerminalDisplayScale
             return;
         }
 
-        var position = window.Position;
+        var position = OperatingSystem.IsLinux() && window.Native?.Wayland is not null ? (X: 0, Y: 0) : (window.Position.X, window.Position.Y);
         var size = window.Size;
         var framebuffer = window.FramebufferSize;
         var current = (position.X, position.Y, size.X, size.Y, framebuffer.X, framebuffer.Y);

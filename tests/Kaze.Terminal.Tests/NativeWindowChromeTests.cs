@@ -21,10 +21,11 @@ public sealed class NativeWindowChromeTests
 
         GlfwWindowing.RegisterPlatform();
         NativeWindowChrome.ConfigureLinuxPlatform();
+        NativeWindowChrome.ConfigureLinuxWindowHints();
         using var window = Window.Create(WindowOptions.Default with
         {
             Title = "Kazeterm Linux window chrome test", Size = new Vector2D<int>(320, 240), API = GraphicsAPI.None,
-            WindowBorder = WindowBorder.Hidden, IsVisible = false
+            WindowBorder = WindowBorder.Hidden, WindowClass = NativeWindowChrome.LinuxApplicationId, IsVisible = false
         });
         window.Initialize();
         var handle = window.Native?.Glfw ?? 0;
@@ -40,6 +41,92 @@ public sealed class NativeWindowChromeTests
 
         Assert.False(glfw.GetWindowAttrib((WindowHandle*)handle, WindowAttributeGetter.Decorated));
         Assert.True(glfw.GetWindowAttrib((WindowHandle*)handle, WindowAttributeGetter.Resizable));
+        var native = window.Native!;
+        if (native.Wayland is null && native.X11 is null)
+        {
+            return;
+        }
+
+        window.IsVisible = true;
+        NativeWindowChrome.ConfigureLinuxWindow(native.Glfw ?? 0);
+        using var chrome = LinuxWindowChrome.Create(native.Glfw ?? 0, native.X11, native.Wayland);
+        Assert.NotNull(chrome);
+        if (native.Wayland is not null)
+        {
+            Assert.False(chrome.BeginMove(100, 15), "A move must not be sent without a real pointer-button serial.");
+        }
+        if (native.X11 is { } x11)
+        {
+            Assert.NotEqual(0, XGetClassHint(x11.Display, x11.Window, out var hint));
+            try
+            {
+                Assert.Equal("kazeterm", Marshal.PtrToStringUTF8(hint.Name));
+                Assert.Equal("kazeterm", Marshal.PtrToStringUTF8(hint.Class));
+            }
+            finally
+            {
+                if (hint.Name != 0)
+                {
+                    XFree(hint.Name);
+                }
+                if (hint.Class != 0)
+                {
+                    XFree(hint.Class);
+                }
+            }
+            Assert.True(chrome.BeginMove(100, 15), "The X11 compositor did not accept the move request.");
+            Assert.True(chrome.BeginResize(NativeWindowChrome.ResizeEdge.BottomRight, 100, 15), "The X11 compositor did not accept the resize request.");
+        }
+    }
+
+    [Fact]
+    public async Task LinuxX11RequestsCompositorDragging()
+    {
+        if (!OperatingSystem.IsLinux() || string.IsNullOrEmpty(Environment.GetEnvironmentVariable("DISPLAY")) ||
+            Environment.GetEnvironmentVariable("XDG_SESSION_TYPE") == "x11")
+        {
+            return;
+        }
+
+        var start = new ProcessStartInfo("dotnet") { RedirectStandardError = true, RedirectStandardOutput = true, UseShellExecute = false };
+        start.ArgumentList.Add("vstest");
+        start.ArgumentList.Add(typeof(NativeWindowChromeTests).Assembly.Location);
+        start.ArgumentList.Add("--TestCaseFilter:FullyQualifiedName~LinuxWindowHidesSystemDecorationsAndKeepsResizingEnabled");
+        start.Environment["XDG_SESSION_TYPE"] = "x11";
+        using var process = Process.Start(start)!;
+        var stdout = process.StandardOutput.ReadToEndAsync();
+        var stderr = process.StandardError.ReadToEndAsync();
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+        try
+        {
+            await process.WaitForExitAsync(timeout.Token);
+            Assert.True(process.ExitCode == 0, (await stdout) + (await stderr));
+        }
+        finally
+        {
+            if (!process.HasExited)
+            {
+                process.Kill(true);
+            }
+            await process.WaitForExitAsync();
+            await stdout;
+            await stderr;
+        }
+    }
+
+    [Fact]
+    public void LinuxWindowUsesTheDesktopIdentityAndNativeInteractionEdges()
+    {
+        Assert.Equal("kazeterm", NativeWindowChrome.LinuxApplicationId);
+        Assert.Equal(5, LinuxWindowChrome.WaylandEdge(0));
+        Assert.Equal(1, LinuxWindowChrome.WaylandEdge(1));
+        Assert.Equal(9, LinuxWindowChrome.WaylandEdge(2));
+        Assert.Equal(8, LinuxWindowChrome.WaylandEdge(3));
+        Assert.Equal(10, LinuxWindowChrome.WaylandEdge(4));
+        Assert.Equal(2, LinuxWindowChrome.WaylandEdge(5));
+        Assert.Equal(6, LinuxWindowChrome.WaylandEdge(6));
+        Assert.Equal(4, LinuxWindowChrome.WaylandEdge(7));
+        Assert.Equal(0, LinuxWindowChrome.WaylandEdge(8));
     }
 
     [Fact]
@@ -71,15 +158,25 @@ public sealed class NativeWindowChromeTests
         {
             var manager = false;
             var toplevel = false;
+            var appId = false;
             string? last = null;
             while (await process.StandardError.ReadLineAsync(timeout.Token) is { } line)
             {
                 last = line;
                 if (line.Contains("\"zxdg_decoration_manager_v1\"", StringComparison.Ordinal)) manager = true;
                 if (line.Contains(".get_toplevel(", StringComparison.Ordinal)) toplevel = true;
-                if (line.Contains(".set_mode(1)", StringComparison.Ordinal)) return;
+                if (line.Contains("xdg_toplevel", StringComparison.Ordinal) && line.Contains(".set_app_id(", StringComparison.Ordinal))
+                {
+                    Assert.Contains("\"kazeterm\"", line);
+                    appId = true;
+                }
+                if (line.Contains(".set_mode(1)", StringComparison.Ordinal))
+                {
+                    Assert.True(appId, "The native window did not advertise its desktop application ID.");
+                    return;
+                }
                 if (line.Contains(".set_mode(2)", StringComparison.Ordinal)) Assert.Fail($"The compositor was asked to draw the system title bar: {line}");
-                if (toplevel && !manager) return;
+                if (toplevel && !manager && appId) return;
             }
             Assert.Fail($"The native window exited without requesting client-side decorations: {last}");
         }
@@ -143,6 +240,19 @@ public sealed class NativeWindowChromeTests
         Assert.False(NativeWindowChrome.ShouldEnforceMaximizedWorkArea(false, true, noMove | noSize, true));
         Assert.False(NativeWindowChrome.ShouldEnforceMaximizedWorkArea(false, true, frameChanged, false));
     }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct XClassHint
+    {
+        public nint Name;
+        public nint Class;
+    }
+
+    [DllImport("libX11.so.6", EntryPoint = "XGetClassHint")]
+    private static extern int XGetClassHint(nint display, nuint window, out XClassHint hint);
+
+    [DllImport("libX11.so.6", EntryPoint = "XFree")]
+    private static extern int XFree(nint data);
 
     [WindowsNativeTheory]
     [InlineData(false)]

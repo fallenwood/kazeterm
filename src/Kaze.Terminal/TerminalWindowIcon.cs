@@ -12,7 +12,7 @@ internal static class TerminalWindowIcon
 
     internal static void Set(IWindow window)
     {
-        if (OperatingSystem.IsWindows() || OperatingSystem.IsLinux())
+        if (OperatingSystem.IsWindows() || OperatingSystem.IsLinux() && window.Native?.Wayland is null)
         {
             window.SetWindowIcon(Images);
         }
