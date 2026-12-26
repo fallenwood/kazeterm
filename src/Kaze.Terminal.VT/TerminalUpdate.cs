@@ -46,13 +46,13 @@ public sealed class TerminalUpdate(string url, HttpClient? client = null)
         if (this.manifest is not { } manifest) throw new InvalidDataException(TerminalStrings.NoUpdateSelected);
         using var response = await this.http.GetAsync(manifest.Url, HttpCompletionOption.ResponseHeadersRead);
         response.EnsureSuccessStatusCode();
-        if (response.Content.Headers.ContentLength > 256 * 1024 * 1024) throw new InvalidDataException(TerminalStrings.UpdateFileTooLarge);
+        if (response.Content.Headers.ContentLength > MaximumArchiveSize) throw new InvalidDataException(TerminalStrings.UpdateFileTooLarge);
         await using var content = await response.Content.ReadAsStreamAsync();
         using var downloaded = new MemoryStream();
         var bytesBuffer = new byte[8192]; int count;
         while ((count = await content.ReadAsync(bytesBuffer)) > 0)
         {
-            if (downloaded.Length + count > 256 * 1024 * 1024) throw new InvalidDataException(TerminalStrings.UpdateFileTooLarge);
+            if (downloaded.Length + count > MaximumArchiveSize) throw new InvalidDataException(TerminalStrings.UpdateFileTooLarge);
             downloaded.Write(bytesBuffer, 0, count);
         }
         var bytes = downloaded.ToArray();

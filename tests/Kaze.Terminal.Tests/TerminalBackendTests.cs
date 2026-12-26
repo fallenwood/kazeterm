@@ -98,7 +98,7 @@ public sealed class TerminalBackendTests
             Assert.Equal(TerminalStrings.ApplicationName, value.Title);
             Assert.Equal(new Silk.NET.Maths.Vector2D<int>(900, 600), value.Size);
             Assert.Equal(GraphicsAPI.None, value.API);
-            Assert.Equal(WindowBorder.Resizable, value.WindowBorder);
+            Assert.Equal(OperatingSystem.IsLinux() ? WindowBorder.Hidden : WindowBorder.Resizable, value.WindowBorder);
             Assert.False(value.IsVisible);
             Assert.False(value.IsEventDriven);
             Assert.False(value.ShouldSwapAutomatically);
