@@ -47,6 +47,7 @@ internal static class Program
         }
         GlfwWindowing.RegisterPlatform();
         GlfwInput.RegisterPlatform();
+        NativeWindowChrome.ConfigureLinuxPlatform();
         using var application = new Application(options);
         application.Run();
     }

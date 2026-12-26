@@ -1,6 +1,7 @@
 namespace Kaze;
 
 using System.Runtime.InteropServices;
+using Silk.NET.GLFW;
 
 internal static class NativeWindowChrome
 {
@@ -22,6 +23,8 @@ internal static class NativeWindowChrome
     private const int SmCxPaddedBorder = 92;
     private const nint HtClient = 1;
     private const nint HtCaption = 2;
+    // GLFW 3.4's GLFW_WAYLAND_LIBDECOR hint is absent from Silk.NET's InitHint enum.
+    private const InitHint WaylandLibdecor = (InitHint)0x00053001;
 
     internal enum ResizeEdge
     {
@@ -129,6 +132,29 @@ internal static class NativeWindowChrome
         var margins = new DwmMargins(-1);
         _ = DwmExtendFrameIntoClientArea(hwnd, ref margins);
         _ = SetWindowPos(hwnd, 0, 0, 0, 0, 0, SwpNoMove | SwpNoSize | SwpNoZOrder | SwpFrameChanged);
+    }
+
+    internal static void ConfigureLinuxPlatform()
+    {
+        if (OperatingSystem.IsLinux())
+        {
+            // Use the compositor's decoration protocol instead of libdecor drawing its own title bar.
+            Glfw.GetApi().InitHint(WaylandLibdecor, false);
+        }
+    }
+
+    internal static unsafe void ConfigureLinuxWindow(nint window)
+    {
+        if (!OperatingSystem.IsLinux() || window == 0)
+        {
+            return;
+        }
+
+        var glfw = Glfw.GetApi();
+        // GLFW's hidden border also disables resizing; keep it for Kazeterm's own edge controls and size limits.
+        glfw.SetWindowAttrib((WindowHandle*)window, WindowAttributeSetter.Resizable, true);
+        // Reapply after creation so native backends that initialize decoration lazily also honor it.
+        glfw.SetWindowAttrib((WindowHandle*)window, WindowAttributeSetter.Decorated, false);
     }
 
     public static void Minimize(nint hwnd)

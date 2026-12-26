@@ -29,6 +29,7 @@ Kazeterm is a C# / .NET 11 standalone terminal in the Kaze workspace. Preserve t
 - The standalone terminal shares the existing Kazeterm TOML settings path. Preserve unknown TOML keys and imported files when changing configuration logic. The standalone TOML section is named `kaze`; preserve compatibility with existing settings aliases.
 - Keep repository scripts and their tests in PowerShell 7 (`pwsh`). Do not edit generated `bin/`, `obj/`, `artifacts/`, or `coverage/` files.
 - Follow the repository formatting configuration and C# file-scoped namespaces. Preserve resource names and embedded icon paths.
+- Follow `.editorconfig` and C# file-scoped namespaces. Preserve resource names and embedded icon paths.
 
 ## Build and validation
 

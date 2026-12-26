@@ -1,13 +1,99 @@
 namespace Kaze.Terminal.Tests;
 
+using System.Diagnostics;
 using System.Runtime.InteropServices;
 using Kaze.Rendering;
+using Silk.NET.GLFW;
 using Silk.NET.Maths;
 using Silk.NET.Windowing;
 using Silk.NET.Windowing.Glfw;
 
 public sealed class NativeWindowChromeTests
 {
+    [Fact]
+    public unsafe void LinuxWindowHidesSystemDecorationsAndKeepsResizingEnabled()
+    {
+        if (!OperatingSystem.IsLinux() || string.IsNullOrEmpty(Environment.GetEnvironmentVariable("DISPLAY")) &&
+            string.IsNullOrEmpty(Environment.GetEnvironmentVariable("WAYLAND_DISPLAY")))
+        {
+            return;
+        }
+
+        GlfwWindowing.RegisterPlatform();
+        NativeWindowChrome.ConfigureLinuxPlatform();
+        using var window = Window.Create(WindowOptions.Default with
+        {
+            Title = "Kazeterm Linux window chrome test", Size = new Vector2D<int>(320, 240), API = GraphicsAPI.None,
+            WindowBorder = WindowBorder.Hidden, IsVisible = false
+        });
+        window.Initialize();
+        var handle = window.Native?.Glfw ?? 0;
+        Assert.NotEqual(0, handle);
+        var glfw = Glfw.GetApi();
+        Assert.False(glfw.GetWindowAttrib((WindowHandle*)handle, WindowAttributeGetter.Decorated));
+        Assert.False(glfw.GetWindowAttrib((WindowHandle*)handle, WindowAttributeGetter.Resizable));
+        Assert.Equal(WindowBorder.Hidden, window.WindowBorder);
+        glfw.SetWindowAttrib((WindowHandle*)handle, WindowAttributeSetter.Decorated, true);
+        Assert.True(glfw.GetWindowAttrib((WindowHandle*)handle, WindowAttributeGetter.Decorated));
+
+        NativeWindowChrome.ConfigureLinuxWindow(handle);
+
+        Assert.False(glfw.GetWindowAttrib((WindowHandle*)handle, WindowAttributeGetter.Decorated));
+        Assert.True(glfw.GetWindowAttrib((WindowHandle*)handle, WindowAttributeGetter.Resizable));
+    }
+
+    [Fact]
+    public async Task LinuxWaylandRequestsClientSideDecorations()
+    {
+        var display = Environment.GetEnvironmentVariable("WAYLAND_DISPLAY");
+        var runtime = Environment.GetEnvironmentVariable("XDG_RUNTIME_DIR");
+        if (!OperatingSystem.IsLinux() || string.IsNullOrEmpty(display) || string.IsNullOrEmpty(runtime) && !Path.IsPathRooted(display))
+        {
+            return;
+        }
+
+        var socket = Path.IsPathRooted(display) ? display : Path.Combine(runtime!, display);
+        if (!File.Exists(socket))
+        {
+            return;
+        }
+
+        var start = new ProcessStartInfo("dotnet") { RedirectStandardError = true, RedirectStandardOutput = true, UseShellExecute = false };
+        start.ArgumentList.Add(typeof(Application).Assembly.Location);
+        start.ArgumentList.Add("--no-restore");
+        start.ArgumentList.Add("--shell");
+        start.ArgumentList.Add("/bin/true");
+        start.Environment["WAYLAND_DEBUG"] = "1";
+        using var process = Process.Start(start)!;
+        var stdout = process.StandardOutput.ReadToEndAsync();
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        try
+        {
+            var manager = false;
+            var toplevel = false;
+            string? last = null;
+            while (await process.StandardError.ReadLineAsync(timeout.Token) is { } line)
+            {
+                last = line;
+                if (line.Contains("\"zxdg_decoration_manager_v1\"", StringComparison.Ordinal)) manager = true;
+                if (line.Contains(".get_toplevel(", StringComparison.Ordinal)) toplevel = true;
+                if (line.Contains(".set_mode(1)", StringComparison.Ordinal)) return;
+                if (line.Contains(".set_mode(2)", StringComparison.Ordinal)) Assert.Fail($"The compositor was asked to draw the system title bar: {line}");
+                if (toplevel && !manager) return;
+            }
+            Assert.Fail($"The native window exited without requesting client-side decorations: {last}");
+        }
+        finally
+        {
+            if (!process.HasExited)
+            {
+                process.Kill(true);
+            }
+            await process.WaitForExitAsync();
+            await stdout;
+        }
+    }
+
     [Fact]
     public void MaximizedBoundsUseTheWorkAreaRelativeToItsOwnMonitor()
     {

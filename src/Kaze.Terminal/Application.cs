@@ -78,7 +78,8 @@ internal sealed partial class Application : IDisposable
         this.window = (windowFactory ?? Window.Create)(WindowOptions.Default with
         {
             Title = TerminalStrings.ApplicationName, Size = new Vector2D<int>(this.config.Width, this.config.Height), API = GraphicsAPI.None,
-            VSync = true, WindowBorder = WindowBorder.Resizable, IsEventDriven = false, ShouldSwapAutomatically = false, IsVisible = false, TransparentFramebuffer = true
+            VSync = true, WindowBorder = OperatingSystem.IsLinux() ? WindowBorder.Hidden : WindowBorder.Resizable,
+            IsEventDriven = false, ShouldSwapAutomatically = false, IsVisible = false, TransparentFramebuffer = true
         });
         this.window.Load += this.Load;
         this.window.Render += _ => this.Render();
@@ -109,6 +110,10 @@ internal sealed partial class Application : IDisposable
             this.windowsInput = WindowsInputMethod.TryCreate(this.WindowHandle, true);
             NativeWindowChrome.HideSystemCaption(this.WindowHandle);
             this.transparency.PrepareWindows(this.WindowHandle);
+        }
+        if (OperatingSystem.IsLinux())
+        {
+            NativeWindowChrome.ConfigureLinuxWindow(this.window.Native?.Glfw ?? 0);
         }
         this.renderer = this.graphicsBackend == GraphicsBackend.D3D12
             ? new D3D12SurfaceRenderer(this.window.Native!.Win32.GetValueOrDefault().Hwnd, this.window.FramebufferSize.X, this.window.FramebufferSize.Y)
