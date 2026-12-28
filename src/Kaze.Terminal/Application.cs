@@ -166,8 +166,8 @@ internal sealed partial class Application : IDisposable
     private bool CursorBlinking => this.CanRender && !this.State.settingsVisible && this.config.BlinkingCursor &&
         this.layout.ActiveSession is { IsRunning: true, Buffer.CursorVisible: true, Buffer.ScrollOffset: 0 };
 
-    internal int FrameDelay(long now) => Math.Min(this.frames.Delay(now, Volatile.Read(ref this.dirty) != 0, this.State.Animating, this.CursorBlinking, this.CanRender),
-        this.CanRender ? this.inputController.Keyboard.RepeatDelay(now) : int.MaxValue);
+    internal int FrameDelay(long now) => Math.Min(Math.Min(this.frames.Delay(now, Volatile.Read(ref this.dirty) != 0, this.State.Animating, this.CursorBlinking, this.CanRender),
+        this.CanRender ? this.inputController.Keyboard.RepeatDelay(now) : int.MaxValue), this.services.NotificationDelay(now));
 
     internal void RenderFrame()
     {
@@ -188,6 +188,7 @@ internal sealed partial class Application : IDisposable
             action();
         }
 
+        this.services.UpdateNotifications(TerminalUiState.Now);
         this.ProcessTerminalEvents();
     }
 
@@ -423,6 +424,7 @@ internal sealed partial class Application : IDisposable
     {
         if (this.disposed) return;
         this.disposed = true;
+        this.services.CloseNotifications();
         this.inputController.Keyboard.StopRepeat();
         this.layout.Dispose();
         this.remote?.Dispose();

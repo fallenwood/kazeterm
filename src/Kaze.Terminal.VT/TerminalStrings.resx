@@ -200,6 +200,7 @@
   <data name="AboutDescription" xml:space="preserve"><value>A standalone cross-platform terminal emulator</value></data>
   <data name="AboutFeatures" xml:space="preserve"><value>Cross-platform VT · Kitty graphics · Native shell</value></data>
   <data name="TerminalBell" xml:space="preserve"><value>Terminal bell</value></data>
+  <data name="WindowsNotificationUnavailable" xml:space="preserve"><value>Could not show the Windows notification.</value></data>
   <data name="Shell" xml:space="preserve"><value>Shell</value></data>
   <data name="FontSizeMustBeNumber" xml:space="preserve"><value>Font size must be a number.</value></data>
   <data name="UiFontSizeMustBeNumber" xml:space="preserve"><value>UI font size must be a number.</value></data>
