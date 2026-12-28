@@ -9,6 +9,7 @@ internal sealed class TerminalServices(Application app) : TerminalApplicationPar
     private string? sshShell;
     private bool sshProfilesLoaded;
     private IReadOnlyList<TerminalProfile> sshProfiles = [];
+    private WindowsTrayNotifications? windowsNotifications;
 
     internal IEnumerable<TerminalProfile> Profiles => this.app.config.Profiles.Concat(this.SshProfiles.Where(profile => !this.app.config.Profiles.Any(configured => string.Equals(configured.Name, profile.Name, StringComparison.OrdinalIgnoreCase))));
     internal IReadOnlyList<TerminalProfile> SshProfiles
@@ -133,16 +134,20 @@ internal sealed class TerminalServices(Application app) : TerminalApplicationPar
             catch (Exception exception) when (exception is InvalidOperationException or System.ComponentModel.Win32Exception) { this.State.error = exception.Message; }
             return;
         }
-        if (!OperatingSystem.IsWindows()) return;
-        var encoded = Convert.ToBase64String(System.Text.Encoding.Unicode.GetBytes(title + "\n" + message));
-        try
+        if (OperatingSystem.IsWindows() && this.app.WindowHandle != 0)
         {
-            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("powershell.exe")
+            this.windowsNotifications ??= new WindowsTrayNotifications(this.app.WindowHandle, TerminalStrings.ApplicationName);
+            if (!this.windowsNotifications.Show(title, message, TerminalUiState.Now))
             {
-                UseShellExecute = false, CreateNoWindow = true,
-                ArgumentList = { "-NoProfile", "-NonInteractive", "-Command", "Add-Type -AssemblyName System.Windows.Forms; $n=New-Object System.Windows.Forms.NotifyIcon; $n.Icon=[System.Drawing.SystemIcons]::Information; $v=[Text.Encoding]::Unicode.GetString([Convert]::FromBase64String('" + encoded + "')).Split([char]10,2); $n.BalloonTipTitle=$v[0]; $n.BalloonTipText=$v[1]; $n.Visible=$true; $n.ShowBalloonTip(4000); Start-Sleep -Seconds 5; $n.Dispose()" }
-            });
+                this.State.error = TerminalStrings.WindowsNotificationUnavailable;
+                this.app.Invalidate();
+            }
         }
-        catch (Exception exception) when (exception is InvalidOperationException or System.ComponentModel.Win32Exception) { this.State.error = exception.Message; }
     }
+
+    internal int NotificationDelay(long now) => this.windowsNotifications?.Delay(now) ?? int.MaxValue;
+
+    internal void UpdateNotifications(long now) => this.windowsNotifications?.Update(now);
+
+    internal void CloseNotifications() => this.windowsNotifications?.Dispose();
 }

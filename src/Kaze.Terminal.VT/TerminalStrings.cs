@@ -182,6 +182,7 @@ public static class TerminalStrings
     public static string AboutDescription => Get(nameof(AboutDescription));
     public static string AboutFeatures => Get(nameof(AboutFeatures));
     public static string TerminalBell => Get(nameof(TerminalBell));
+    public static string WindowsNotificationUnavailable => Get(nameof(WindowsNotificationUnavailable));
     public static string Shell => Get(nameof(Shell));
     public static string FontSizeMustBeNumber => Get(nameof(FontSizeMustBeNumber));
     public static string UiFontSizeMustBeNumber => Get(nameof(UiFontSizeMustBeNumber));
