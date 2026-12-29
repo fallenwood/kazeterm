@@ -8,6 +8,7 @@ public sealed class TerminalLayout : IDisposable
     private int active;
     private readonly Dictionary<TerminalTab, Action> listeners = [];
     private readonly Dictionary<TerminalPane, Action<byte[]>> outputListeners = [];
+    private readonly Dictionary<TerminalPane, Action<int>> exitedListeners = [];
 
     public TerminalLayout(Action<string>? report = null, Func<string?>? clipboard = null)
     {
@@ -22,6 +23,7 @@ public sealed class TerminalLayout : IDisposable
     public TerminalSession? ActiveSession => this.Active?.Active?.Session;
     public event Action? Changed;
     public event Action<TerminalTab, TerminalPane, byte[]>? Output;
+    public event Action<TerminalTab, TerminalPane, int>? Exited;
     public event Action<TerminalPane>? PaneRemoved;
 
     public TerminalTab Add(string? directory = null, string? shell = null, string[]? arguments = null, string? title = null, string? group = null, bool pinned = false, IReadOnlyDictionary<string, string>? environment = null)
@@ -31,8 +33,8 @@ public sealed class TerminalLayout : IDisposable
         tab.Root = new TerminalPane(this.CreateSession(directory, shell, arguments, environment));
         tab.Active = tab.Root;
         this.tabs.Add(tab);
-        this.Watch(tab);
         this.active = this.tabs.Count - 1;
+        this.Watch(tab);
         this.Changed?.Invoke();
         return tab;
     }
@@ -43,13 +45,14 @@ public sealed class TerminalLayout : IDisposable
         var session = this.CreateSession(directory, shell, arguments, environment);
         if (this.listeners.TryGetValue(tab, out var listener)) session.Changed += listener;
         var next = new TerminalPane(session);
-        this.WatchOutput(tab, next);
         var parent = this.Parent(tab.Root, old);
         var split = new TerminalPane { Vertical = vertical, First = old, Second = next, Ratio = 0.5f };
         if (parent is null) tab.Root = split;
         else if (ReferenceEquals(parent.First, old)) parent.First = split;
         else parent.Second = split;
         tab.Active = next;
+        this.WatchOutput(tab, next);
+        this.WatchExited(tab, next);
         this.Changed?.Invoke();
         return next;
     }
@@ -275,13 +278,14 @@ public sealed class TerminalLayout : IDisposable
     {
         if (this.tabs.Contains(tab)) return;
         this.tabs.Add(tab);
-        this.Watch(tab);
         this.active = this.tabs.Count - 1;
+        this.Watch(tab);
         this.Changed?.Invoke();
     }
 
     public void Restore(TerminalWorkspaceState state, IReadOnlyDictionary<string, string>? environment = null)
     {
+        var added = new List<TerminalTab>();
         foreach (var tab in state.Tabs)
         {
             if (tab.Root is null) continue;
@@ -290,9 +294,13 @@ public sealed class TerminalLayout : IDisposable
             var panes = item.Panes().ToList();
             item.Active = panes.ElementAtOrDefault(Math.Clamp(tab.Active, 0, Math.Max(0, panes.Count - 1)));
             this.tabs.Add(item);
-            this.Watch(item);
+            added.Add(item);
         }
         this.active = this.tabs.Count == 0 ? -1 : Math.Clamp(state.Active, 0, this.tabs.Count - 1);
+        foreach (var item in added)
+        {
+            this.Watch(item);
+        }
         this.Changed?.Invoke();
     }
 
@@ -347,7 +355,15 @@ public sealed class TerminalLayout : IDisposable
         if (this.listeners.ContainsKey(tab)) return;
         Action listener = () => this.Changed?.Invoke();
         this.listeners[tab] = listener;
-        foreach (var pane in tab.Panes()) { if (pane.Session is { } session) session.Changed += listener; this.WatchOutput(tab, pane); }
+        foreach (var pane in tab.Panes())
+        {
+            if (pane.Session is { } session)
+            {
+                session.Changed += listener;
+            }
+            this.WatchOutput(tab, pane);
+            this.WatchExited(tab, pane);
+        }
     }
 
     private void Unwatch(TerminalTab tab)
@@ -360,6 +376,10 @@ public sealed class TerminalLayout : IDisposable
     {
         if (listener is not null && pane.Session is { } session) session.Changed -= listener;
         if (this.outputListeners.Remove(pane, out var output) && pane.Session is { } current) current.Output -= output;
+        if (this.exitedListeners.Remove(pane, out var exited) && pane.Session is { } exitedSession)
+        {
+            exitedSession.Exited -= exited;
+        }
     }
 
     private void WatchOutput(TerminalTab tab, TerminalPane pane)
@@ -368,6 +388,29 @@ public sealed class TerminalLayout : IDisposable
         Action<byte[]> listener = data => this.Output?.Invoke(tab, pane, data);
         this.outputListeners[pane] = listener;
         session.Output += listener;
+    }
+
+    private void WatchExited(TerminalTab tab, TerminalPane pane)
+    {
+        if (pane.Session is not { } session || this.exitedListeners.ContainsKey(pane))
+        {
+            return;
+        }
+
+        var notified = 0;
+        Action<int> listener = code =>
+        {
+            if (Interlocked.Exchange(ref notified, 1) == 0)
+            {
+                this.Exited?.Invoke(tab, pane, code);
+            }
+        };
+        this.exitedListeners[pane] = listener;
+        session.Exited += listener;
+        if (session.HasExited)
+        {
+            listener(session.ExitCode);
+        }
     }
 }
 

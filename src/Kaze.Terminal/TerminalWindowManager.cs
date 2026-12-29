@@ -41,6 +41,7 @@ internal sealed class TerminalWindowManager
                 if (application.IsClosing) application.Close();
                 if (application.TryFinishClose()) { application.Reset(); application.Dispose(); continue; }
                 application.ProcessActions();
+                if (application.TryFinishClose()) { application.Reset(); application.Dispose(); continue; }
                 application.Events();
             }
             foreach (var application in this.applications.ToArray()) application.RenderFrame();

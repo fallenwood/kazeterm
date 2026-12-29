@@ -324,4 +324,128 @@ public sealed partial class TerminalUiTests
         Assert.True(session.IsRunning);
         Assert.Same(session, Assert.Single(app.layout.Tabs).Active!.Session);
     }
+
+    [Fact]
+    public async Task ExitingShellAutomaticallyClosesExitedPanesAndTabsIncludingPinnedTabs()
+    {
+        if (!OperatingSystem.IsWindows() && !OperatingSystem.IsLinux() && !OperatingSystem.IsMacOS())
+        {
+            return;
+        }
+
+        using var app = MouseApplication();
+        app.config.RestoreWorkspace = false;
+        var kept = app.layout.Add(shell: "kaze-missing-shell", title: "Keep");
+        var keptPane = kept.Active!;
+        var (shell, exitArgs) = ExitShellCommand();
+
+        var splitExited = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var split = app.layout.Split(kept, true, shell: shell, arguments: exitArgs);
+        WaitForExit(split.Session!, splitExited);
+        await splitExited.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        app.ProcessActions();
+
+        Assert.Same(kept, Assert.Single(app.layout.Tabs));
+        Assert.Same(keptPane, kept.Root);
+        Assert.Same(keptPane, kept.Active);
+        Assert.DoesNotContain(split, app.State.views.Keys);
+
+        var tabExited = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var exiting = app.layout.Add(shell: shell, arguments: exitArgs, title: "Exiting", pinned: true);
+        app.ui.Overlay.RenameTab(exiting);
+        WaitForExit(exiting.Active!.Session!, tabExited);
+        await tabExited.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        app.ProcessActions();
+
+        Assert.Same(kept, Assert.Single(app.layout.Tabs));
+        Assert.Null(app.State.overlay);
+        Assert.False(app.closing);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ExitingLastTabShellHonorsCloseOnLastTabWithoutConfirmation(bool closeOnLastTab)
+    {
+        if (!OperatingSystem.IsWindows() && !OperatingSystem.IsLinux() && !OperatingSystem.IsMacOS())
+        {
+            return;
+        }
+
+        using var app = MouseApplication();
+        app.config.RestoreWorkspace = false;
+        app.config.Transitions = false;
+        app.config.CloseOnLastTab = closeOnLastTab;
+        app.config.Profiles.Add(new TerminalProfile { Name = "Fallback", Shell = "kaze-missing-shell" });
+        var (shell, exitArgs) = ExitShellCommand();
+
+        var exited = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var tab = app.layout.Add(shell: shell, arguments: exitArgs, title: "Last");
+        WaitForExit(tab.Active!.Session!, exited);
+        await exited.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        app.ProcessActions();
+
+        Assert.Null(app.State.overlay);
+        if (closeOnLastTab)
+        {
+            Assert.True(app.closing);
+            Assert.True(app.TryFinishClose());
+            Assert.Empty(app.layout.Tabs);
+            Assert.DoesNotContain(app.manager.Applications, value => value == app);
+        }
+        else
+        {
+            Assert.False(app.closing);
+            var replacement = Assert.Single(app.layout.Tabs);
+            Assert.NotSame(tab, replacement);
+        }
+    }
+
+    [Fact]
+    public async Task DetachedTabRoutesShellExitToDestinationWindow()
+    {
+        if (!OperatingSystem.IsWindows() && !OperatingSystem.IsLinux() && !OperatingSystem.IsMacOS())
+        {
+            return;
+        }
+
+        var manager = new TerminalWindowManager();
+        var config = new TerminalConfiguration { RestoreWorkspace = false, Transitions = false, CloseOnLastTab = true };
+        using var first = HeadlessWindow.Application(new LaunchOptions { Restore = false }, manager, config);
+        using var second = HeadlessWindow.Application(new LaunchOptions { Restore = false }, manager, config);
+        var kept = first.layout.Add(shell: "kaze-missing-shell", title: "Keep");
+        var shell = OperatingSystem.IsWindows() ? Environment.GetEnvironmentVariable("COMSPEC") ?? "cmd.exe" : "/bin/sh";
+        var interactiveArgs = OperatingSystem.IsWindows() ? new[] { "/d", "/k" } : [];
+        var moved = first.layout.Add(shell: shell, arguments: interactiveArgs, title: "Moved");
+        var session = moved.Active!.Session!;
+
+        Assert.True(first.layout.DetachTab(moved));
+        second.layout.AttachTab(moved);
+
+        var exited = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        WaitForExit(session, exited);
+
+        session.Write(OperatingSystem.IsWindows() ? "exit\r" : "exit\n");
+        await exited.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        first.ProcessActions();
+        second.ProcessActions();
+
+        Assert.Same(kept, Assert.Single(first.layout.Tabs));
+        Assert.False(first.closing);
+        Assert.True(second.closing);
+        Assert.Empty(second.layout.Tabs);
+    }
+
+    private static (string Shell, string[] Arguments) ExitShellCommand() => OperatingSystem.IsWindows()
+        ? (Environment.GetEnvironmentVariable("COMSPEC") ?? "cmd.exe", ["/d", "/c", "exit 0"])
+        : ("/bin/sh", ["-c", "exit 0"]);
+
+    private static void WaitForExit(TerminalSession session, TaskCompletionSource exited)
+    {
+        session.Exited += _ => exited.TrySetResult();
+        if (session.HasExited)
+        {
+            exited.TrySetResult();
+        }
+    }
 }

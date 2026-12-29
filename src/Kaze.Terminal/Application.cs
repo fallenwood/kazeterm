@@ -75,6 +75,16 @@ internal sealed partial class Application : IDisposable
         this.layout.Changed += this.Invalidate;
         this.layout.PaneRemoved += this.State.RemovePane;
         this.layout.Output += (tab, pane, data) => this.manager.Primary?.services.Publish(tab, data);
+        this.layout.Exited += (tab, pane, _) =>
+        {
+            if (this.IsCloseRequested || this.disposed)
+            {
+                return;
+            }
+
+            this.actions.Enqueue(() => this.sessions.CloseExitedPane(tab, pane));
+            this.Invalidate();
+        };
         this.window = (windowFactory ?? Window.Create)(WindowOptions.Default with
         {
             Title = TerminalStrings.ApplicationName, Size = new Vector2D<int>(this.config.Width, this.config.Height), API = GraphicsAPI.None,
@@ -152,6 +162,7 @@ internal sealed partial class Application : IDisposable
 
     internal void Initialize() => this.window.Initialize();
     internal bool IsClosing => this.window.IsClosing;
+    internal bool IsCloseRequested => this.closeRequested || this.closing;
     internal bool IsInitialized => this.window.IsInitialized;
     internal void Events()
     {
