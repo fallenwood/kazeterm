@@ -13,6 +13,7 @@ public sealed class TerminalSession : IDisposable
     private IPseudoTerminal? terminal;
     private string? workingDirectory;
     private int exitCode;
+    private int exited;
     private int disposed;
 
     public TerminalSession(string? workingDirectory = null, Action<string>? report = null, Func<string?>? clipboard = null, IReadOnlyDictionary<string, string>? environment = null)
@@ -37,6 +38,7 @@ public sealed class TerminalSession : IDisposable
     public string Name { get; set; } = TerminalStrings.Terminal;
     public bool IsRunning => this.terminal?.IsRunning == true;
     public bool IsStarted => this.terminal is not null;
+    public bool HasExited => Volatile.Read(ref this.exited) != 0;
     public int ExitCode => this.exitCode;
     public string? WorkingDirectory => this.workingDirectory;
     public string? Shell { get; private set; }
@@ -76,6 +78,7 @@ public sealed class TerminalSession : IDisposable
         terminal.Exited += code =>
         {
             this.exitCode = code;
+            Volatile.Write(ref this.exited, 1);
             this.Exited?.Invoke(code);
             this.Changed?.Invoke();
         };

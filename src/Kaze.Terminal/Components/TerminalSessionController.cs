@@ -33,6 +33,7 @@ internal sealed class TerminalSessionController(Application app) : TerminalAppli
             this.app.Close();
             return;
         }
+        this.ClearTabUiState(tab);
         this.app.layout.CloseTab(tab);
         if (this.app.layout.Tabs.Count == 0) this.NewTab();
     }
@@ -41,6 +42,71 @@ internal sealed class TerminalSessionController(Application app) : TerminalAppli
     {
         if (ReferenceEquals(tab.Root, pane)) this.CloseTab(tab);
         else this.app.layout.ClosePane(tab, pane);
+    }
+
+    internal void CloseExitedPane(TerminalTab tab, TerminalPane pane)
+    {
+        if (this.app.IsCloseRequested || this.app.disposed || !this.app.layout.Tabs.Contains(tab) || !tab.Panes().Contains(pane))
+        {
+            return;
+        }
+
+        if (ReferenceEquals(tab.Root, pane))
+        {
+            this.CloseTabOnExit(tab);
+            return;
+        }
+
+        this.app.layout.ClosePane(tab, pane);
+        this.app.Invalidate();
+    }
+
+    private void CloseTabOnExit(TerminalTab tab)
+    {
+        if (this.app.layout.Tabs.Count == 1 && this.app.config.CloseOnLastTab)
+        {
+            this.app.CloseWithoutConfirmation();
+            return;
+        }
+
+        this.ClearTabUiState(tab);
+        this.app.layout.CloseTab(tab);
+        if (this.app.layout.Tabs.Count == 0)
+        {
+            this.NewTab();
+        }
+        else
+        {
+            this.app.Invalidate();
+        }
+    }
+
+    private void ClearTabUiState(TerminalTab tab)
+    {
+        if (this.app.manager.Drag is { } drag)
+        {
+            if (ReferenceEquals(drag.Tab, tab))
+            {
+                this.app.inputController.Mouse.ClearTabDrag(drag);
+            }
+            else if (ReferenceEquals(drag.Drop.Tab, tab))
+            {
+                drag.Drop = default;
+            }
+        }
+
+        if (ReferenceEquals(this.State.contextTab, tab))
+        {
+            if (this.State.overlay == TerminalIds.RenameTab)
+            {
+                this.app.ui.Overlay.Cancel();
+            }
+
+            if (this.State.menu is "tab" or "groups")
+            {
+                this.State.menu = null;
+            }
+        }
     }
 
     internal void ApplyConfiguration()

@@ -239,7 +239,10 @@ internal sealed partial class UnixPseudoTerminal(string shell, string[] argument
             }
 
             Volatile.Write(ref this.running, 0);
-            this.Exited?.Invoke(this.exitCode);
+            if (Volatile.Read(ref this.disposed) == 0)
+            {
+                this.Exited?.Invoke(this.exitCode);
+            }
         }
     }
 
