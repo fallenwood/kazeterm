@@ -15,6 +15,7 @@ internal sealed class TerminalKeyboardController(Application app) : TerminalAppl
     {
         if (this.State.overlay == TerminalIds.CloseWindow) return;
         if (char.IsControl(value) || keyboard.IsKeyPressed(Key.ControlLeft) || keyboard.IsKeyPressed(Key.ControlRight)) return;
+        this.app.inputController.Mouse.Typing();
         if (this.State.hintsActive)
         {
             var copyMode = keyboard.IsKeyPressed(Key.ShiftLeft) || keyboard.IsKeyPressed(Key.ShiftRight);
@@ -54,6 +55,7 @@ internal sealed class TerminalKeyboardController(Application app) : TerminalAppl
     internal void KeyDown(IKeyboard keyboard, Key key, int scancode)
     {
         if (key is Key.ControlLeft or Key.ControlRight) this.app.inputController.Mouse.ControlChanged(keyboard);
+        if (key is not (Key.ControlLeft or Key.ControlRight or Key.ShiftLeft or Key.ShiftRight or Key.AltLeft or Key.AltRight or Key.SuperLeft or Key.SuperRight)) this.app.inputController.Mouse.Typing();
         if (this.repeat is { } current && current.Key == key && ReferenceEquals(current.Keyboard, keyboard)) return;
         if (key is not (Key.ControlLeft or Key.ControlRight or Key.ShiftLeft or Key.ShiftRight or Key.AltLeft or Key.AltRight or Key.SuperLeft or Key.SuperRight)) this.StopRepeat();
         var control = keyboard.IsKeyPressed(Key.ControlLeft) || keyboard.IsKeyPressed(Key.ControlRight);

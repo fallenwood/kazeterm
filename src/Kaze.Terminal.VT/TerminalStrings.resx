@@ -65,6 +65,7 @@
   <data name="VerticalTabs" xml:space="preserve"><value>Vertical tabs</value></data>
   <data name="TabBarVisible" xml:space="preserve"><value>Tab bar visible</value></data>
   <data name="FocusOnHover" xml:space="preserve"><value>Focus on hover</value></data>
+  <data name="HideMouseWhenTyping" xml:space="preserve"><value>Hide mouse when typing</value></data>
   <data name="Minimap" xml:space="preserve"><value>Minimap</value></data>
   <data name="Scrollback" xml:space="preserve"><value>Scrollback</value></data>
   <data name="ScrollbackMode" xml:space="preserve"><value>Scrollback mode</value></data>
@@ -172,6 +173,7 @@
   <data name="VerticalTabsDescription" xml:space="preserve"><value>Place tabs in a vertical sidebar.</value></data>
   <data name="TabBarVisibleDescription" xml:space="preserve"><value>Show or hide the tab bar.</value></data>
   <data name="FocusOnHoverDescription" xml:space="preserve"><value>Focus a pane when the pointer moves over it.</value></data>
+  <data name="HideMouseWhenTypingDescription" xml:space="preserve"><value>Hide the pointer while typing in the terminal. Move the mouse to show it again.</value></data>
   <data name="MinimapDescription" xml:space="preserve"><value>Replace the scrollbar with an overview of terminal history.</value></data>
   <data name="ScrollbackDescription" xml:space="preserve"><value>Maximum history lines to retain. 0 disables history in both modes; a negative number enables unlimited history only in Page buffer mode.</value></data>
   <data name="ScrollbackModeDescription" xml:space="preserve"><value>Choose how terminal history is stored in memory.</value></data>

@@ -64,6 +64,7 @@ public static class TerminalIds
     public const string VerticalTabs = "Vertical tabs";
     public const string TabBarVisible = "Tab bar visible";
     public const string FocusOnHover = "Focus on hover";
+    public const string HideMouseWhenTyping = "Hide mouse when typing";
     public const string Minimap = "Minimap";
     public const string Scrollback = "Scrollback";
     public const string ScrollbackMode = "Scrollback mode";

@@ -132,6 +132,17 @@ public sealed class TerminalShellIntegrationState
         }
     }
 
+    internal void Reflow(Func<long, int, (long Row, int Column)> position)
+    {
+        foreach (var block in this.blocks)
+        {
+            (block.PromptRow, block.PromptColumn) = position(block.PromptRow, block.PromptColumn);
+            if (block.InputStartRow is { } input) (block.InputStartRow, block.InputStartColumn) = position(input, block.InputStartColumn);
+            if (block.OutputStartRow is { } start) (block.OutputStartRow, block.OutputStartColumn) = position(start, block.OutputStartColumn);
+            if (block.OutputEndRow is { } end) (block.OutputEndRow, block.OutputEndColumn) = position(end, block.OutputEndColumn);
+        }
+    }
+
     public void Reset()
     {
         this.blocks.Clear();

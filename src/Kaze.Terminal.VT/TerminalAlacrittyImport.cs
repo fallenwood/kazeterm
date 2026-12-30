@@ -56,7 +56,7 @@ public static class TerminalAlacrittyImport
         if (float.TryParse(Get("window.opacity"), NumberStyles.Float, CultureInfo.InvariantCulture, out var opacity) && float.IsFinite(opacity)) current.BackgroundOpacity = opacity;
         if (bool.TryParse(Get("window.blur"), out var blur)) current.BackgroundBlur = blur;
         if (bool.TryParse(Get("selection.save_to_clipboard"), out var copy)) current.CopyOnSelect = copy;
-        if (bool.TryParse(Get("mouse.hide_when_typing"), out var hide)) current.FocusOnHover = !hide;
+        if (bool.TryParse(Get("mouse.hide_when_typing"), out var hide)) current.HideMouseWhenTyping = hide;
         if ((Get("general.working_directory") ?? Get("working_directory")) is { } directory) current.WorkingDirectory = directory;
         foreach (var value in values.Where(value => value.Key.StartsWith("env.", StringComparison.OrdinalIgnoreCase))) current.Environment[value.Key[4..]] = value.Value;
         foreach (var value in values.Where(value => value.Key.StartsWith("colors.", StringComparison.OrdinalIgnoreCase)))

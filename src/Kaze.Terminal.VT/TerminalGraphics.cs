@@ -531,6 +531,19 @@ public sealed class TerminalGraphics : IDisposable
         this.Changed?.Invoke();
     }
 
+    internal void Reflow(Func<int, int> row)
+    {
+        lock (this.placements)
+        {
+            for (var index = 0; index < this.placements.Count; index++)
+            {
+                var placement = this.placements[index];
+                this.placements[index] = placement with { Row = row(placement.Row) };
+            }
+            this.PruneHistory();
+        }
+    }
+
     public void Scroll(int rows)
     {
         lock (this.placements)

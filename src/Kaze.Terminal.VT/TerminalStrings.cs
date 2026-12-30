@@ -68,6 +68,7 @@ public static class TerminalStrings
     public static string VerticalTabs => Get(nameof(VerticalTabs));
     public static string TabBarVisible => Get(nameof(TabBarVisible));
     public static string FocusOnHover => Get(nameof(FocusOnHover));
+    public static string HideMouseWhenTyping => Get(nameof(HideMouseWhenTyping));
     public static string Minimap => Get(nameof(Minimap));
     public static string Scrollback => Get(nameof(Scrollback));
     public static string ScrollbackMode => Get(nameof(ScrollbackMode));
@@ -176,7 +177,7 @@ public static class TerminalStrings
     {
         TerminalIds.RestoreWorkspace => Get("RestoreWorkspaceDescription"), TerminalIds.CloseLastTab => Get("CloseLastTabDescription"), TerminalIds.WorkingDirectory => Get("WorkingDirectoryDescription"),
         TerminalIds.VerticalTabs => Get("VerticalTabsDescription"), TerminalIds.TabBarVisible => Get("TabBarVisibleDescription"), TerminalIds.FocusOnHover => Get("FocusOnHoverDescription"),
-        TerminalIds.Minimap => Get("MinimapDescription"), TerminalIds.Scrollback => Get("ScrollbackDescription"), TerminalIds.ScrollbackMode => Get("ScrollbackModeDescription"),
+        TerminalIds.HideMouseWhenTyping => Get("HideMouseWhenTypingDescription"), TerminalIds.Minimap => Get("MinimapDescription"), TerminalIds.Scrollback => Get("ScrollbackDescription"), TerminalIds.ScrollbackMode => Get("ScrollbackModeDescription"),
         TerminalIds.CopyOnSelect => Get("CopyOnSelectDescription"), TerminalIds.Bell => Get("BellDescription"), TerminalIds.KeyDebug => Get("KeyDebugDescription"),
         TerminalIds.DefaultProfile => Get("DefaultProfileDescription"), TerminalIds.FontFamily => Get("FontFamilyDescription"), TerminalIds.FontSize => Get("FontSizeDescription"),
         TerminalIds.UiFontFamily => Get("UiFontFamilyDescription"), TerminalIds.UiFontSize => Get("UiFontSizeDescription"),
@@ -260,7 +261,7 @@ public static class TerminalStrings
         TerminalIds.Appearance => Appearance, TerminalIds.Notifications => Notifications, TerminalIds.Animation => Animation, TerminalIds.Updates => Updates, TerminalIds.Advanced => Advanced,
         TerminalIds.Environment => Environment, TerminalIds.Imports => Imports, TerminalIds.RestoreWorkspace => RestoreWorkspace, TerminalIds.CloseLastTab => CloseLastTab,
         TerminalIds.WorkingDirectory => WorkingDirectory, TerminalIds.VerticalTabs => VerticalTabs, TerminalIds.TabBarVisible => TabBarVisible, TerminalIds.FocusOnHover => FocusOnHover,
-        TerminalIds.Minimap => Minimap, TerminalIds.Scrollback => Scrollback, TerminalIds.ScrollbackMode => ScrollbackMode, TerminalIds.CopyOnSelect => CopyOnSelect, TerminalIds.Bell => Bell, TerminalIds.KeyDebug => KeyDebug,
+        TerminalIds.HideMouseWhenTyping => HideMouseWhenTyping, TerminalIds.Minimap => Minimap, TerminalIds.Scrollback => Scrollback, TerminalIds.ScrollbackMode => ScrollbackMode, TerminalIds.CopyOnSelect => CopyOnSelect, TerminalIds.Bell => Bell, TerminalIds.KeyDebug => KeyDebug,
         TerminalIds.NewProfile => NewProfile, TerminalIds.DiscoverProfiles => DiscoverProfiles, TerminalIds.ImportAlacritty => ImportAlacritty,
         TerminalIds.ProfileName => ProfileName, TerminalIds.ProfileArguments => ProfileArguments, TerminalIds.ProfileDirectory => ProfileDirectory, TerminalIds.ProfileEnvironment => ProfileEnvironment,
         TerminalIds.ProfileShell => ProfileShell, TerminalIds.DefaultProfile => DefaultProfile, TerminalIds.FontFamily => FontFamily, TerminalIds.FontSize => FontSize, TerminalIds.BlinkingCursor => BlinkingCursor, TerminalIds.Transitions => Transitions,

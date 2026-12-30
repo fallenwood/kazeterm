@@ -13,11 +13,13 @@ internal sealed class TerminalMouseController(Application app) : TerminalApplica
 {
     private IMouse? pointer;
     private IKeyboard? modifierKeyboard;
+    private bool pointerHidden;
     internal Action<Uri> OpenLink { get; set; } = uri => { using var process = Process.Start(new ProcessStartInfo(uri.AbsoluteUri) { UseShellExecute = true }); };
 
     internal void MouseDown(IMouse mouse, MouseButton button)
     {
         this.pointer = mouse;
+        this.ShowPointer();
         var point = this.app.LayoutPosition(mouse.Position.X, mouse.Position.Y);
         if (button == MouseButton.Left && !this.State.mousePressed)
         {
@@ -61,6 +63,26 @@ internal sealed class TerminalMouseController(Application app) : TerminalApplica
         }
         if (this.HandleSidebarDrag(mouse, point) || this.HandleChromeClick(point) || this.HandleSearchClick(point) || this.HandleTabClick(point) || this.HandleWindowDrag(point) || this.HandleScrollbarClick(point)) return;
         this.HandlePaneClick(mouse, point);
+    }
+
+    internal void Typing()
+    {
+        if (!this.app.config.HideMouseWhenTyping || this.State.settingsVisible || this.State.overlay is not null || this.State.menu is not null || this.State.searchFocused) return;
+        if (this.pointerHidden || this.pointer?.Cursor is not { } cursor || !cursor.IsSupported(CursorMode.Hidden)) return;
+        this.pointerHidden = true;
+        this.RefreshCursor();
+    }
+
+    private void ShowPointer()
+    {
+        if (!this.pointerHidden) return;
+        this.pointerHidden = false;
+        this.RefreshCursor();
+    }
+
+    internal void RefreshCursor()
+    {
+        if (this.pointer is { } mouse) this.UpdateCursor(mouse, this.State.hover);
     }
 
     private bool ShiftPressed() => (this.app.keyboard ?? this.modifierKeyboard) is { } keyboard && (keyboard.IsKeyPressed(Key.ShiftLeft) || keyboard.IsKeyPressed(Key.ShiftRight));
@@ -548,6 +570,8 @@ internal sealed class TerminalMouseController(Application app) : TerminalApplica
     {
         this.pointer = mouse;
         var point = this.app.LayoutPosition(position.X, position.Y);
+        var moved = point != this.State.hover;
+        if (moved) this.ShowPointer();
         if (this.State.mousePressed && !mouse.IsButtonPressed(MouseButton.Left))
         {
             this.State.mousePressed = false;
@@ -680,7 +704,7 @@ internal sealed class TerminalMouseController(Application app) : TerminalApplica
             }
             else this.State.applicationMousePosition = null;
         }
-        if (this.app.config.FocusOnHover && this.State.dragPane is null && this.app.layout.Active is { } active)
+        if (moved && this.app.config.FocusOnHover && !this.State.settingsVisible && this.State.menu is null && this.State.dragPane is null && this.app.layout.Active is { } active)
         {
             var pane = this.State.paneRects.FirstOrDefault(value => value.Rect.Contains(point));
             if (pane.Pane is not null && !ReferenceEquals(pane.Pane, active.Active)) this.app.layout.Focus(active, pane.Pane);
@@ -913,6 +937,13 @@ internal sealed class TerminalMouseController(Application app) : TerminalApplica
     private void UpdateCursor(IMouse mouse, SKPoint point)
     {
         if (mouse.Cursor is not { } cursor) return;
+        if (!this.app.config.HideMouseWhenTyping) this.pointerHidden = false;
+        if (this.pointerHidden)
+        {
+            if (cursor.IsSupported(CursorMode.Hidden) && cursor.CursorMode != CursorMode.Hidden) cursor.CursorMode = CursorMode.Hidden;
+            return;
+        }
+        if (cursor.CursorMode == CursorMode.Hidden && cursor.IsSupported(CursorMode.Normal)) cursor.CursorMode = CursorMode.Normal;
         var edge = this.State.windowResize != NativeWindowChrome.ResizeEdge.None ? this.State.windowResize : this.WindowResizeHit(point);
         var divider = this.State.dividerDrag ?? this.State.dividerRects.FirstOrDefault(value => value.Rect.Contains(point)).Pane;
         var scrollbar = this.State.scrollPane is not null || this.State.scrollbars.Any(value => value.Geometry.Contains(point) && (value.Geometry.Track.Bottom < this.app.LayoutHeight - 3 || point.Y < this.app.LayoutHeight - 3));
@@ -992,6 +1023,8 @@ internal sealed class TerminalMouseController(Application app) : TerminalApplica
 
     internal void MouseScroll(IMouse mouse, ScrollWheel wheel)
     {
+        this.pointer = mouse;
+        this.ShowPointer();
         var point = this.app.LayoutPosition(mouse.Position.X, mouse.Position.Y);
         if (this.State.menu is not null && this.State.menuRect.Contains(point))
         {
