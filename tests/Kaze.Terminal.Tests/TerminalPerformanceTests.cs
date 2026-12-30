@@ -162,6 +162,67 @@ public sealed class TerminalPerformanceTests
     }
 
     [Fact]
+    public void UnchangedHintsShaderAndSelectionDoNotRedrawCachedRows()
+    {
+        using var view = new TerminalView(15);
+        var buffer = new TerminalBuffer(20, 3);
+        buffer.Write("first\r\nsecond\r\nthird");
+        using var bitmap = new SKBitmap(240, 90);
+        using var canvas = new SKCanvas(bitmap);
+        var palette = new TerminalPalette(SKColors.Black, SKColors.White, SKColors.Blue, SKColors.White);
+        var bounds = new SKRect(0, 0, 240, 90);
+        view.Draw(canvas, buffer, bounds, palette, false, false);
+        view.Draw(canvas, buffer, bounds, palette, false, false);
+        Assert.Equal(0, view.LastRowsRedrawn);
+        view.SetHints([], string.Empty);
+        view.SetHints([], string.Empty);
+        view.SetMatches([], -1);
+        view.SetMatches([], -1);
+        Assert.True(view.SetCustomShader(null));
+        Assert.True(view.SetCustomShader(string.Empty));
+        view.ApplyConfiguration(new TerminalConfiguration { FontSize = 15, FontFamily = null, CustomBoxDrawing = false });
+        view.Draw(canvas, buffer, bounds, palette, false, false);
+        Assert.Equal(0, view.LastRowsRedrawn);
+        view.WordAt(buffer, (2, 1));
+        view.Draw(canvas, buffer, bounds, palette, false, false);
+        Assert.Equal(1, view.LastRowsRedrawn);
+        view.WordAt(buffer, (2, 1));
+        view.Select(buffer, (6, 1), true);
+        view.Draw(canvas, buffer, bounds, palette, false, false);
+        Assert.Equal(0, view.LastRowsRedrawn);
+        view.ClearSelection();
+        view.Draw(canvas, buffer, bounds, palette, false, false);
+        Assert.Equal(1, view.LastRowsRedrawn);
+    }
+
+    [Fact]
+    public void SelectionMovesWithCachedRowsWhileNewOutputRedrawsOnlyTheNewRow()
+    {
+        using var view = new TerminalView(15);
+        var buffer = new TerminalBuffer(20, 4, 16);
+        buffer.Write("row0\r\nrow1\r\nrow2\r\nrow3");
+        using var bitmap = new SKBitmap(240, 120);
+        using var canvas = new SKCanvas(bitmap);
+        var palette = new TerminalPalette(SKColors.Black, SKColors.White, SKColors.Blue, SKColors.White);
+        var bounds = new SKRect(0, 0, 240, 120);
+        view.Draw(canvas, buffer, bounds, palette, false, false);
+        view.WordAt(buffer, (1, 1));
+        view.Draw(canvas, buffer, bounds, palette, false, false);
+        Assert.Equal(1, view.LastRowsRedrawn);
+        buffer.Write("\r\nrow4");
+        view.Draw(canvas, buffer, bounds, palette, false, false);
+        Assert.Equal(1, view.LastRowsRedrawn);
+        Assert.Equal("row1", view.SelectedText(buffer));
+        var x = (int)(10 + view.CellWidth / 2);
+        Assert.Equal(SKColors.Blue, bitmap.GetPixel(x, 8));
+        buffer.Scroll(1);
+        view.Draw(canvas, buffer, bounds, palette, false, false);
+        Assert.Equal(1, view.LastRowsRedrawn);
+        Assert.Equal("row1", view.SelectedText(buffer));
+        Assert.Equal(SKColors.Blue, bitmap.GetPixel(x, 6 + (int)view.CellHeight + 2));
+    }
+
+    [Fact]
     public void RowBitmapsKeepFractionalDpiAndPaneOffsetsAligned()
     {
         using var view = new TerminalView(15);

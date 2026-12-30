@@ -647,6 +647,82 @@ public sealed partial class TerminalUiTests
     }
 
     [Fact]
+    public void DoubleClickKeepsTheSelectedWordAndDoesNotRedrawUnchangedPaneRows()
+    {
+        using var app = MouseApplication();
+        var tab = app.layout.Add(shell: "kaze-missing-shell");
+        var pane = tab.Active!;
+        var buffer = pane.Session!.Buffer;
+        var view = app.sessions.View(pane);
+        using var bitmap = new SKBitmap(800, 600);
+        using var canvas = new SKCanvas(bitmap);
+        var bounds = new UiRect(0, 0, 800, 600);
+        app.ui.Render(canvas, bounds);
+        buffer.Write("commit abcdef1234 message");
+        app.ui.Render(canvas, bounds);
+        var rect = app.State.paneRects.Single().Rect;
+        var x = rect.Left + 10 + view.CellWidth * 9.5f;
+        var y = rect.Top + 8;
+        var mouse = MouseAt(x, y);
+        app.inputController.Mouse.MouseMove(mouse, mouse.Position);
+        var changed = 0;
+        app.layout.Changed += () => changed++;
+        app.inputController.Mouse.MouseDown(mouse, MouseButton.Left);
+        app.inputController.Mouse.MouseUp(mouse, MouseButton.Left);
+        app.inputController.Mouse.MouseDown(mouse, MouseButton.Left);
+        app.inputController.Mouse.MouseDoubleClick(mouse, MouseButton.Left, mouse.Position);
+        app.ui.Render(canvas, bounds);
+        Assert.Equal("abcdef1234", view.SelectedText(buffer));
+        Assert.Equal(0, changed);
+        app.dirty = 0;
+        ((MouseStub)(object)mouse).Position = new Vector2(x + 1, y);
+        app.inputController.Mouse.MouseMove(mouse, mouse.Position);
+        Assert.Equal(0, app.dirty);
+        ((MouseStub)(object)mouse).Position = new Vector2(x - 2 * view.CellWidth, y);
+        app.inputController.Mouse.MouseMove(mouse, mouse.Position);
+        Assert.Equal("abcdef1234", view.SelectedText(buffer));
+        Assert.Equal(0, app.dirty);
+        ((MouseStub)(object)mouse).Position = new Vector2(x + 2 * view.CellWidth, y);
+        app.inputController.Mouse.MouseMove(mouse, mouse.Position);
+        Assert.Equal("abcdef1234", view.SelectedText(buffer));
+        Assert.Equal(0, app.dirty);
+        app.inputController.Mouse.MouseUp(mouse, MouseButton.Left);
+        Assert.Equal("abcdef1234", view.SelectedText(buffer));
+        app.ui.Render(canvas, bounds);
+        app.ui.Render(canvas, bounds);
+        Assert.Equal(0, view.LastRowsRedrawn);
+    }
+
+    [Fact]
+    public void MouseMovementInPaneDoesNotInvalidateUnlessItChangesHoverOrSelection()
+    {
+        using var app = MouseApplication();
+        var pane = app.layout.Add(shell: "kaze-missing-shell").Active!;
+        using var bitmap = new SKBitmap(800, 600);
+        using var canvas = new SKCanvas(bitmap);
+        var bounds = new UiRect(0, 0, 800, 600);
+        app.ui.Render(canvas, bounds);
+        var rect = app.State.paneRects.Single().Rect;
+        var mouse = MouseAt(rect.Left + 70, rect.Top + 80);
+        app.inputController.Mouse.MouseMove(mouse, mouse.Position);
+        app.dirty = 0;
+        ((MouseStub)(object)mouse).Position = new Vector2(rect.Left + 72, rect.Top + 81);
+        app.inputController.Mouse.MouseMove(mouse, mouse.Position);
+        Assert.Equal(0, app.dirty);
+        ((MouseStub)(object)mouse).Position = new Vector2(rect.Left + 110, rect.Top + 81);
+        app.inputController.Mouse.MouseMove(mouse, mouse.Position);
+        Assert.Equal(0, app.dirty);
+        var scrollbar = app.State.scrollbars.Single().Geometry;
+        ((MouseStub)(object)mouse).Position = new Vector2(scrollbar.Track.Left + 1, scrollbar.Track.MidY);
+        app.inputController.Mouse.MouseMove(mouse, mouse.Position);
+        Assert.Equal(1, app.dirty);
+        app.dirty = 0;
+        ((MouseStub)(object)mouse).Position = new Vector2(rect.MidX, 15);
+        app.inputController.Mouse.MouseMove(mouse, mouse.Position);
+        Assert.Equal(1, app.dirty);
+    }
+
+    [Fact]
     public void MouseSelectionFollowsItsLineWhenThePaneScrolls()
     {
         using var app = MouseApplication();

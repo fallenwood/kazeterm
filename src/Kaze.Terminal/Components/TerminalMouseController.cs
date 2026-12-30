@@ -131,6 +131,7 @@ internal sealed class TerminalMouseController(Application app) : TerminalApplica
         if (pane.Pane?.Session is not { } session || !session.Buffer.ApplicationMouse) return false;
         if (this.State.scrollbars.Any(value => ReferenceEquals(value.Pane, pane.Pane) && value.Geometry.Contains(point))) return false;
         this.State.dragPane = pane.Pane;
+        this.State.selectionDragPosition = null;
         this.State.applicationMouseButton = button;
         this.ReportPaneMouse(pane.Pane, pane.Rect, point, MouseButtonCode(button) | this.MouseModifiers());
         return true;
@@ -495,6 +496,7 @@ internal sealed class TerminalMouseController(Application app) : TerminalApplica
             return;
         }
         if (session.Buffer.ApplicationMouse && !this.ShiftPressed()) { this.ApplicationPaneMouse(point, MouseButton.Left); return; }
+        this.State.selectionDragPosition = position;
         var now = Environment.TickCount64;
         var sameSpot = now - this.State.lastClick < 500 && (Math.Abs(point.X - this.State.lastPoint.X) + Math.Abs(point.Y - this.State.lastPoint.Y)) < 8;
         if (!this.ShiftPressed() && !sameSpot && !this.AltPressed()
@@ -581,7 +583,14 @@ internal sealed class TerminalMouseController(Application app) : TerminalApplica
             this.State.scrollDrag = null;
             this.app.Invalidate();
         }
-        if (this.State.hover != point) { this.State.hover = point; this.State.menuSelection = -1; this.State.settingsDropdownKeyboard = false; this.app.Invalidate(); }
+        if (moved)
+        {
+            var redraw = this.HoverChanged(this.State.hover, point);
+            this.State.hover = point;
+            this.State.menuSelection = -1;
+            this.State.settingsDropdownKeyboard = false;
+            if (redraw) this.app.Invalidate();
+        }
         this.UpdateCursor(mouse, point);
         if (this.State.overlay is not null)
         {
@@ -691,8 +700,14 @@ internal sealed class TerminalMouseController(Application app) : TerminalApplica
             if (pane.Rect.Width > 0)
             {
                 var view = this.app.sessions.View(this.State.dragPane);
-                view.Select(session.Buffer, view.CellAt(point.X, point.Y, pane.Rect.Left, pane.Rect.Top, session.Buffer), extend: true, block: this.AltPressed());
-                this.app.Invalidate();
+                var cell = view.CellAt(point.X, point.Y, pane.Rect.Left, pane.Rect.Top, session.Buffer);
+                if (this.State.selectionDragPosition != cell)
+                {
+                    this.State.selectionDragPosition = cell;
+                    if (this.State.clickCount >= 2 && view.SelectionContains(session.Buffer, cell)) return;
+                    view.Select(session.Buffer, cell, extend: true, block: this.AltPressed());
+                    this.app.Invalidate();
+                }
             }
         }
         if (!this.State.settingsVisible && !this.ShiftPressed() && this.State.menu is null && this.State.dragPane is null)
@@ -709,6 +724,24 @@ internal sealed class TerminalMouseController(Application app) : TerminalApplica
             var pane = this.State.paneRects.FirstOrDefault(value => value.Rect.Contains(point));
             if (pane.Pane is not null && !ReferenceEquals(pane.Pane, active.Active)) this.app.layout.Focus(active, pane.Pane);
         }
+    }
+
+    private bool HoverChanged(SKPoint previous, SKPoint next)
+    {
+        if (this.State.settingsVisible || this.State.overlay is not null || this.State.menu is not null ||
+            this.State.searchVisible && (this.State.searchCard.Contains(previous) || this.State.searchCard.Contains(next))) return true;
+        if (this.State.scrollbars.Any(value => value.Geometry.Contains(previous) != value.Geometry.Contains(next)) ||
+            this.State.dividerRects.Any(value => value.Rect.Contains(previous) != value.Rect.Contains(next)) ||
+            this.State.sidebarDivider.Contains(previous) != this.State.sidebarDivider.Contains(next)) return true;
+        var pane = this.State.paneRects.FirstOrDefault(value => value.Rect.Contains(previous));
+        if (pane.Pane is null || !ReferenceEquals(pane.Pane, this.State.paneRects.FirstOrDefault(value => value.Rect.Contains(next)).Pane)) return true;
+        if (this.ControlPressed() && pane.Pane.Session is { } session)
+        {
+            var view = this.app.sessions.View(pane.Pane);
+            var content = TerminalScrollBarGeometry.Content(pane.Rect, this.app.config.ShowMinimap);
+            return view.CellAt(previous.X, previous.Y, content.Left, content.Top, session.Buffer) != view.CellAt(next.X, next.Y, content.Left, content.Top, session.Buffer);
+        }
+        return false;
     }
 
     private void UpdateTabDrag(TerminalTabDrag drag, SKPoint point)
@@ -988,6 +1021,7 @@ internal sealed class TerminalMouseController(Application app) : TerminalApplica
             this.State.applicationMouseButton = null;
             this.State.applicationMousePosition = null;
             this.State.dragPane = null;
+            this.State.selectionDragPosition = null;
             if (button == MouseButton.Left && this.State.mousePressed) { this.State.mousePressed = false; this.app.Invalidate(); }
             return;
         }
@@ -1019,6 +1053,7 @@ internal sealed class TerminalMouseController(Application app) : TerminalApplica
         }
         this.State.dividerDrag = null;
         this.State.dragPane = null;
+        this.State.selectionDragPosition = null;
     }
 
     internal void MouseScroll(IMouse mouse, ScrollWheel wheel)

@@ -65,6 +65,7 @@ internal sealed class TerminalUiState : IDisposable
     internal SKRect titleDrag, searchCard, sidebarDivider, settingsSidebarDivider;
     internal TerminalPane? dividerDrag;
     internal TerminalPane? dragPane;
+    internal (int Column, int Row)? selectionDragPosition;
     internal Silk.NET.Input.MouseButton? applicationMouseButton;
     internal (TerminalPane Pane, int Column, int Row)? applicationMousePosition;
     internal TerminalPane? scrollPane;
@@ -291,7 +292,7 @@ internal sealed class TerminalUiState : IDisposable
         this.scrollbars.RemoveAll(value => ReferenceEquals(value.Pane, pane));
         this.dividerRects.RemoveAll(value => ReferenceEquals(value.Pane, pane));
         if (ReferenceEquals(this.dividerDrag, pane)) this.dividerDrag = null;
-        if (ReferenceEquals(this.dragPane, pane)) { this.dragPane = null; this.applicationMouseButton = null; }
+        if (ReferenceEquals(this.dragPane, pane)) { this.dragPane = null; this.selectionDragPosition = null; this.applicationMouseButton = null; }
         if (this.applicationMousePosition?.Pane == pane) this.applicationMousePosition = null;
         if (ReferenceEquals(this.scrollPane, pane)) { this.scrollPane = null; this.scrollDrag = null; }
         if (this.dragTab?.Root == pane) this.dragTab = null;

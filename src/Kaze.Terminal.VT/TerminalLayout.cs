@@ -86,7 +86,9 @@ public sealed class TerminalLayout : IDisposable
     public void Focus(TerminalTab tab, TerminalPane pane)
     {
         if (!tab.Panes().Contains(pane)) return;
-        if (tab.Zoomed is not null && !ReferenceEquals(tab.Zoomed, pane)) tab.Zoomed = null;
+        var changed = !ReferenceEquals(tab.Active, pane);
+        if (tab.Zoomed is not null && !ReferenceEquals(tab.Zoomed, pane)) { tab.Zoomed = null; changed = true; }
+        if (!changed) return;
         tab.Active = pane;
         this.SyncFocus();
         this.Changed?.Invoke();
