@@ -64,6 +64,14 @@ public static class TerminalChrome
         };
     }
 
+    public static TerminalChromePalette PopupPalette(TerminalChromePalette palette)
+        => palette with
+        {
+            Background = palette.Background.WithAlpha(255), Chrome = palette.Chrome.WithAlpha(255),
+            Border = palette.Border.WithAlpha(255), Hover = palette.Hover.WithAlpha(255),
+            Active = palette.Active.WithAlpha(255), Selection = palette.Selection.WithAlpha(255)
+        };
+
     public static float StyleRadius(TerminalChromePalette palette, float radius)
         => palette.Style != TerminalUiStyle.WinUi3 || radius <= 0 ? radius : radius >= 5 ? 8 : radius >= 4 ? 6 : radius;
 

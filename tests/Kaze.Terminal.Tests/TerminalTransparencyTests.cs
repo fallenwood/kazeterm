@@ -268,6 +268,162 @@ public sealed class TerminalTransparencyTests
         if (alpha > 0) Assert.Equal(app.State.Palette.Background.WithAlpha((byte)alpha), scrollbar);
     }
 
+    [Theory]
+    [InlineData(0f, TerminalUiStyle.Default, TerminalThemeIds.Dark)]
+    [InlineData(0.5f, TerminalUiStyle.WinUi3, TerminalThemeIds.Light)]
+    [InlineData(1f, TerminalUiStyle.Default, TerminalThemeIds.HighContrast)]
+    public void ContextAndProfileMenusKeepOpaqueSurfacesAndHover(float opacity, TerminalUiStyle style, string theme)
+    {
+        using var app = HeadlessWindow.Application(new LaunchOptions { Restore = false }, configuration: new TerminalConfiguration { BackgroundOpacity = opacity, UiStyle = style, Theme = theme });
+        app.layout.Add(shell: "missing-shell");
+        using var bitmap = new SKBitmap(800, 600);
+        using var canvas = new SKCanvas(bitmap);
+        var bounds = new UiRect(0, 0, 800, 600);
+        var palette = app.State.Palette;
+        Assert.Equal((byte)Math.Round(opacity * 255), palette.Chrome.Alpha);
+        foreach (var name in new[] { "pane", "profiles" })
+        {
+            app.ui.Menu.ShowMenu(name, new SKPoint(60, 100));
+            app.State.hover = new SKPoint(-1, -1);
+            canvas.Clear(SKColors.Transparent);
+            app.ui.Render(canvas, bounds);
+            var normal = app.State.menuRects[1].Rect;
+            Assert.Equal(palette.Chrome.WithAlpha(255), bitmap.GetPixel((int)normal.Left + 2, (int)normal.MidY));
+            var hovered = app.State.menuRects[0].Rect;
+            app.State.hover = new SKPoint(hovered.Left + 2, hovered.MidY);
+            canvas.Clear(SKColors.Transparent);
+            app.ui.Render(canvas, bounds);
+            Assert.Equal(palette.Hover.WithAlpha(255), bitmap.GetPixel((int)hovered.Left + 2, (int)hovered.MidY));
+            Assert.Equal(palette.Chrome.WithAlpha(255), bitmap.GetPixel((int)normal.Left + 2, (int)normal.MidY));
+        }
+    }
+
+    [Theory]
+    [InlineData(0f, TerminalUiStyle.Default, TerminalThemeIds.Dark)]
+    [InlineData(0.5f, TerminalUiStyle.WinUi3, TerminalThemeIds.Light)]
+    [InlineData(1f, TerminalUiStyle.Default, TerminalThemeIds.HighContrast)]
+    public void SettingsDropdownKeepsOpaqueSurfacesAndSelectionWithoutChangingSettingsOpacity(float opacity, TerminalUiStyle style, string theme)
+    {
+        using var app = HeadlessWindow.Application(new LaunchOptions { Restore = false }, configuration: new TerminalConfiguration { BackgroundOpacity = opacity, UiStyle = style, Theme = theme });
+        app.ui.Settings.ToggleSettings();
+        app.ui.Settings.SelectPage(TerminalSettingsPage.Terminal);
+        using var bitmap = new SKBitmap(800, 600);
+        using var canvas = new SKCanvas(bitmap);
+        var bounds = new UiRect(0, 0, 800, 600);
+        app.ui.Render(canvas, bounds);
+        app.ui.Settings.ToggleDropdown(TerminalIds.ScrollbackMode);
+        app.State.hover = new SKPoint(-1, -1);
+        canvas.Clear(SKColors.Transparent);
+        app.ui.Render(canvas, bounds);
+        var palette = app.State.Palette;
+        var normal = app.State.settingsDropdownRects.Single(value => value.Value == "page").Rect;
+        var selected = app.State.settingsDropdownRects.Single(value => value.Value == "ring").Rect;
+        Assert.Equal(palette.Chrome.WithAlpha(255), bitmap.GetPixel((int)normal.Left + 2, (int)normal.MidY));
+        Assert.Equal(palette.Hover.WithAlpha(255), bitmap.GetPixel((int)selected.Left + 2, (int)selected.MidY));
+        var outside = bitmap.GetPixel(795, 50);
+        if (opacity == 0) Assert.Equal(0, outside.Alpha);
+        else Assert.Equal(palette.Background, outside);
+        Assert.Equal((byte)Math.Round(opacity * 255), palette.Chrome.Alpha);
+    }
+
+    [Theory]
+    [InlineData(0f, TerminalUiStyle.Default, TerminalThemeIds.Dark)]
+    [InlineData(0.5f, TerminalUiStyle.WinUi3, TerminalThemeIds.Light)]
+    [InlineData(1f, TerminalUiStyle.Default, TerminalThemeIds.HighContrast)]
+    public void FontDropdownKeepsOpaqueSurfacesAndSelection(float opacity, TerminalUiStyle style, string theme)
+    {
+        using var app = HeadlessWindow.Application(new LaunchOptions { Restore = false }, configuration: new TerminalConfiguration { BackgroundOpacity = opacity, UiStyle = style, Theme = theme });
+        app.ui.Settings.ToggleSettings();
+        app.ui.Settings.SelectPage(TerminalSettingsPage.Font);
+        using var bitmap = new SKBitmap(800, 600);
+        using var canvas = new SKCanvas(bitmap);
+        var bounds = new UiRect(0, 0, 800, 600);
+        app.ui.Render(canvas, bounds);
+        app.State.fontOptions = [TerminalIds.System, "Custom UI"];
+        app.ui.Font.FocusFont(TerminalIds.UiFontFamily);
+        app.State.hover = new SKPoint(-1, -1);
+        canvas.Clear(SKColors.Transparent);
+        app.ui.Render(canvas, bounds);
+        var palette = app.State.Palette;
+        var normal = app.State.fontOptionRects.Single(value => value.Label == "Custom UI").Rect;
+        var selected = app.State.fontOptionRects.Single(value => value.Label == TerminalIds.System).Rect;
+        Assert.Equal(palette.Chrome.WithAlpha(255), bitmap.GetPixel((int)normal.Left + 2, (int)normal.MidY));
+        Assert.Equal(palette.Hover.WithAlpha(255), bitmap.GetPixel((int)selected.Left + 2, (int)selected.MidY));
+        Assert.Equal((byte)Math.Round(opacity * 255), palette.Chrome.Alpha);
+    }
+
+    [Theory]
+    [InlineData(0f, TerminalUiStyle.Default, TerminalThemeIds.Dark)]
+    [InlineData(0.5f, TerminalUiStyle.WinUi3, TerminalThemeIds.Light)]
+    [InlineData(1f, TerminalUiStyle.Default, TerminalThemeIds.HighContrast)]
+    public void DialogsKeepOpaqueCardsAndInputsWithoutMakingTheBackdropOpaque(float opacity, TerminalUiStyle style, string theme)
+    {
+        using var app = HeadlessWindow.Application(new LaunchOptions { Restore = false }, configuration: new TerminalConfiguration { BackgroundOpacity = opacity, UiStyle = style, Theme = theme });
+        using var bitmap = new SKBitmap(800, 600);
+        using var canvas = new SKCanvas(bitmap);
+        var bounds = new UiRect(0, 0, 800, 600);
+        var palette = app.State.Palette;
+        foreach (var dialog in new[] { TerminalIds.About, TerminalIds.CloseWindow, TerminalIds.RenameGroup })
+        {
+            if (dialog == TerminalIds.About) app.State.overlay = dialog;
+            else if (dialog == TerminalIds.CloseWindow) app.ui.Overlay.ConfirmClose();
+            else { app.ui.Overlay.DismissClose(); app.ui.Overlay.RenameGroup("Work"); }
+            app.State.hover = new SKPoint(-1, -1);
+            canvas.Clear(SKColors.Transparent);
+            app.ui.Render(canvas, bounds);
+            Assert.Equal(palette.Chrome.WithAlpha(255), bitmap.GetPixel(400, 220));
+            Assert.Equal(SKColors.Black.WithAlpha(125), bitmap.GetPixel(20, 100));
+            if (dialog == TerminalIds.RenameGroup)
+            {
+                var input = app.State.overlayRects.Single(value => value.Label == TerminalIds.Input).Rect;
+                Assert.Equal(palette.Background.WithAlpha(255), bitmap.GetPixel((int)input.Left + 2, (int)input.Top + 8));
+            }
+            Assert.Equal((byte)Math.Round(opacity * 255), app.State.Palette.Chrome.Alpha);
+        }
+    }
+
+    [Theory]
+    [InlineData(0f, TerminalUiStyle.Default, TerminalThemeIds.Dark)]
+    [InlineData(0.5f, TerminalUiStyle.WinUi3, TerminalThemeIds.Light)]
+    [InlineData(1f, TerminalUiStyle.Default, TerminalThemeIds.HighContrast)]
+    public void CommandPaletteKeepsOpaqueCardInputAndSelectionWithoutMakingTheBackdropOpaque(float opacity, TerminalUiStyle style, string theme)
+    {
+        using var app = HeadlessWindow.Application(new LaunchOptions { Restore = false }, configuration: new TerminalConfiguration { BackgroundOpacity = opacity, UiStyle = style, Theme = theme });
+        app.ui.Overlay.OpenCommandPalette();
+        app.State.hover = new SKPoint(-1, -1);
+        using var bitmap = new SKBitmap(800, 600);
+        using var canvas = new SKCanvas(bitmap);
+        canvas.Clear(SKColors.Transparent);
+        app.ui.Render(canvas, new UiRect(0, 0, 800, 600));
+        var palette = app.State.Palette;
+        var card = app.State.overlayRects.Single(value => value.Label == TerminalIds.CommandPalette).Rect;
+        var input = app.State.overlayRects.Single(value => value.Label == TerminalIds.Input).Rect;
+        var selected = app.State.paletteRects[0].Rect;
+        var normal = app.State.paletteRects[1].Rect;
+        Assert.Equal(palette.Chrome.WithAlpha(255), bitmap.GetPixel((int)card.Left + 8, (int)card.Top + 8));
+        Assert.Equal(palette.Background.WithAlpha(255), bitmap.GetPixel((int)input.Left + 2, (int)input.Top + 8));
+        Assert.Equal(palette.Active.WithAlpha(255), bitmap.GetPixel((int)selected.Left + 2, (int)selected.MidY));
+        Assert.Equal(palette.Chrome.WithAlpha(255), bitmap.GetPixel((int)normal.Left + 2, (int)normal.MidY));
+        Assert.Equal(SKColors.Black.WithAlpha(110), bitmap.GetPixel(20, 100));
+        Assert.Equal((byte)Math.Round(opacity * 255), palette.Chrome.Alpha);
+    }
+
+    [Fact]
+    public void PopupPaletteRestoresOnlySurfaceAlphaAcrossThemesAndStyles()
+    {
+        foreach (var theme in TerminalThemes.All)
+        foreach (var style in Enum.GetValues<TerminalUiStyle>())
+        foreach (var opacity in new[] { 0f, 0.5f, 1f })
+        {
+            var original = TerminalChrome.StylePalette(theme.Palette, style);
+            var faded = TerminalChrome.BackgroundOpacity(original, opacity);
+            var popup = TerminalChrome.PopupPalette(faded);
+            Assert.Equal(original, popup);
+            Assert.Equal((byte)Math.Round(opacity * 255), faded.Chrome.Alpha);
+            Assert.Equal(original.Background.WithAlpha((byte)Math.Round(opacity * 255)), faded.Background);
+        }
+    }
+
     private sealed class TestRenderer(bool supportsTransparency) : ISurfaceRenderer
     {
         internal SKBitmap Bitmap { get; private set; } = new(1, 1);

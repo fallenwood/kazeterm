@@ -143,7 +143,7 @@ internal sealed class TerminalMenuComponent(Application app) : TerminalUiCompone
         if (visibleRows > 0) menuHeight += positions[actions[this.State.menuOffset + visibleRows - 1]] + rowHeight - positions[actions[this.State.menuOffset]];
         var x = Math.Clamp(this.State.menuAnchor.X, margin, Math.Max(margin, width - menuWidth - margin));
         var y = Math.Clamp(openAbove ? this.State.menuAnchor.Y - menuHeight : this.State.menuAnchor.Y, margin, Math.Max(margin, height - menuHeight - margin));
-        var palette = this.State.Palette;
+        var palette = TerminalChrome.PopupPalette(this.State.Palette);
         this.State.menuRects.Clear();
         this.State.menuSeparators.Clear();
         this.State.menuVisibleRows = visibleRows;

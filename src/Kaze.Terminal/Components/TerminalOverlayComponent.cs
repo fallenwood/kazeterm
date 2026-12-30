@@ -22,7 +22,7 @@ internal sealed class TerminalOverlayComponent(Application app) : TerminalUiComp
             this.DrawCommandPalette(canvas, width, height);
             return;
         }
-        var palette = this.State.Palette;
+        var palette = TerminalChrome.PopupPalette(this.State.Palette);
         var close = this.State.overlay == TerminalIds.CloseWindow;
         const float cardInset = 20;
         TerminalChrome.Surface(canvas, new SKRect(0, 0, width, height), SKColors.Black.WithAlpha(125), 0);
@@ -155,7 +155,7 @@ internal sealed class TerminalOverlayComponent(Application app) : TerminalUiComp
 
     private void DrawCommandPalette(SKCanvas canvas, int width, int height)
     {
-        var palette = this.State.Palette;
+        var palette = TerminalChrome.PopupPalette(this.State.Palette);
         const float cardInset = 14;
         const float rowHeight = 32;
         const int maxVisible = 8;

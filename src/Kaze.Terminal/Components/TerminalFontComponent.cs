@@ -24,6 +24,7 @@ internal sealed class TerminalFontComponent(Application app) : TerminalUiCompone
 
     internal void DrawFontOptions(SKCanvas canvas, SKRect bounds, TerminalChromePalette palette)
     {
+        palette = TerminalChrome.PopupPalette(palette);
         var field = this.State.fontFieldHit;
         var count = Math.Max(1, Math.Min(8, this.State.fontSuggestions.Count));
         var rowHeight = this.RowHeight;
