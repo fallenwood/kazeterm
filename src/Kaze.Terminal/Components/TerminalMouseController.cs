@@ -47,7 +47,7 @@ internal sealed class TerminalMouseController(Application app) : TerminalApplica
             if (!this.State.settingsVisible)
             {
                 if (!this.ShiftPressed() && this.ApplicationPaneMouse(point, button)) return;
-                this.app.sessions.Paste();
+                this.app.sessions.PastePrimary();
             }
             return;
         }
@@ -64,6 +64,8 @@ internal sealed class TerminalMouseController(Application app) : TerminalApplica
     }
 
     private bool ShiftPressed() => (this.app.keyboard ?? this.modifierKeyboard) is { } keyboard && (keyboard.IsKeyPressed(Key.ShiftLeft) || keyboard.IsKeyPressed(Key.ShiftRight));
+
+    private bool AltPressed() => (this.app.keyboard ?? this.modifierKeyboard) is { } keyboard && (keyboard.IsKeyPressed(Key.AltLeft) || keyboard.IsKeyPressed(Key.AltRight));
 
     private static bool ControlPressed(IKeyboard keyboard) => keyboard.IsKeyPressed(Key.ControlLeft) || keyboard.IsKeyPressed(Key.ControlRight);
 
@@ -158,6 +160,23 @@ internal sealed class TerminalMouseController(Application app) : TerminalApplica
     private void HandleOverlayClick(SKPoint point, MouseButton button)
     {
         if (this.State.overlay == TerminalIds.CloseWindow && button != MouseButton.Left) return;
+        if (this.State.overlay == TerminalIds.CommandPalette && button == MouseButton.Left)
+        {
+            var hit = this.State.paletteRects.FirstOrDefault(value => value.Rect.Contains(point));
+            if (hit.Action is not null)
+            {
+                this.app.ui.Overlay.Cancel();
+                this.app.inputController.Keyboard.ExecuteAction(hit.Action);
+                this.app.Invalidate();
+                return;
+            }
+            if (!this.State.overlayRects.Any(value => value.Rect.Contains(point)))
+            {
+                this.app.ui.Overlay.Cancel();
+                this.app.Invalidate();
+                return;
+            }
+        }
         var action = this.State.overlayRects.FirstOrDefault(value => value.Rect.Contains(point));
         if (action.Label == TerminalIds.Cancel) this.app.ui.Overlay.Cancel();
         if (action.Label == TerminalIds.Apply) this.app.ui.Overlay.Apply();
@@ -443,26 +462,86 @@ internal sealed class TerminalMouseController(Application app) : TerminalApplica
         if (pane.Pane?.Session is not { } session || this.app.layout.Active is not { } active) return;
         this.app.layout.Focus(active, pane.Pane);
         this.State.searchFocused = false;
+        if (this.State.hintsActive) this.app.inputController.Keyboard.CloseHints();
         var view = this.app.sessions.View(pane.Pane);
         var position = view.CellAt(point.X, point.Y, pane.Rect.Left, pane.Rect.Top, session.Buffer);
-        if (this.ControlPressed() && view.HyperlinkAt(session.Buffer, position) is { } link && Uri.TryCreate(link, UriKind.Absolute, out var uri))
+        if (this.ControlPressed() && view.HyperlinkAt(session.Buffer, position) is { } link)
         {
             this.State.lastClick = 0;
-            try { this.OpenLink(uri); }
-            catch (Exception exception) when (exception is InvalidOperationException or System.ComponentModel.Win32Exception) { this.State.error = exception.Message; this.app.Invalidate(); }
+            this.State.clickCount = 0;
+            this.OpenTarget(link, session.WorkingDirectory);
             return;
         }
         if (session.Buffer.ApplicationMouse && !this.ShiftPressed()) { this.ApplicationPaneMouse(point, MouseButton.Left); return; }
-        if (Environment.TickCount64 - this.State.lastClick < 500 && (Math.Abs(point.X - this.State.lastPoint.X) + Math.Abs(point.Y - this.State.lastPoint.Y)) < 8)
+        var now = Environment.TickCount64;
+        var sameSpot = now - this.State.lastClick < 500 && (Math.Abs(point.X - this.State.lastPoint.X) + Math.Abs(point.Y - this.State.lastPoint.Y)) < 8;
+        if (!this.ShiftPressed() && !sameSpot && !this.AltPressed()
+            && session.TryClickPromptCursor(position.Column, position.Row))
+        {
+            view.ClearSelection();
+            this.State.lastClick = now;
+            this.State.lastPoint = point;
+            this.State.clickCount = 1;
+            this.State.dragPane = pane.Pane;
+            this.app.Invalidate();
+            return;
+        }
+        this.State.clickCount = sameSpot ? Math.Min(3, Math.Max(1, this.State.clickCount) + 1) : 1;
+        if (this.State.clickCount == 3)
+        {
+            view.LineAt(session.Buffer, position.Row);
+            if (this.app.config.CopyOnSelect) this.app.sessions.Copy(pane.Pane);
+            this.app.sessions.SyncPrimarySelection(pane.Pane);
+        }
+        else if (this.State.clickCount == 2)
         {
             view.WordAt(session.Buffer, position);
             if (this.app.config.CopyOnSelect) this.app.sessions.Copy(pane.Pane);
+            this.app.sessions.SyncPrimarySelection(pane.Pane);
         }
-        else view.Select(session.Buffer, position, mouse.IsButtonPressed(MouseButton.Left) && this.app.keyboard?.IsKeyPressed(Key.ShiftLeft) == true);
-        this.State.lastClick = Environment.TickCount64;
+        else
+        {
+            var block = this.AltPressed();
+            var extend = !block && mouse.IsButtonPressed(MouseButton.Left) && this.ShiftPressed();
+            view.Select(session.Buffer, position, extend, block);
+        }
+        this.State.lastClick = now;
         this.State.lastPoint = point;
         this.State.dragPane = pane.Pane;
         this.app.Invalidate();
+    }
+
+    internal void OpenTarget(string target, string? workingDirectory = null)
+    {
+        try
+        {
+            if (Uri.TryCreate(target, UriKind.Absolute, out var uri) && uri.Scheme is "http" or "https" or "mailto" or "file")
+            {
+                this.OpenLink(uri);
+                return;
+            }
+            if (TerminalHints.TryParseFileLocation(target, out var filePath, out var line, out var column))
+            {
+                var resolved = filePath;
+                if (resolved.StartsWith("~/", StringComparison.Ordinal))
+                    resolved = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), resolved[2..]);
+                else if (!Path.IsPathRooted(resolved) && !string.IsNullOrEmpty(workingDirectory))
+                    resolved = Path.GetFullPath(Path.Combine(workingDirectory, resolved));
+                var fileUri = new UriBuilder(Uri.UriSchemeFile, string.Empty)
+                {
+                    Path = resolved.Replace('\\', '/'),
+                    Fragment = line is { } l ? (column is { } c ? $"L{l}:{c}" : $"L{l}") : string.Empty
+                }.Uri;
+                this.OpenLink(fileUri);
+                return;
+            }
+            if (Uri.TryCreate(target, UriKind.Absolute, out var fallbackUri)) this.OpenLink(fallbackUri);
+        }
+        catch (Exception exception) when (exception is InvalidOperationException or System.ComponentModel.Win32Exception or UriFormatException or ArgumentException)
+        {
+            this.State.error = exception.Message;
+            this.app.Invalidate();
+        }
     }
 
     internal void MouseMove(IMouse mouse, Vector2 position)
@@ -588,7 +667,7 @@ internal sealed class TerminalMouseController(Application app) : TerminalApplica
             if (pane.Rect.Width > 0)
             {
                 var view = this.app.sessions.View(this.State.dragPane);
-                view.Select(session.Buffer, view.CellAt(point.X, point.Y, pane.Rect.Left, pane.Rect.Top, session.Buffer), true);
+                view.Select(session.Buffer, view.CellAt(point.X, point.Y, pane.Rect.Left, pane.Rect.Top, session.Buffer), extend: true, block: this.AltPressed());
                 this.app.Invalidate();
             }
         }
@@ -905,6 +984,7 @@ internal sealed class TerminalMouseController(Application app) : TerminalApplica
         if (this.State.dragPane?.Session is { } session)
         {
             if (this.app.config.CopyOnSelect) this.app.sessions.Copy(this.State.dragPane);
+            this.app.sessions.SyncPrimarySelection(this.State.dragPane);
         }
         this.State.dividerDrag = null;
         this.State.dragPane = null;

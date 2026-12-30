@@ -4,7 +4,10 @@ using System.IO.Compression;
 using System.Text;
 
 public sealed record TerminalImage(int Id, int Number, int Width, int Height, byte[] Pixels);
-public sealed record TerminalImagePlacement(int Id, int Number, int Placement, int Column, int Row, int Columns, int Rows, int X, int Y, int Width, int Height, int Z, int OffsetX = 0, int OffsetY = 0);
+public sealed record TerminalImagePlacement(
+    int Id, int Number, int Placement, int Column, int Row, int Columns, int Rows,
+    int X, int Y, int Width, int Height, int Z, int OffsetX = 0, int OffsetY = 0,
+    bool Virtual = false, int ParentImageId = 0, int ParentPlacementId = 0, int RelativeX = 0, int RelativeY = 0);
 
 public sealed class TerminalGraphics : IDisposable
 {
@@ -101,6 +104,38 @@ public sealed class TerminalGraphics : IDisposable
         if (changed) this.Changed?.Invoke();
     }
 
+    public void AddImagePlacement(int width, int height, byte[] pixels, int column, int row, int columns = 0, int rows = 0, bool moveCursor = true)
+    {
+        if (Volatile.Read(ref this.disposed) || width <= 0 || height <= 0 || pixels.Length < width * height * 4) return;
+        int movedRows;
+        lock (this.placements)
+        {
+            var id = -(++this.nextId);
+            this.images[id] = new TerminalImage(id, 0, width, height, pixels);
+            var cellCols = columns > 0 ? columns : Math.Max(1, (int)MathF.Ceiling(width / MathF.Max(1, this.cellWidth)));
+            var cellRows = rows > 0 ? rows : Math.Max(1, (int)MathF.Ceiling(height / MathF.Max(1, this.cellHeight)));
+            this.placements.Add(new TerminalImagePlacement(id, 0, 0, column, row, cellCols, cellRows, 0, 0, width, height, 0));
+            movedRows = cellRows;
+        }
+        if (moveCursor) this.CursorMoveBy?.Invoke(0, movedRows);
+        this.Changed?.Invoke();
+    }
+
+    public bool TryDecodePng(byte[] data, out int width, out int height, out byte[] pixels)
+    {
+        try
+        {
+            pixels = Png(data, out width, out height);
+            return true;
+        }
+        catch (Exception exception) when (exception is InvalidDataException or IOException or EndOfStreamException)
+        {
+            width = height = 0;
+            pixels = [];
+            return false;
+        }
+    }
+
     public void Command(string command, int column, int row)
     {
         if (Volatile.Read(ref this.disposed)) return;
@@ -159,8 +194,8 @@ public sealed class TerminalGraphics : IDisposable
             }
             if (action is not ("t" or "T" or "q" or "f")) throw new InvalidDataException(TerminalStrings.Protocol(TerminalIds.GraphicsInvalid, "UnknownGraphicsAction"));
             var medium = options.GetValueOrDefault("t") ?? "d";
-            if (medium is not ("d" or "s")) throw new InvalidDataException(TerminalStrings.Protocol(TerminalIds.GraphicsUnsupported, "UnsupportedTransmissionMedium"));
-            if (medium == "s" && more) throw new InvalidDataException(TerminalStrings.Protocol(TerminalIds.GraphicsInvalid, "SharedMemoryCannotBeChunked"));
+            if (medium is not ("d" or "s" or "f" or "t")) throw new InvalidDataException(TerminalStrings.Protocol(TerminalIds.GraphicsUnsupported, "UnsupportedTransmissionMedium"));
+            if (medium is "s" or "f" or "t" && more) throw new InvalidDataException(TerminalStrings.Protocol(TerminalIds.GraphicsInvalid, "SharedMemoryCannotBeChunked"));
             var decoded = encoded.Length == 0 ? [] : Convert.FromBase64String(encoded);
             if (this.pending.Count + decoded.Length > MaxImageBytes) throw new InvalidDataException(TerminalStrings.Protocol(TerminalIds.GraphicsTooLarge, "ImageExceedsMemoryQuota"));
             this.pending.AddRange(decoded);
@@ -176,6 +211,10 @@ public sealed class TerminalGraphics : IDisposable
                 if (size == 0 && format is 24 or 32 && !compressed) throw new InvalidDataException(TerminalStrings.Protocol(TerminalIds.GraphicsInvalid, "SharedMemoryTransferRequiresASize"));
                 if (format == 100 && compressed) size = 0;
                 data = TerminalGraphicsMemory.Read(data, Number(options, "O"), size);
+            }
+            else if (medium is "f" or "t")
+            {
+                data = ReadFileMedium(data, Number(options, "O"), Number(options, "S"), deleteAfterRead: medium == "t");
             }
             if (options.GetValueOrDefault("o") == "z")
             {
@@ -336,10 +375,18 @@ public sealed class TerminalGraphics : IDisposable
             if (id == 0 && number != 0) id = this.images.Values.LastOrDefault(image => image.Number == number)?.Id ?? 0;
             if (!this.images.ContainsKey(id)) throw new InvalidDataException(TerminalStrings.Protocol(TerminalIds.GraphicsNotFound, "ImageNotFound"));
             var placement = Number(options, "p");
+            var isVirtual = Number(options, "U") == 1;
+            var parentImageId = Number(options, "P");
+            var parentPlacementId = Number(options, "Q");
+            var relativeX = SignedNumber(options, "H");
+            var relativeY = SignedNumber(options, "V");
             if (placement != 0) this.placements.RemoveAll(value => value.Id == id && value.Placement == placement);
-            this.placements.Add(new(id, number, placement, column, row, Number(options, "c"), Number(options, "r"), Number(options, "x"), Number(options, "y"), Number(options, "w"), Number(options, "h"), Number(options, "z"), Number(options, "X"), Number(options, "Y")));
+            this.placements.Add(new(
+                id, number, placement, column, row, Number(options, "c"), Number(options, "r"),
+                Number(options, "x"), Number(options, "y"), Number(options, "w"), Number(options, "h"), Number(options, "z"),
+                Number(options, "X"), Number(options, "Y"), isVirtual, parentImageId, parentPlacementId, relativeX, relativeY));
         }
-        if (Number(options, "C") != 1 && options.GetValueOrDefault("a") is "T" or "p")
+        if (Number(options, "U") != 1 && Number(options, "P") == 0 && Number(options, "C") != 1 && options.GetValueOrDefault("a") is "T" or "p")
         {
             var (columns, rows) = this.PlacementSize(options, id);
             if (columns > 0 || rows > 0)
@@ -350,6 +397,53 @@ public sealed class TerminalGraphics : IDisposable
         }
         if (options.GetValueOrDefault("a") == "p") this.Reply(options, "OK", id);
         this.Changed?.Invoke();
+    }
+
+    public TerminalImagePlacement? FindVirtualPlacement(int imageId, int placementId)
+    {
+        lock (this.placements)
+        {
+            TerminalImagePlacement? fallback = null;
+            for (var i = this.placements.Count - 1; i >= 0; i--)
+            {
+                var p = this.placements[i];
+                if (!p.Virtual || p.Id != imageId) continue;
+                if (placementId == 0 || p.Placement == placementId) return p;
+                fallback ??= p;
+            }
+            return fallback;
+        }
+    }
+
+    public (int Column, int Row) ResolvePosition(TerminalImagePlacement placement)
+    {
+        if (placement.ParentImageId == 0) return (placement.Column, placement.Row);
+        lock (this.placements)
+        {
+            var visited = 0;
+            var col = 0;
+            var row = 0;
+            var current = placement;
+            while (current.ParentImageId != 0 && visited < 16)
+            {
+                col += current.RelativeX;
+                row += current.RelativeY;
+                visited++;
+                TerminalImagePlacement? parent = null;
+                for (var i = this.placements.Count - 1; i >= 0; i--)
+                {
+                    var candidate = this.placements[i];
+                    if (candidate.Id == current.ParentImageId && (current.ParentPlacementId == 0 || candidate.Placement == current.ParentPlacementId))
+                    {
+                        parent = candidate;
+                        break;
+                    }
+                }
+                if (parent is null) return (placement.Column + col, placement.Row + row);
+                current = parent;
+            }
+            return (current.Column + col, current.Row + row);
+        }
     }
 
     private (int Columns, int Rows) PlacementSize(Dictionary<string, string> options, int id)
@@ -459,6 +553,54 @@ public sealed class TerminalGraphics : IDisposable
         return number;
     }
 
+    private static int SignedNumber(Dictionary<string, string> options, string key, int fallback = 0)
+    {
+        if (!options.TryGetValue(key, out var value)) return fallback;
+        if (!int.TryParse(value, out var number)) throw new InvalidDataException(TerminalStrings.Protocol(TerminalIds.GraphicsInvalid, "InvalidNumericGraphicsValue"));
+        return number;
+    }
+
+    private static byte[] ReadFileMedium(byte[] pathBytes, int offset, int size, bool deleteAfterRead)
+    {
+        var path = Encoding.UTF8.GetString(pathBytes);
+        if (string.IsNullOrWhiteSpace(path) || path.Any(char.IsControl))
+            throw new InvalidDataException(TerminalStrings.Protocol(TerminalIds.GraphicsInvalid, "InvalidGraphicsData"));
+        if (deleteAfterRead)
+        {
+            var full = Path.GetFullPath(path);
+            var temp = Path.GetFullPath(Path.GetTempPath());
+            if (!full.StartsWith(temp, StringComparison.OrdinalIgnoreCase) && !full.Contains("tty-graphics-protocol", StringComparison.OrdinalIgnoreCase))
+                throw new InvalidDataException(TerminalStrings.Protocol(TerminalIds.GraphicsInvalid, "InvalidGraphicsData"));
+        }
+        if (!File.Exists(path))
+            throw new InvalidDataException(TerminalStrings.Protocol(TerminalIds.GraphicsNotFound, "ImageNotFound"));
+        try
+        {
+            using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+            if (offset < 0 || offset > stream.Length)
+                throw new InvalidDataException(TerminalStrings.Protocol(TerminalIds.GraphicsInvalid, "InvalidGraphicsData"));
+            var remaining = stream.Length - offset;
+            var toRead = size > 0 ? Math.Min(size, remaining) : remaining;
+            if (toRead > MaxImageBytes)
+                throw new InvalidDataException(TerminalStrings.Protocol(TerminalIds.GraphicsTooLarge, "ImageExceedsMemoryQuota"));
+            stream.Position = offset;
+            var result = new byte[toRead];
+            stream.ReadExactly(result);
+            return result;
+        }
+        catch (IOException)
+        {
+            throw new InvalidDataException(TerminalStrings.Protocol(TerminalIds.GraphicsInvalid, "InvalidGraphicsData"));
+        }
+        finally
+        {
+            if (deleteAfterRead)
+            {
+                try { File.Delete(path); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+            }
+        }
+    }
+
     private void Reply(Dictionary<string, string> options, string message, int resolved = 0, string[]? features = null)
     {
         var quiet = options.TryGetValue("q", out var quietValue) && int.TryParse(quietValue, out var parsedQuiet) ? parsedQuiet : 0;
@@ -480,8 +622,8 @@ public sealed class TerminalGraphics : IDisposable
             "f" => new[] { "f", "t", "s", "v", "S", "O", "o", "x", "y", "c", "r", "z", "X", "Y", "C" },
             "a" => ["s", "v", "r", "z", "c"],
             "c" => ["c", "r", "x", "y", "w", "h", "X", "Y", "C"],
-            "t" or "T" => ["f", "t", "s", "v", "S", "O", "o", "N", "c", "r", "x", "y", "w", "h", "X", "Y", "C", "z"],
-            "p" => ["c", "r", "x", "y", "w", "h", "X", "Y", "C", "z"],
+            "t" or "T" => ["f", "t", "s", "v", "S", "O", "o", "N", "c", "r", "x", "y", "w", "h", "X", "Y", "C", "z", "U", "P", "Q", "H", "V"],
+            "p" => ["c", "r", "x", "y", "w", "h", "X", "Y", "C", "z", "U", "P", "Q", "H", "V"],
             "d" => ["d", "p", "x", "y", "z"],
             _ => ["f", "t", "s", "v", "S", "O", "o"]
         };
@@ -496,14 +638,14 @@ public sealed class TerminalGraphics : IDisposable
             var valid = key switch
             {
                 "f" => value is "24" or "100",
-                "t" => value == "s",
+                "t" => value is "s" or "f" or "t",
                 "o" => value == "z",
                 "d" => value is "A" or "i" or "I" or "n" or "N" or "c" or "C" or "f" or "F" or "p" or "P" or "q" or "Q" or "r" or "R" or "x" or "X" or "y" or "Y" or "z" or "Z",
                 "s" when feature == "a" => value is "1" or "2" or "3",
                 "v" when feature == "a" => int.TryParse(value, out var loops) && loops > 1,
                 "X" when feature == "f" => value == "1",
-                "C" => value == "1",
-                "z" => int.TryParse(value, out var gap) && gap != 0,
+                "C" or "U" => value == "1",
+                "z" or "H" or "V" => int.TryParse(value, out var signed) && signed != 0,
                 _ => int.TryParse(value, out var number) && number > 0
             };
             if (valid) supported.Add(key + "=" + value);

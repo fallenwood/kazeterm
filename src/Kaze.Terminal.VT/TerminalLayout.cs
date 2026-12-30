@@ -26,11 +26,11 @@ public sealed class TerminalLayout : IDisposable
     public event Action<TerminalTab, TerminalPane, int>? Exited;
     public event Action<TerminalPane>? PaneRemoved;
 
-    public TerminalTab Add(string? directory = null, string? shell = null, string[]? arguments = null, string? title = null, string? group = null, bool pinned = false, IReadOnlyDictionary<string, string>? environment = null)
+    public TerminalTab Add(string? directory = null, string? shell = null, string[]? arguments = null, string? title = null, string? group = null, bool pinned = false, IReadOnlyDictionary<string, string>? environment = null, bool shellIntegration = true)
     {
         var tab = new TerminalTab { Group = group, Pinned = pinned };
         if (title is not null) tab.Title = title;
-        tab.Root = new TerminalPane(this.CreateSession(directory, shell, arguments, environment));
+        tab.Root = new TerminalPane(this.CreateSession(directory, shell, arguments, environment, shellIntegration));
         tab.Active = tab.Root;
         var insertAt = this.tabs.Count;
         if (tab.Group is not null)
@@ -45,10 +45,10 @@ public sealed class TerminalLayout : IDisposable
         return tab;
     }
 
-    public TerminalPane Split(TerminalTab tab, bool vertical, string? directory = null, string? shell = null, string[]? arguments = null, IReadOnlyDictionary<string, string>? environment = null)
+    public TerminalPane Split(TerminalTab tab, bool vertical, string? directory = null, string? shell = null, string[]? arguments = null, IReadOnlyDictionary<string, string>? environment = null, bool shellIntegration = true)
     {
         var old = tab.Active ?? throw new InvalidOperationException(TerminalStrings.NoActivePane);
-        var session = this.CreateSession(directory, shell, arguments, environment);
+        var session = this.CreateSession(directory, shell, arguments, environment, shellIntegration);
         if (this.listeners.TryGetValue(tab, out var listener)) session.Changed += listener;
         var next = new TerminalPane(session);
         var parent = this.Parent(tab.Root, old);
@@ -66,8 +66,66 @@ public sealed class TerminalLayout : IDisposable
     public void Focus(TerminalTab tab, TerminalPane pane)
     {
         if (!tab.Panes().Contains(pane)) return;
+        if (tab.Zoomed is not null && !ReferenceEquals(tab.Zoomed, pane)) tab.Zoomed = null;
         tab.Active = pane;
         this.Changed?.Invoke();
+    }
+
+    public bool ToggleZoom(TerminalTab tab)
+    {
+        if (tab.Active is not { } active || tab.Panes().Count() < 2)
+        {
+            if (tab.Zoomed is not null) { tab.Zoomed = null; this.Changed?.Invoke(); }
+            return false;
+        }
+        tab.Zoomed = ReferenceEquals(tab.Zoomed, active) ? null : active;
+        this.Changed?.Invoke();
+        return tab.Zoomed is not null;
+    }
+
+    public void Equalize(TerminalTab tab)
+    {
+        if (tab.Root is null) return;
+        EqualizeNode(tab.Root);
+        this.Changed?.Invoke();
+    }
+
+    private static void EqualizeNode(TerminalPane node)
+    {
+        if (node.Session is not null || node.First is null || node.Second is null) return;
+        EqualizeNode(node.First);
+        EqualizeNode(node.Second);
+        var firstLeaves = CountAxisLeaves(node.First, node.Vertical);
+        var secondLeaves = CountAxisLeaves(node.Second, node.Vertical);
+        node.Ratio = Math.Clamp((float)firstLeaves / Math.Max(1, firstLeaves + secondLeaves), 0.15f, 0.85f);
+    }
+
+    private static int CountAxisLeaves(TerminalPane node, bool vertical)
+    {
+        if (node.Session is not null || node.First is null || node.Second is null) return 1;
+        return node.Vertical == vertical
+            ? CountAxisLeaves(node.First, vertical) + CountAxisLeaves(node.Second, vertical)
+            : 1;
+    }
+
+    public bool ResizePane(TerminalTab tab, bool vertical, float delta)
+    {
+        if (tab.Active is not { } target || tab.Root is null) return false;
+        var current = target;
+        while (this.Parent(tab.Root, current) is { } parent)
+        {
+            if (parent.Vertical == vertical)
+            {
+                var sign = ReferenceEquals(parent.First, current) ? 1f : -1f;
+                var next = Math.Clamp(parent.Ratio + delta * sign, 0.15f, 0.85f);
+                if (Math.Abs(next - parent.Ratio) < 0.0001f) return false;
+                parent.Ratio = next;
+                this.Changed?.Invoke();
+                return true;
+            }
+            current = parent;
+        }
+        return false;
     }
 
     public bool ClosePane(TerminalTab tab, TerminalPane pane)
@@ -86,6 +144,7 @@ public sealed class TerminalLayout : IDisposable
         else if (ReferenceEquals(grandparent.First, parent)) grandparent.First = sibling;
         else grandparent.Second = sibling;
         if (tab.Active is not null && ContainsPane(pane, tab.Active)) tab.Active = sibling.Panes().First();
+        if (tab.Zoomed is not null && ContainsPane(pane, tab.Zoomed)) tab.Zoomed = null;
         this.listeners.TryGetValue(tab, out var listener);
         foreach (var removed in pane.Panes()) this.UnwatchPane(removed, listener);
         this.PaneRemoved?.Invoke(pane);
@@ -376,9 +435,9 @@ public sealed class TerminalLayout : IDisposable
         this.Changed?.Invoke();
     }
 
-    private TerminalSession CreateSession(string? directory, string? shell, string[]? arguments, IReadOnlyDictionary<string, string>? environment)
+    private TerminalSession CreateSession(string? directory, string? shell, string[]? arguments, IReadOnlyDictionary<string, string>? environment, bool shellIntegration = true)
     {
-        var session = new TerminalSession(directory, this.report, this.clipboard, environment);
+        var session = new TerminalSession(directory, this.report, this.clipboard, environment) { ShellIntegration = shellIntegration };
         try { session.Start(shell, arguments); }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception or PlatformNotSupportedException)
         {
@@ -484,6 +543,7 @@ public sealed class TerminalTab : IDisposable
     public bool Pinned { get; set; }
     public TerminalPane? Root { get; internal set; }
     public TerminalPane? Active { get; internal set; }
+    public TerminalPane? Zoomed { get; internal set; }
     public string DisplayTitle => this.Title is { Length: > 0 } ? this.Title : this.Active?.Session?.Buffer.Title is { Length: > 0 } title ? title : this.Active?.Session?.Name ?? TerminalStrings.Terminal;
     public IEnumerable<TerminalPane> Panes() => this.Root?.Panes() ?? [];
     public void Dispose() => this.Root?.Dispose();

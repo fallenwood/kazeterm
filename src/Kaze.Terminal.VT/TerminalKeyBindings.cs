@@ -11,10 +11,16 @@ public sealed class TerminalKeyBindings
         [TerminalIds.SwapPanes] = "Ctrl+Shift+X", [TerminalIds.NewWindow] = "Ctrl+Shift+N", [TerminalIds.Settings] = "Ctrl+,", [TerminalIds.Fullscreen] = "F11",
         [TerminalIds.NextPane] = "Ctrl+Shift+]", [TerminalIds.PreviousPane] = "Ctrl+Shift+[", [TerminalIds.NextTab] = "Ctrl+Tab", [TerminalIds.PreviousTab] = "Ctrl+Shift+Tab",
         [TerminalIds.FocusLeft] = "Alt+Left", [TerminalIds.FocusRight] = "Alt+Right", [TerminalIds.FocusUp] = "Alt+Up", [TerminalIds.FocusDown] = "Alt+Down",
-        [TerminalIds.RenameTab] = "F2", [TerminalIds.NextMatch] = "F3", [TerminalIds.PreviousMatch] = "Shift+F3", [TerminalIds.IncreaseFont] = "Ctrl+=", [TerminalIds.DecreaseFont] = "Ctrl+-", [TerminalIds.ResetFont] = "Ctrl+0"
+        [TerminalIds.RenameTab] = "F2", [TerminalIds.NextMatch] = "F3", [TerminalIds.PreviousMatch] = "Shift+F3",
+        [TerminalIds.PreviousPrompt] = "Ctrl+Shift+Up", [TerminalIds.NextPrompt] = "Ctrl+Shift+Down", [TerminalIds.CopyLastOutput] = "Ctrl+Shift+O",
+        [TerminalIds.Hints] = "Ctrl+Shift+U", [TerminalIds.ZoomPane] = "Ctrl+Shift+Z", [TerminalIds.EqualizePanes] = "Ctrl+Shift+=",
+        [TerminalIds.ResizePaneLeft] = "Ctrl+Alt+Left", [TerminalIds.ResizePaneRight] = "Ctrl+Alt+Right",
+        [TerminalIds.ResizePaneUp] = "Ctrl+Alt+Up", [TerminalIds.ResizePaneDown] = "Ctrl+Alt+Down",
+        [TerminalIds.CommandPalette] = "Ctrl+Shift+P",
+        [TerminalIds.IncreaseFont] = "Ctrl+=", [TerminalIds.DecreaseFont] = "Ctrl+-", [TerminalIds.ResetFont] = "Ctrl+0"
     };
 
-    public static string Key(string key, bool control, bool shift, bool alt)
+    public static string Key(string key, bool control, bool shift, bool alt, bool super = false)
     {
         if (key.StartsWith("Number", StringComparison.Ordinal)) key = key[6..];
         if (key is "Equal") key = "=";
@@ -25,7 +31,7 @@ public sealed class TerminalKeyBindings
         if (key is "KeypadAdd") key = "=";
         if (key is "KeypadSubtract") key = "-";
         if (key is "KeypadEnter") key = "Enter";
-        return (control ? "Ctrl+" : "") + (shift ? "Shift+" : "") + (alt ? "Alt+" : "") + key;
+        return (control ? "Ctrl+" : "") + (shift ? "Shift+" : "") + (alt ? "Alt+" : "") + (super ? "Super+" : "") + key;
     }
 
     public static string? Normalize(string value)
@@ -40,12 +46,13 @@ public sealed class TerminalKeyBindings
         {
             if (part.Equals("Control", StringComparison.OrdinalIgnoreCase) || part.Equals("Ctrl", StringComparison.OrdinalIgnoreCase)) mods.Add("Ctrl");
             else if (part.Equals("Shift", StringComparison.OrdinalIgnoreCase)) mods.Add("Shift");
-            else if (part.Equals("Alt", StringComparison.OrdinalIgnoreCase)) mods.Add("Alt");
+            else if (part.Equals("Alt", StringComparison.OrdinalIgnoreCase) || part.Equals("Option", StringComparison.OrdinalIgnoreCase) || part.Equals("Opt", StringComparison.OrdinalIgnoreCase)) mods.Add("Alt");
+            else if (part.Equals("Super", StringComparison.OrdinalIgnoreCase) || part.Equals("Cmd", StringComparison.OrdinalIgnoreCase) || part.Equals("Command", StringComparison.OrdinalIgnoreCase) || part.Equals("Meta", StringComparison.OrdinalIgnoreCase) || part.Equals("Win", StringComparison.OrdinalIgnoreCase)) mods.Add("Super");
             else return null;
         }
-        key = key.ToLowerInvariant() switch { "pageup" => "PageUp", "pagedown" => "PageDown", "escape" => "Escape", "enter" => "Enter", "tab" => "Tab", "space" => "Space", "backspace" => "Backspace", "left" => "Left", "right" => "Right", "up" => "Up", "down" => "Down", "home" => "Home", "end" => "End", "delete" => "Delete", "insert" => "Insert", "plus" => "+", "minus" => "-", "equal" => "=", "comma" => ",", "period" => ".", _ => key.Length == 1 ? key.ToUpperInvariant() : Regex.IsMatch(key, "^F([1-9]|1[0-9]|2[0-4])$", RegexOptions.IgnoreCase) ? key.ToUpperInvariant() : null };
+        key = key.ToLowerInvariant() switch { "pageup" => "PageUp", "pagedown" => "PageDown", "escape" => "Escape", "enter" => "Enter", "tab" => "Tab", "space" => "Space", "backspace" => "Backspace", "left" => "Left", "right" => "Right", "up" => "Up", "down" => "Down", "home" => "Home", "end" => "End", "delete" => "Delete", "insert" => "Insert", "plus" => "+", "minus" => "-", "equal" => "=", "comma" => ",", "period" => ".", "grave" or "graveaccent" or "`" => "`", _ => key.Length == 1 ? key.ToUpperInvariant() : Regex.IsMatch(key, "^F([1-9]|1[0-9]|2[0-4])$", RegexOptions.IgnoreCase) ? key.ToUpperInvariant() : null };
         if (key is null) return null;
-        return (mods.Contains("Ctrl") ? "Ctrl+" : "") + (mods.Contains("Shift") ? "Shift+" : "") + (mods.Contains("Alt") ? "Alt+" : "") + key;
+        return (mods.Contains("Ctrl") ? "Ctrl+" : "") + (mods.Contains("Shift") ? "Shift+" : "") + (mods.Contains("Alt") ? "Alt+" : "") + (mods.Contains("Super") ? "Super+" : "") + key;
     }
 
     public static string? Resolve(IReadOnlyDictionary<string, string> configured, string key)

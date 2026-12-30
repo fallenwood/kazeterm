@@ -127,6 +127,13 @@ internal sealed class TerminalUiState : IDisposable
     internal long frameTime = Now;
     internal long lastClick;
     internal SKPoint lastPoint;
+    internal int clickCount;
+    internal bool hintsActive;
+    internal IReadOnlyList<TerminalHint> activeHints = [];
+    internal string hintInput = string.Empty;
+    internal string paletteQuery = string.Empty;
+    internal int paletteIndex;
+    internal List<(string Action, string Label, string Shortcut, SKRect Rect)> paletteRects = [];
     internal int settingsScroll;
     internal int settingsNavigationScroll;
     internal int settingsNavigationMax;

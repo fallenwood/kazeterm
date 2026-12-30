@@ -25,6 +25,7 @@ public sealed class TerminalSession : IDisposable
         this.clipboard = clipboard;
         this.environment = environment;
         this.Buffer = new TerminalBuffer();
+        this.Buffer.Protocols.ClipboardProvider = this.clipboard;
         this.Buffer.Response += this.Write;
         this.Buffer.Changed += () => this.Changed?.Invoke();
     }
@@ -45,6 +46,7 @@ public sealed class TerminalSession : IDisposable
     public string? WorkingDirectory => this.workingDirectory;
     public string? Shell { get; private set; }
     public string[] Arguments { get; private set; } = [];
+    public bool ShellIntegration { get; set; } = true;
     public event Action? Changed;
     public event Action<byte[]>? Output;
     public event Action<int>? Exited;
@@ -60,8 +62,9 @@ public sealed class TerminalSession : IDisposable
         this.workingDirectory = directory;
         var args = arguments ?? DefaultArguments(selected);
         this.Arguments = args;
-        if (OperatingSystem.IsWindows()) this.terminal = new WindowsPseudoTerminal(selected, args, directory, this.Buffer.Columns, this.Buffer.Rows, this.environment);
-        else if (OperatingSystem.IsLinux() || OperatingSystem.IsMacOS()) this.terminal = new UnixPseudoTerminal(selected, args, directory, this.Buffer.Columns, this.Buffer.Rows, this.environment);
+        var (launchArgs, launchEnv) = TerminalShellIntegration.PrepareLaunch(selected, args, this.environment, this.ShellIntegration);
+        if (OperatingSystem.IsWindows()) this.terminal = new WindowsPseudoTerminal(selected, launchArgs, directory, this.Buffer.Columns, this.Buffer.Rows, launchEnv);
+        else if (OperatingSystem.IsLinux() || OperatingSystem.IsMacOS()) this.terminal = new UnixPseudoTerminal(selected, launchArgs, directory, this.Buffer.Columns, this.Buffer.Rows, launchEnv);
         else throw new PlatformNotSupportedException();
         this.Connect();
         this.terminal.Start();
@@ -150,52 +153,52 @@ public sealed class TerminalSession : IDisposable
         else if (column < 223 && row < 223) this.WriteBytes([0x1b, (byte)'[', (byte)'M', (byte)(32 + (release ? 3 : button)), (byte)(33 + column), (byte)(33 + row)]);
     }
 
-    public void SendKey(TerminalKey key, bool control = false, bool shift = false, bool alt = false)
+    public void SendText(string text, bool control = false, bool shift = false, bool alt = false, TerminalKeyEventType eventType = TerminalKeyEventType.Press, bool super = false)
     {
-        if (control && !shift && !alt && key is >= TerminalKey.A and <= TerminalKey.Z)
-        {
-            this.WriteInput(((char)(key - TerminalKey.A + 1)).ToString());
-            return;
-        }
+        var encoded = TerminalKeyEncoder.EncodeText(text, control, shift, alt, this.Buffer.KittyKeyboardFlags, eventType, super);
+        if (encoded is not null) this.WriteInput(encoded);
+    }
 
-        if (key == TerminalKey.V && control && shift)
+    public void SendKey(TerminalKey key, bool control = false, bool shift = false, bool alt = false)
+        => this.SendKey(key, control, shift, alt, TerminalKeyEventType.Press, false);
+
+    public void SendKey(TerminalKey key, bool control, bool shift, bool alt, TerminalKeyEventType eventType, bool super = false)
+    {
+        if (eventType == TerminalKeyEventType.Press && key == TerminalKey.V && control && shift && !alt && !super)
         {
             this.Paste(this.clipboard?.Invoke());
             return;
         }
 
-        var prefix = this.Buffer.ApplicationCursor ? "\u001bO" : "\u001b[";
-        var text = key switch
-        {
-            TerminalKey.Enter => "\r",
-            TerminalKey.Tab => shift ? "\u001b[Z" : "\t",
-            TerminalKey.Backspace => "\u007f",
-            TerminalKey.Escape => "\u001b",
-            TerminalKey.Up => prefix + "A",
-            TerminalKey.Down => prefix + "B",
-            TerminalKey.Right => prefix + "C",
-            TerminalKey.Left => prefix + "D",
-            TerminalKey.Home => prefix + "H",
-            TerminalKey.End => prefix + "F",
-            TerminalKey.Insert => "\u001b[2~",
-            TerminalKey.Delete => "\u001b[3~",
-            TerminalKey.PageUp => "\u001b[5~",
-            TerminalKey.PageDown => "\u001b[6~",
-            TerminalKey.F1 => "\u001bOP",
-            TerminalKey.F2 => "\u001bOQ",
-            TerminalKey.F3 => "\u001bOR",
-            TerminalKey.F4 => "\u001bOS",
-            TerminalKey.F5 => "\u001b[15~",
-            TerminalKey.F6 => "\u001b[17~",
-            TerminalKey.F7 => "\u001b[18~",
-            TerminalKey.F8 => "\u001b[19~",
-            TerminalKey.F9 => "\u001b[20~",
-            TerminalKey.F10 => "\u001b[21~",
-            TerminalKey.F11 => "\u001b[23~",
-            TerminalKey.F12 => "\u001b[24~",
-            _ => null
-        };
-        if (text is not null) this.WriteInput(alt ? "\u001b" + text : text);
+        var encoded = TerminalKeyEncoder.EncodeKey(
+            key,
+            control,
+            shift,
+            alt,
+            this.Buffer.ApplicationCursor,
+            this.Buffer.KittyKeyboardFlags,
+            this.Buffer.ModifyOtherKeys,
+            eventType,
+            super);
+        if (encoded is not null) this.WriteInput(encoded);
+    }
+
+    public void SetFocus(bool focused) => this.Buffer.ReportFocus(focused);
+
+    public void SetTheme(bool dark) => this.Buffer.ReportTheme(dark);
+
+    /// <summary>Moves the shell prompt cursor to the clicked viewport cell using Left/Right arrow keys when OSC 133 marks the active prompt input.</summary>
+    public bool TryClickPromptCursor(int column, int row)
+    {
+        if (!this.Buffer.TryComputePromptClickDelta(column, row, out var delta)) return false;
+        var key = delta < 0 ? TerminalKey.Left : TerminalKey.Right;
+        var steps = Math.Min(Math.Abs(delta), 512);
+        var encoded = TerminalKeyEncoder.EncodeKey(key, false, false, false, this.Buffer.ApplicationCursor, this.Buffer.KittyKeyboardFlags, this.Buffer.ModifyOtherKeys);
+        if (string.IsNullOrEmpty(encoded)) return false;
+        var sb = new StringBuilder(encoded.Length * steps);
+        for (var i = 0; i < steps; i++) sb.Append(encoded);
+        this.WriteInput(sb.ToString());
+        return true;
     }
 
     public void Resize(int columns, int rows)

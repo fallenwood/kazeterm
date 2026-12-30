@@ -8,13 +8,35 @@ public readonly record struct TerminalLink(string Target, IReadOnlyList<Terminal
 public static class TerminalLinks
 {
     public static TerminalLink? Find(TerminalBuffer buffer, int column, int row)
+        => Find(buffer, column, row, null);
+
+    public static TerminalLink? Find(TerminalBuffer buffer, int column, int row, IReadOnlyList<TerminalHintRule>? customRules)
     {
         if (column < 0 || column >= buffer.Columns || row < 0 || row >= buffer.Rows) return null;
         var cell = buffer.GetCell(column, row);
         if (cell.Width == 0 && column > 0) { column--; cell = buffer.GetCell(column, row); }
         if (cell.Hyperlink is { } explicitLink) return Valid(explicitLink) ? Explicit(buffer, column, row, explicitLink) : null;
         if (cell.Text is not { Length: > 0 } || char.IsWhiteSpace(cell.Text[0])) return null;
-        return Plain(buffer, column, row);
+        if (Plain(buffer, column, row) is { } plain) return plain;
+        if (customRules is { Count: > 0 })
+        {
+            foreach (var hint in TerminalHints.Scan(buffer, customRules))
+            {
+                if (hint.Kind != TerminalHintKind.Custom) continue;
+                foreach (var range in hint.Ranges)
+                    if (range.Row == row && column >= range.Start && column < range.End)
+                        return new TerminalLink(hint.Target, hint.Ranges);
+            }
+        }
+        // Also recognize file paths with :line[:col] (e.g. src/Foo.cs:42:10) on Ctrl+Click
+        foreach (var hint in TerminalHints.Scan(buffer))
+        {
+            if (hint.Kind != TerminalHintKind.FilePath) continue;
+            foreach (var range in hint.Ranges)
+                if (range.Row == row && column >= range.Start && column < range.End)
+                    return new TerminalLink(hint.Target, hint.Ranges);
+        }
+        return null;
     }
 
     private static TerminalLink? Explicit(TerminalBuffer buffer, int column, int row, string target)

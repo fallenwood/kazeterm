@@ -18,6 +18,11 @@ public sealed class TerminalConfiguration
     private TerminalUiStyle uiStyle;
     private float uiFontSize = DefaultUiFontSize;
     private float backgroundOpacity = 1;
+    private float lineHeight = 1.45f;
+    private float cellWidthScale = 1f;
+    private float baselineOffset;
+    private float minimumContrast = 1f;
+    private float backgroundImageOpacity = 1f;
 
     public string Theme { get; set; } = TerminalThemeIds.Dark;
     public string? ThemeMode { get; internal set; }
@@ -32,6 +37,34 @@ public sealed class TerminalConfiguration
         }
     }
     public string? FontFamily { get; set; } = DefaultFontFamily;
+    public string? BoldFontFamily { get; set; }
+    public string? ItalicFontFamily { get; set; }
+    public string? BoldItalicFontFamily { get; set; }
+    public List<string> FallbackFontFamilies { get; set; } = [];
+    public List<TerminalFontCodepointRange> FontCodepointMap { get; set; } = [];
+    public List<string> FontFeatures { get; set; } = [];
+    public bool FontLigatures { get; set; } = true;
+    public bool CustomBoxDrawing { get; set; } = true;
+    public float LineHeight
+    {
+        get => this.lineHeight;
+        set => this.lineHeight = float.IsFinite(value) ? Math.Clamp(value, 0.8f, 3f) : 1.45f;
+    }
+    public float CellWidthScale
+    {
+        get => this.cellWidthScale;
+        set => this.cellWidthScale = float.IsFinite(value) ? Math.Clamp(value, 0.5f, 2f) : 1f;
+    }
+    public float BaselineOffset
+    {
+        get => this.baselineOffset;
+        set => this.baselineOffset = float.IsFinite(value) ? Math.Clamp(value, -20f, 20f) : 0f;
+    }
+    public float MinimumContrast
+    {
+        get => this.minimumContrast;
+        set => this.minimumContrast = float.IsFinite(value) ? Math.Clamp(value, 1f, 21f) : 1f;
+    }
     public float FontSize { get; set; } = 18;
     public string? UiFontFamily { get; set; }
     public float UiFontSize
@@ -63,6 +96,8 @@ public sealed class TerminalConfiguration
     public bool FocusOnHover { get; set; }
     public bool Notifications { get; set; }
     public bool Bell { get; set; } = true;
+    public bool VisualBell { get; set; }
+    public int VisualBellDurationMs { get; set; } = 150;
     public bool KeyDebug { get; set; }
     public bool BlinkingCursor { get; set; } = true;
     public bool Transitions { get; set; } = true;
@@ -72,9 +107,23 @@ public sealed class TerminalConfiguration
         set => this.backgroundOpacity = float.IsFinite(value) ? Math.Clamp(value, 0, 1) : 1;
     }
     public bool BackgroundBlur { get; set; }
+    public string? BackgroundImage { get; set; }
+    public float BackgroundImageOpacity
+    {
+        get => this.backgroundImageOpacity;
+        set => this.backgroundImageOpacity = float.IsFinite(value) ? Math.Clamp(value, 0f, 1f) : 1f;
+    }
+    public string BackgroundImageFit { get; set; } = "cover";
+    public string? CustomShader { get; set; }
+    public bool ShellIntegration { get; set; } = true;
     public string Cursor { get; set; } = "block";
+    public const string DefaultSemanticEscapeChars = ",│`|:\"' ()[]{}<>\t";
+
     public string? WorkingDirectory { get; set; }
     public string? DefaultProfile { get; set; }
+    public string SemanticEscapeChars { get; set; } = DefaultSemanticEscapeChars;
+    public string HintAlphabet { get; set; } = TerminalHints.DefaultAlphabet;
+    public List<TerminalHintRule> HintRules { get; set; } = [];
     public List<TerminalProfile> Profiles { get; set; } = [];
     public Dictionary<string, string> Environment { get; set; } = new(StringComparer.Ordinal);
     public Dictionary<string, string> KeyBindings { get; set; } = new(StringComparer.Ordinal);
@@ -101,6 +150,19 @@ public sealed class TerminalConfiguration
         this.Height = Math.Clamp(this.Height, MinimumWindowHeight, 10000);
         this.Theme = this.kaze ? TerminalThemeIds.NormalizeShared(this.Theme) : TerminalThemeIds.Normalize(this.Theme);
         this.Cursor = this.Cursor is "beam" or "underline" ? this.Cursor : "block";
+        this.BoldFontFamily = string.IsNullOrWhiteSpace(this.BoldFontFamily) ? null : this.BoldFontFamily.Trim();
+        this.ItalicFontFamily = string.IsNullOrWhiteSpace(this.ItalicFontFamily) ? null : this.ItalicFontFamily.Trim();
+        this.BoldItalicFontFamily = string.IsNullOrWhiteSpace(this.BoldItalicFontFamily) ? null : this.BoldItalicFontFamily.Trim();
+        this.FallbackFontFamilies ??= [];
+        this.FontCodepointMap ??= [];
+        this.FontFeatures ??= [];
+        this.VisualBellDurationMs = Math.Clamp(this.VisualBellDurationMs, 30, 1000);
+        this.BackgroundImage = string.IsNullOrWhiteSpace(this.BackgroundImage) ? null : this.BackgroundImage.Trim();
+        this.BackgroundImageFit = this.BackgroundImageFit is "contain" or "stretch" or "center" ? this.BackgroundImageFit : "cover";
+        this.CustomShader = string.IsNullOrWhiteSpace(this.CustomShader) ? null : this.CustomShader.Trim();
+        this.SemanticEscapeChars ??= DefaultSemanticEscapeChars;
+        this.HintAlphabet = string.IsNullOrWhiteSpace(this.HintAlphabet) ? TerminalHints.DefaultAlphabet : this.HintAlphabet.Trim();
+        this.HintRules ??= [];
         this.Profiles ??= [];
         this.Environment ??= new(StringComparer.Ordinal);
         this.KeyBindings ??= new(StringComparer.Ordinal);

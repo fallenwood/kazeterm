@@ -23,6 +23,10 @@ internal static class TerminalKazeConfiguration
         (TerminalIds.SwapPanes, "swap_split_panes"), (TerminalIds.NewWindow, "new_window"), (TerminalIds.Fullscreen, "toggle_fullscreen"),
         (TerminalIds.NextPane, "focus_next_pane"), (TerminalIds.PreviousPane, "focus_previous_pane"), (TerminalIds.NextTab, "next_tab"), (TerminalIds.PreviousTab, "previous_tab"),
         (TerminalIds.FocusLeft, "focus_pane_left"), (TerminalIds.FocusRight, "focus_pane_right"), (TerminalIds.FocusUp, "focus_pane_up"), (TerminalIds.FocusDown, "focus_pane_down"),
+        (TerminalIds.PreviousPrompt, "jump_to_previous_prompt"), (TerminalIds.NextPrompt, "jump_to_next_prompt"), (TerminalIds.CopyLastOutput, "copy_last_output"),
+        (TerminalIds.Hints, "toggle_hints"), (TerminalIds.ZoomPane, "toggle_split_zoom"), (TerminalIds.EqualizePanes, "equalize_splits"),
+        (TerminalIds.ResizePaneLeft, "resize_split_left"), (TerminalIds.ResizePaneRight, "resize_split_right"), (TerminalIds.ResizePaneUp, "resize_split_up"), (TerminalIds.ResizePaneDown, "resize_split_down"),
+        (TerminalIds.CommandPalette, "toggle_command_palette"),
         (TerminalIds.IncreaseFont, "zoom_in"), (TerminalIds.DecreaseFont, "zoom_out"), (TerminalIds.ResetFont, "zoom_reset")
     ];
 
@@ -80,6 +84,34 @@ internal static class TerminalKazeConfiguration
             config.Theme = TerminalThemeIds.FromShared(theme, config.ThemeMode);
         }
         config.FontFamily = String(effective, "font", "family") is { Length: > 0 } family ? family : TerminalConfiguration.DefaultFontFamily;
+        config.BoldFontFamily = String(effective, "font", "bold_family") is { Length: > 0 } boldFamily ? boldFamily : null;
+        config.ItalicFontFamily = String(effective, "font", "italic_family") is { Length: > 0 } italicFamily ? italicFamily : null;
+        config.BoldItalicFontFamily = String(effective, "font", "bold_italic_family") is { Length: > 0 } boldItalicFamily ? boldItalicFamily : null;
+        config.FallbackFontFamilies = Array(effective, "font", "fallback");
+        if (Get(effective, "font", "codepoint_map") is TomlTable cpMap)
+        {
+            config.FontCodepointMap = [];
+            foreach (var entry in cpMap)
+            {
+                if (!TerminalFontCodepointRange.TryParseRange(entry.Key, out var cpStart, out var cpEnd)) continue;
+                if (entry.Value is string cpFamily && !string.IsNullOrWhiteSpace(cpFamily))
+                {
+                    config.FontCodepointMap.Add(new TerminalFontCodepointRange(cpStart, cpEnd, cpFamily.Trim()));
+                }
+                else if (entry.Value is TomlTable cpTable && String(cpTable, "family") is { Length: > 0 } tblFamily)
+                {
+                    var scale = Number(cpTable, 1f, "scale");
+                    config.FontCodepointMap.Add(new TerminalFontCodepointRange(cpStart, cpEnd, tblFamily.Trim(), float.IsFinite(scale) ? Math.Clamp(scale, 0.5f, 2f) : 1f));
+                }
+            }
+        }
+        config.FontFeatures = Array(effective, "font", "features");
+        config.FontLigatures = Boolean(effective, config.FontLigatures, "font", "ligatures");
+        config.CustomBoxDrawing = Boolean(effective, config.CustomBoxDrawing, "font", "custom_box_drawing");
+        config.LineHeight = Number(effective, config.LineHeight, "font", "line_height");
+        config.CellWidthScale = Number(effective, config.CellWidthScale, "font", "cell_width");
+        config.BaselineOffset = Number(effective, config.BaselineOffset, "font", "baseline");
+        config.MinimumContrast = Number(effective, config.MinimumContrast, "colors", "minimum_contrast");
         config.FontSize = Number(effective, config.FontSize, "font", "size");
         config.UiFontFamily = String(effective, "kaze", "ui_font_family") is { Length: > 0 } uiFamily ? uiFamily : null;
         if (Get(effective, "kaze", "ui_font_size") is { } uiSize)
@@ -108,6 +140,28 @@ internal static class TerminalKazeConfiguration
             config.BackgroundOpacity = value;
         }
         config.BackgroundBlur = Boolean(effective, config.BackgroundBlur, "appearance", "background_blur");
+        config.BackgroundImage = String(effective, "appearance", "background_image");
+        config.BackgroundImageOpacity = Number(effective, config.BackgroundImageOpacity, "appearance", "background_image_opacity");
+        config.BackgroundImageFit = String(effective, "appearance", "background_image_fit") ?? config.BackgroundImageFit;
+        config.CustomShader = String(effective, "appearance", "custom_shader");
+        config.ShellIntegration = Boolean(effective, config.ShellIntegration, "terminal", "shell_integration");
+        if (String(effective, "selection", "semantic_escape_chars") is { } escapeChars)
+            config.SemanticEscapeChars = escapeChars;
+        if (String(effective, "hints", "alphabet") is { Length: > 0 } hintAlpha)
+            config.HintAlphabet = hintAlpha;
+        if (Get(effective, "hints", "rules") is IEnumerable hintRules && hintRules is not string)
+        {
+            config.HintRules = [];
+            foreach (var item in hintRules.OfType<TomlTable>())
+            {
+                if (String(item, "pattern") is not { Length: > 0 } pattern) continue;
+                config.HintRules.Add(new TerminalHintRule(
+                    String(item, "name") ?? "custom",
+                    pattern,
+                    String(item, "action") ?? "open",
+                    String(item, "prefix")));
+            }
+        }
         config.VerticalTabs = Boolean(effective, config.VerticalTabs, "tab", "vertical");
         config.CloseOnLastTab = Boolean(effective, config.CloseOnLastTab, "tab", "close_on_last");
         config.Scrollback = Get(effective, "terminal", "scrollback_lines") switch
@@ -128,6 +182,8 @@ internal static class TerminalKazeConfiguration
         config.TabBarVisible = Boolean(effective, config.TabBarVisible, "kaze", "tab_bar_visible");
         config.Transitions = Boolean(effective, config.Transitions, "kaze", "transitions");
         config.Bell = Boolean(effective, config.Bell, "kaze", "bell");
+        config.VisualBell = Boolean(effective, config.VisualBell, "kaze", "visual_bell");
+        config.VisualBellDurationMs = (int)Number(effective, config.VisualBellDurationMs, "kaze", "visual_bell_duration_ms");
         if (Get(effective, "kaze", "ui_style") is { } uiStyle)
         {
             if (uiStyle is not string styleName || !TerminalUiStyles.TryParse(styleName, out var style))
@@ -186,15 +242,25 @@ internal static class TerminalKazeConfiguration
         var (theme, mode) = TerminalThemeIds.ToShared(config.Theme, config.ThemeMode);
         return new(StringComparer.Ordinal)
         {
-            ["colors.theme"] = theme, ["colors.theme_mode"] = mode, ["font.family"] = config.FontFamily, ["font.size"] = config.FontSize,
+            ["colors.theme"] = theme, ["colors.theme_mode"] = mode, ["colors.minimum_contrast"] = config.MinimumContrast,
+            ["font.family"] = config.FontFamily, ["font.size"] = config.FontSize,
+            ["font.bold_family"] = config.BoldFontFamily, ["font.italic_family"] = config.ItalicFontFamily, ["font.bold_italic_family"] = config.BoldItalicFontFamily,
+            ["font.fallback"] = config.FallbackFontFamilies.ToArray(), ["font.features"] = config.FontFeatures.ToArray(),
+            ["font.ligatures"] = config.FontLigatures, ["font.custom_box_drawing"] = config.CustomBoxDrawing,
+            ["font.line_height"] = config.LineHeight, ["font.cell_width"] = config.CellWidthScale, ["font.baseline"] = config.BaselineOffset,
             ["kaze.ui_font_family"] = config.UiFontFamily, ["kaze.ui_font_size"] = config.UiFontSize,
             ["window.width"] = config.Width, ["window.height"] = config.Height, ["window.restore_workspace"] = config.RestoreWorkspace, ["window.key_debug_mode"] = config.KeyDebug,
             ["appearance.background_opacity"] = config.BackgroundOpacity, ["appearance.background_blur"] = config.BackgroundBlur,
+            ["appearance.background_image"] = config.BackgroundImage, ["appearance.background_image_opacity"] = config.BackgroundImageOpacity,
+            ["appearance.background_image_fit"] = config.BackgroundImageFit, ["appearance.custom_shader"] = config.CustomShader,
             ["tab.vertical"] = config.VerticalTabs, ["tab.close_on_last"] = config.CloseOnLastTab, ["terminal.scrollback_lines"] = config.Scrollback,
             ["terminal.copy_on_select"] = config.CopyOnSelect, ["terminal.focus_terminal_on_hover"] = config.FocusOnHover, ["terminal.minimap_enabled"] = config.ShowMinimap,
+            ["terminal.shell_integration"] = config.ShellIntegration,
+            ["selection.semantic_escape_chars"] = config.SemanticEscapeChars,
+            ["hints.alphabet"] = config.HintAlphabet,
             ["terminal.working_directory"] = config.WorkingDirectory, ["terminal.default_profile"] = config.DefaultProfile, ["terminal.env"] = Copy(config.Environment),
             ["cursor.shape"] = config.Cursor, ["cursor.blink"] = config.BlinkingCursor, ["notification.enabled"] = config.Notifications,
-            ["kaze.tab_bar_visible"] = config.TabBarVisible, ["kaze.transitions"] = config.Transitions, ["kaze.bell"] = config.Bell, ["kaze.remote_control"] = config.RemoteControl,
+            ["kaze.tab_bar_visible"] = config.TabBarVisible, ["kaze.transitions"] = config.Transitions, ["kaze.bell"] = config.Bell, ["kaze.visual_bell"] = config.VisualBell, ["kaze.visual_bell_duration_ms"] = config.VisualBellDurationMs, ["kaze.remote_control"] = config.RemoteControl,
             ["kaze.remote_name"] = config.RemoteName, ["kaze.update_url"] = config.UpdateUrl, ["kaze.colors"] = Copy(config.Colors),
             ["kaze.ui_style"] = TerminalUiStyles.Name(config.UiStyle),
             ["kaze.scrollback_mode"] = TerminalScrollbackModes.Name(config.ScrollbackMode),
@@ -243,11 +309,19 @@ internal static class TerminalKazeConfiguration
                 if (UpdateStrings(root, key, (Dictionary<string, string>)value!, previous?.GetValueOrDefault(key) as Dictionary<string, string>)) changed = true;
                 continue;
             }
+            if (key is "font.fallback" or "font.features")
+            {
+                var items = (string[])value!;
+                if (items.Length == 0 && !exists) continue;
+                if (Set(root, key, items.Length == 0 ? null : TomlValues(items))) changed = true;
+                continue;
+            }
             if (key == "font.family" && value is null) value = "";
             if (key == "kaze.ui_font_family" && value is null) value = "";
             if (key == "colors.theme_mode" && value is null && exists) continue;
             if (key == "colors.theme_mode" && value is null) value = "dark";
-            if (key == "appearance.background_opacity" && value is float opacity) value = double.Parse(opacity.ToString("G", CultureInfo.InvariantCulture), CultureInfo.InvariantCulture);
+            if (key is "appearance.background_opacity" or "appearance.background_image_opacity" or "font.line_height" or "font.cell_width" or "font.baseline" or "colors.minimum_contrast" && value is float floatVal)
+                value = double.Parse(floatVal.ToString("G", CultureInfo.InvariantCulture), CultureInfo.InvariantCulture);
             if (key is "font.size" or "kaze.ui_font_size" or "window.width" or "window.height" && value is not null) value = Convert.ToDouble(value, CultureInfo.InvariantCulture);
             if (Set(root, key, value)) changed = true;
         }
@@ -635,7 +709,10 @@ internal static class TerminalKazeConfiguration
             if (key.StartsWith("ctrl-", StringComparison.Ordinal) || key.StartsWith("control-", StringComparison.Ordinal))
             { modifiers.Add("Ctrl"); key = key[(key.IndexOf('-') + 1)..]; }
             else if (key.StartsWith("shift-", StringComparison.Ordinal)) { modifiers.Add("Shift"); key = key[6..]; }
-            else if (key.StartsWith("alt-", StringComparison.Ordinal)) { modifiers.Add("Alt"); key = key[4..]; }
+            else if (key.StartsWith("alt-", StringComparison.Ordinal) || key.StartsWith("opt-", StringComparison.Ordinal) || key.StartsWith("option-", StringComparison.Ordinal))
+            { modifiers.Add("Alt"); key = key[(key.IndexOf('-') + 1)..]; }
+            else if (key.StartsWith("cmd-", StringComparison.Ordinal) || key.StartsWith("super-", StringComparison.Ordinal) || key.StartsWith("command-", StringComparison.Ordinal) || key.StartsWith("meta-", StringComparison.Ordinal))
+            { modifiers.Add("Super"); key = key[(key.IndexOf('-') + 1)..]; }
             else break;
         }
         if (key.Contains('-') && key != "-") return null;
@@ -777,6 +854,17 @@ internal static class TerminalKazeConfiguration
         config.ThemeMode = snapshot["colors.theme_mode"] as string;
         config.Theme = TerminalThemeIds.FromShared(theme, config.ThemeMode);
         config.FontFamily = snapshot["font.family"] as string;
+        config.BoldFontFamily = snapshot.TryGetValue("font.bold_family", out var bf) ? bf as string : null;
+        config.ItalicFontFamily = snapshot.TryGetValue("font.italic_family", out var itf) ? itf as string : null;
+        config.BoldItalicFontFamily = snapshot.TryGetValue("font.bold_italic_family", out var bif) ? bif as string : null;
+        config.FallbackFontFamilies = snapshot.TryGetValue("font.fallback", out var fb) && fb is string[] fbArr ? [.. fbArr] : [];
+        config.FontFeatures = snapshot.TryGetValue("font.features", out var ff) && ff is string[] ffArr ? [.. ffArr] : [];
+        config.FontLigatures = !snapshot.TryGetValue("font.ligatures", out var lig) || lig is not false;
+        config.CustomBoxDrawing = !snapshot.TryGetValue("font.custom_box_drawing", out var cbd) || cbd is not false;
+        config.LineHeight = snapshot.TryGetValue("font.line_height", out var lh) && lh is float lhv ? lhv : 1.45f;
+        config.CellWidthScale = snapshot.TryGetValue("font.cell_width", out var cw) && cw is float cwv ? cwv : 1f;
+        config.BaselineOffset = snapshot.TryGetValue("font.baseline", out var bl) && bl is float blv ? blv : 0f;
+        config.MinimumContrast = snapshot.TryGetValue("colors.minimum_contrast", out var mc) && mc is float mcv ? mcv : 1f;
         config.FontSize = (float)snapshot["font.size"]!;
         config.UiFontFamily = snapshot.TryGetValue("kaze.ui_font_family", out var uiFamily) ? uiFamily as string : null;
         config.UiFontSize = snapshot.TryGetValue("kaze.ui_font_size", out var uiSize) && uiSize is float size ? size : TerminalConfiguration.DefaultUiFontSize;
@@ -786,6 +874,13 @@ internal static class TerminalKazeConfiguration
         config.KeyDebug = (bool)snapshot["window.key_debug_mode"]!;
         config.BackgroundOpacity = snapshot.TryGetValue("appearance.background_opacity", out var opacity) && opacity is float value ? value : 1;
         config.BackgroundBlur = snapshot.TryGetValue("appearance.background_blur", out var blur) && blur is true;
+        config.BackgroundImage = snapshot.TryGetValue("appearance.background_image", out var bgImg) ? bgImg as string : null;
+        config.BackgroundImageOpacity = snapshot.TryGetValue("appearance.background_image_opacity", out var bgImgOp) && bgImgOp is float bgOp ? bgOp : 1f;
+        config.BackgroundImageFit = snapshot.TryGetValue("appearance.background_image_fit", out var bgFit) && bgFit is string fitStr ? fitStr : "cover";
+        config.CustomShader = snapshot.TryGetValue("appearance.custom_shader", out var shader) ? shader as string : null;
+        config.ShellIntegration = !snapshot.TryGetValue("terminal.shell_integration", out var si) || si is not false;
+        config.SemanticEscapeChars = snapshot.TryGetValue("selection.semantic_escape_chars", out var sec) && sec is string secStr ? secStr : TerminalConfiguration.DefaultSemanticEscapeChars;
+        config.HintAlphabet = snapshot.TryGetValue("hints.alphabet", out var ha) && ha is string haStr ? haStr : TerminalHints.DefaultAlphabet;
         config.VerticalTabs = (bool)snapshot["tab.vertical"]!;
         config.CloseOnLastTab = (bool)snapshot["tab.close_on_last"]!;
         config.Scrollback = (int)snapshot["terminal.scrollback_lines"]!;
@@ -801,6 +896,8 @@ internal static class TerminalKazeConfiguration
         config.TabBarVisible = (bool)snapshot["kaze.tab_bar_visible"]!;
         config.Transitions = snapshot.TryGetValue("kaze.transitions", out var transitions) && transitions is false ? false : true;
         config.Bell = (bool)snapshot["kaze.bell"]!;
+        config.VisualBell = snapshot.TryGetValue("kaze.visual_bell", out var vb) && vb is true;
+        config.VisualBellDurationMs = snapshot.TryGetValue("kaze.visual_bell_duration_ms", out var vbd) && vbd is int vbdInt ? vbdInt : 150;
         config.UiStyle = snapshot.TryGetValue("kaze.ui_style", out var uiStyle) && uiStyle is string styleName &&
             TerminalUiStyles.TryParse(styleName, out var style) ? style : TerminalUiStyle.Default;
         config.ScrollbackMode = snapshot.TryGetValue("kaze.scrollback_mode", out var scrollbackMode) && scrollbackMode is string name &&

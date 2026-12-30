@@ -100,13 +100,25 @@ internal sealed partial class Application
         if (this.layout.ActiveSession?.Buffer.Protocols.Bell == true)
         {
             this.layout.ActiveSession.Buffer.Protocols.ClearBell();
-            if (this.config.Bell && OperatingSystem.IsWindows()) Console.Beep();
+            if (this.config.VisualBell && this.layout.Active?.Active is { } bellPane)
+            {
+                this.sessions.View(bellPane).TriggerVisualBell(this.config.VisualBellDurationMs);
+                this.Invalidate();
+            }
+            if (this.config.Bell && !this.config.VisualBell && OperatingSystem.IsWindows()) Console.Beep();
             if (this.config.Notifications) this.services.Notify(TerminalStrings.ApplicationName, TerminalStrings.TerminalBell);
         }
         if (this.layout.ActiveSession?.Buffer.Protocols.Clipboard is { } clipboard && this.keyboard is not null && clipboard != this.lastClipboard)
         {
             TerminalClipboard.Write(this.keyboard, clipboard);
             this.lastClipboard = clipboard;
+        }
+        if (this.config.Notifications && this.layout.ActiveSession?.Buffer.Protocols.Notification is { } oscNotification)
+        {
+            this.layout.ActiveSession.Buffer.Protocols.ClearNotification();
+            var titleText = string.IsNullOrWhiteSpace(oscNotification.Title) ? TerminalStrings.ApplicationName : oscNotification.Title;
+            var bodyText = string.IsNullOrWhiteSpace(oscNotification.Body) ? titleText : oscNotification.Body;
+            this.services.Notify(titleText, bodyText);
         }
         if (this.config.Notifications && this.layout.ActiveSession?.Buffer.Protocols.Statuses.Values.FirstOrDefault(value => value.State is TerminalProgramState.Done or TerminalProgramState.Error or TerminalProgramState.Blocked) is { Id: not null } status)
         {

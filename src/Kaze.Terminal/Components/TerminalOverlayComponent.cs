@@ -17,6 +17,11 @@ internal sealed class TerminalOverlayComponent(Application app) : TerminalUiComp
 
     internal void DrawOverlay(SKCanvas canvas, int width, int height)
     {
+        if (this.State.overlay == TerminalIds.CommandPalette)
+        {
+            this.DrawCommandPalette(canvas, width, height);
+            return;
+        }
         var palette = this.State.Palette;
         var close = this.State.overlay == TerminalIds.CloseWindow;
         const float cardInset = 20;
@@ -93,8 +98,120 @@ internal sealed class TerminalOverlayComponent(Application app) : TerminalUiComp
         this.app.Invalidate();
     }
 
+    internal void OpenCommandPalette()
+    {
+        this.State.menu = null;
+        this.State.overlay = TerminalIds.CommandPalette;
+        this.State.paletteQuery = string.Empty;
+        this.State.paletteIndex = 0;
+        this.State.paletteRects.Clear();
+        this.State.overlayText = new TerminalTextInput(string.Empty);
+        this.State.overlayInputDragging = false;
+        this.app.Invalidate();
+    }
+
+    internal List<(string Action, string Label, string Shortcut)> FilteredCommands(string query)
+    {
+        var results = new List<(string Action, string Label, string Shortcut, int Score)>();
+        var q = (query ?? string.Empty).Trim();
+        foreach (var entry in TerminalKeyBindings.Defaults)
+        {
+            var action = entry.Key;
+            var label = TerminalStrings.Label(action);
+            var shortcut = this.app.config.KeyBindings.TryGetValue(action, out var bound) ? bound : entry.Value;
+            if (q.Length == 0)
+            {
+                results.Add((action, label, shortcut, 0));
+                continue;
+            }
+            var score = FuzzyScore(label, q);
+            if (score < 0) score = FuzzyScore(action, q);
+            if (score >= 0) results.Add((action, label, shortcut, score));
+        }
+        results.Sort(static (a, b) => a.Score != b.Score ? a.Score.CompareTo(b.Score) : string.Compare(a.Label, b.Label, StringComparison.OrdinalIgnoreCase));
+        var list = new List<(string Action, string Label, string Shortcut)>(results.Count);
+        foreach (var item in results) list.Add((item.Action, item.Label, item.Shortcut));
+        return list;
+    }
+
+    internal static int FuzzyScore(string text, string query)
+    {
+        var exact = text.IndexOf(query, StringComparison.OrdinalIgnoreCase);
+        if (exact >= 0) return exact;
+        var qi = 0;
+        var gaps = 0;
+        var last = -1;
+        for (var ti = 0; ti < text.Length && qi < query.Length; ti++)
+        {
+            if (char.ToLowerInvariant(text[ti]) == char.ToLowerInvariant(query[qi]))
+            {
+                if (last >= 0) gaps += ti - last - 1;
+                last = ti;
+                qi++;
+            }
+        }
+        return qi == query.Length ? 100 + gaps : -1;
+    }
+
+    private void DrawCommandPalette(SKCanvas canvas, int width, int height)
+    {
+        var palette = this.State.Palette;
+        const float cardInset = 14;
+        const float rowHeight = 32;
+        const int maxVisible = 8;
+        this.State.paletteRects.Clear();
+        TerminalChrome.Surface(canvas, new SKRect(0, 0, width, height), SKColors.Black.WithAlpha(110), 0);
+        var items = this.FilteredCommands(this.State.paletteQuery);
+        var visibleCount = Math.Min(maxVisible, items.Count);
+        var cardWidth = Math.Min(520, Math.Max(280, width - 48));
+        var cardHeight = 68f + Math.Max(1, visibleCount) * rowHeight + 12f;
+        var top = Math.Max(48f, height * 0.14f);
+        var card = new SKRect((width - cardWidth) / 2f, top, (width + cardWidth) / 2f, Math.Min(height - 24f, top + cardHeight));
+        var radius = palette.Style == TerminalUiStyle.WinUi3 ? 12 : 8;
+        TerminalChrome.Surface(canvas, card, palette.Chrome, radius);
+        TerminalChrome.Outline(canvas, card, palette.Border, radius);
+        this.State.overlayRects.Add((TerminalIds.CommandPalette, card));
+
+        var input = new SKRect(card.Left + cardInset, card.Top + 14, card.Right - cardInset, card.Top + 50);
+        this.State.overlayRects.Add((TerminalIds.Input, input));
+        TerminalChrome.Surface(canvas, input, palette.Background, TerminalChrome.StyleRadius(palette, 4));
+        TerminalChrome.Outline(canvas, input, TerminalChrome.SettingsFieldBorder(palette, focused: true, hovered: input.Contains(this.State.hover)), TerminalChrome.StyleRadius(palette, 4));
+        if (this.Input() is { } text) TerminalChrome.InputText(canvas, input, text, this.State.font, palette, caretWhenSelected: true);
+
+        if (items.Count == 0)
+        {
+            this.Text(canvas, TerminalStrings.NoMatches, card.Left + cardInset + 4, input.Bottom + 24, palette.Muted, this.State.smallFont);
+            return;
+        }
+        this.State.paletteIndex = Math.Clamp(this.State.paletteIndex, 0, items.Count - 1);
+        var scroll = Math.Max(0, this.State.paletteIndex - maxVisible + 1);
+        for (var i = 0; i < visibleCount && scroll + i < items.Count; i++)
+        {
+            var idx = scroll + i;
+            var item = items[idx];
+            var rowRect = new SKRect(card.Left + 8, input.Bottom + 8 + i * rowHeight, card.Right - 8, input.Bottom + 8 + (i + 1) * rowHeight - 2);
+            this.State.paletteRects.Add((item.Action, item.Label, item.Shortcut, rowRect));
+            var selected = idx == this.State.paletteIndex;
+            var hovered = rowRect.Contains(this.State.hover);
+            if (selected || hovered)
+                TerminalChrome.Surface(canvas, rowRect, selected ? palette.Active : palette.Hover, TerminalChrome.StyleRadius(palette, 4));
+            this.Text(canvas, item.Label, rowRect.Left + 10, rowRect.Top + 21, palette.Foreground, this.State.font);
+            if (!string.IsNullOrEmpty(item.Shortcut))
+            {
+                var sw = this.State.smallFont.MeasureText(item.Shortcut);
+                this.Text(canvas, item.Shortcut, rowRect.Right - 10 - sw, rowRect.Top + 20, palette.Muted, this.State.smallFont);
+            }
+        }
+    }
+
     internal TerminalTextInput? Input()
     {
+        if (this.State.overlay == TerminalIds.CommandPalette)
+        {
+            if (this.State.overlayText is null || this.State.overlayText.Value != this.State.paletteQuery)
+                this.State.overlayText = new TerminalTextInput(this.State.paletteQuery);
+            return this.State.overlayText;
+        }
         if (this.State.overlay is not (TerminalIds.RenameTab or TerminalIds.RenameGroup) || this.State.settingField is not (TerminalIds.TabTitle or TerminalIds.RenameGroup)) return null;
         if (this.State.overlayText is null || this.State.overlayText.Value != this.State.settingValue) this.State.overlayText = new TerminalTextInput(this.State.settingValue);
         return this.State.overlayText;
@@ -104,7 +221,12 @@ internal sealed class TerminalOverlayComponent(Application app) : TerminalUiComp
     {
         if (this.Input() is not { } input) return;
         input.Insert(value);
-        this.State.settingValue = input.Value;
+        if (this.State.overlay == TerminalIds.CommandPalette)
+        {
+            this.State.paletteQuery = input.Value;
+            this.State.paletteIndex = 0;
+        }
+        else this.State.settingValue = input.Value;
         this.app.Invalidate();
     }
 
@@ -125,6 +247,24 @@ internal sealed class TerminalOverlayComponent(Application app) : TerminalUiComp
             }
             return;
         }
+        if (this.State.overlay == TerminalIds.CommandPalette)
+        {
+            var items = this.FilteredCommands(this.State.paletteQuery);
+            if (key == Key.Down && items.Count > 0) { this.State.paletteIndex = (this.State.paletteIndex + 1) % items.Count; this.app.Invalidate(); return; }
+            if (key == Key.Up && items.Count > 0) { this.State.paletteIndex = (this.State.paletteIndex - 1 + items.Count) % items.Count; this.app.Invalidate(); return; }
+            if (key is Key.Enter or Key.KeypadEnter)
+            {
+                if (items.Count > 0)
+                {
+                    var chosen = items[Math.Clamp(this.State.paletteIndex, 0, items.Count - 1)].Action;
+                    this.Cancel();
+                    this.app.inputController.Keyboard.ExecuteAction(chosen);
+                }
+                else this.Cancel();
+                this.app.Invalidate();
+                return;
+            }
+        }
         if (this.Input() is not { } input) return;
         if (control && key == Key.A) input.SelectAll();
         else if (control && key == Key.C) { if (input.HasSelection) TerminalClipboard.Write(keyboard, input.Value[input.SelectionStart..input.SelectionEnd]); }
@@ -140,7 +280,12 @@ internal sealed class TerminalOverlayComponent(Application app) : TerminalUiComp
         else if (key == Key.Home) input.Home(shift);
         else if (key == Key.End) input.End(shift);
         else if (key is Key.Enter or Key.KeypadEnter) this.Apply();
-        this.State.settingValue = input.Value;
+        if (this.State.overlay == TerminalIds.CommandPalette)
+        {
+            this.State.paletteQuery = input.Value;
+            this.State.paletteIndex = 0;
+        }
+        else this.State.settingValue = input.Value;
         this.app.Invalidate();
     }
 

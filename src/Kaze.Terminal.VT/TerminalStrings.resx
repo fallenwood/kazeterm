@@ -29,6 +29,18 @@
   <data name="PreviousMatch" xml:space="preserve"><value>Previous match</value></data>
   <data name="IncreaseFont" xml:space="preserve"><value>Increase font</value></data>
   <data name="DecreaseFont" xml:space="preserve"><value>Decrease font</value></data>
+  <data name="PreviousPrompt" xml:space="preserve"><value>Previous prompt</value></data>
+  <data name="NextPrompt" xml:space="preserve"><value>Next prompt</value></data>
+  <data name="SelectLastOutput" xml:space="preserve"><value>Select last output</value></data>
+  <data name="CopyLastOutput" xml:space="preserve"><value>Copy last output</value></data>
+  <data name="Hints" xml:space="preserve"><value>Hints</value></data>
+  <data name="ZoomPane" xml:space="preserve"><value>Zoom pane</value></data>
+  <data name="EqualizePanes" xml:space="preserve"><value>Equalize panes</value></data>
+  <data name="ResizePaneLeft" xml:space="preserve"><value>Resize pane left</value></data>
+  <data name="ResizePaneRight" xml:space="preserve"><value>Resize pane right</value></data>
+  <data name="ResizePaneUp" xml:space="preserve"><value>Resize pane up</value></data>
+  <data name="ResizePaneDown" xml:space="preserve"><value>Resize pane down</value></data>
+  <data name="CommandPalette" xml:space="preserve"><value>Command palette</value></data>
   <data name="ResetFont" xml:space="preserve"><value>Reset font</value></data>
   <data name="Workspace" xml:space="preserve"><value>Workspace</value></data>
   <data name="General" xml:space="preserve"><value>General</value></data>
@@ -151,6 +163,7 @@
   <data name="SearchSettings" xml:space="preserve"><value>Search settings</value></data>
   <data name="SearchPlaceholder" xml:space="preserve"><value>Search...</value></data>
   <data name="NoMatchingFonts" xml:space="preserve"><value>No matching fonts</value></data>
+  <data name="NoMatches" xml:space="preserve"><value>No matches</value></data>
   <data name="NoSettingsResults" xml:space="preserve"><value>No settings found</value></data>
   <data name="UnsavedChanges" xml:space="preserve"><value>Unsaved changes</value></data>
   <data name="RestoreWorkspaceDescription" xml:space="preserve"><value>Restore your tabs and panes when the terminal opens.</value></data>

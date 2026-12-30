@@ -27,7 +27,7 @@ internal interface ITerminalScrollback
 {
     int Count { get; }
     int Limit { get; }
-    CompactCell GetCompactCell(int index, int column, out int hyperlinkId);
+    CompactCell GetCompactCell(int index, int column, out int hyperlinkId, out CompactExtendedStyle extendedStyle);
     int GetContentEnd(int index, int maxColumns);
     long GetRowId(int index);
     CompactLine? GetLine(int index);
@@ -55,11 +55,12 @@ internal sealed class TerminalRingScrollback(int limit) : ITerminalScrollback
     public int Count => this.count;
     public int Limit => this.limit;
 
-    public CompactCell GetCompactCell(int index, int column, out int hyperlinkId)
+    public CompactCell GetCompactCell(int index, int column, out int hyperlinkId, out CompactExtendedStyle extendedStyle)
     {
         var line = this.lines[this.Slot(index)];
-        if (line is null) { hyperlinkId = 0; return CompactCell.Blank; }
+        if (line is null) { hyperlinkId = 0; extendedStyle = default; return CompactCell.Blank; }
         hyperlinkId = line.GetHyperlink(column);
+        extendedStyle = line.GetExtendedStyle(column);
         return TerminalBuffer.NormalizeCell(line.Cells, column);
     }
 

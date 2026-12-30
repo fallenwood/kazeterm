@@ -36,8 +36,13 @@ internal sealed class TerminalPanesComponent(Application app) : TerminalUiCompon
         this.app.sessions.Configure(session.Buffer);
         var search = this.app.sessions.Search(pane);
         view.SetMatches(search.Matches, search.Selected);
+        if (this.State.hintsActive && ReferenceEquals(tab.Active, pane))
+            view.SetHints(this.State.activeHints, this.State.hintInput);
+        else
+            view.SetHints([], string.Empty);
         var hyperlink = this.app.inputController.Mouse.HyperlinkHover(pane, content);
-        view.Draw(canvas, session.Buffer, content, new(this.State.Palette.Background, this.State.Palette.Foreground, this.State.Palette.Selection, this.State.Palette.Accent, this.State.AnsiColors()), ReferenceEquals(tab.Active, pane), !this.app.config.BlinkingCursor || TerminalFrameScheduler.CursorVisible(this.State.frameTime), hyperlink);
+        var blinkEnabled = this.app.config.BlinkingCursor && session.Buffer.CursorBlinking;
+        view.Draw(canvas, session.Buffer, content, new(this.State.Palette.Background, this.State.Palette.Foreground, this.State.Palette.Selection, this.State.Palette.Accent, this.State.AnsiColors()), ReferenceEquals(tab.Active, pane), !blinkEnabled || TerminalFrameScheduler.CursorVisible(this.State.frameTime), hyperlink);
         var scrollbar = TerminalScrollBarGeometry.Measure(session.Buffer, rect, this.app.config.ShowMinimap);
         this.State.scrollbars.Add((pane, scrollbar));
         var palette = this.State.Palette;
@@ -45,7 +50,7 @@ internal sealed class TerminalPanesComponent(Application app) : TerminalUiCompon
         TerminalScrollBarGeometry.Draw(canvas, session.Buffer, scrollbar, palette.Chrome, palette.Foreground, palette.Border, palette.Accent, hovered, ReferenceEquals(this.State.scrollPane, pane) && this.State.scrollDrag is not null, palette.Background);
         if (styled) TerminalChrome.Outline(canvas, TerminalChrome.Inset(rect, 2, 2), palette.Border, 8);
         var focus = this.State.PaneFocus(pane, ReferenceEquals(tab.Active, pane), TerminalUiState.Now);
-        if (this.app.layout.Tabs.Count > 0 && tab.Panes().Count() > 1 && focus < 1)
+        if (this.app.layout.Tabs.Count > 0 && tab.Panes().Count() > 1 && tab.Zoomed is null && focus < 1)
         {
             var background = this.State.Palette.Background;
             TerminalChrome.Surface(canvas, rect, background.WithAlpha((byte)Math.Round(background.Alpha * 65 / 255f * (1 - focus))), 0);
@@ -60,7 +65,8 @@ internal sealed class TerminalPanesComponent(Application app) : TerminalUiCompon
         var fade = this.State.contentFade.Value;
         using var layer = fade < 1 ? new SKPaint { Color = SKColors.White.WithAlpha((byte)Math.Round(255 * fade)) } : null;
         if (layer is not null) context.Canvas.SaveLayer(layer);
-        this.DrawPane(context.Canvas, root, new SKRect(tabWidth, bounds.Y, bounds.Width, bounds.Y + bounds.Height), tab);
+        var target = tab.Zoomed is { } zoomed && tab.Panes().Contains(zoomed) ? zoomed : root;
+        this.DrawPane(context.Canvas, target, new SKRect(tabWidth, bounds.Y, bounds.Width, bounds.Y + bounds.Height), tab);
         if (layer is not null) context.Canvas.Restore();
     }
 }

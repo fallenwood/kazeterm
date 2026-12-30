@@ -97,7 +97,11 @@ internal sealed partial class Application : IDisposable
         this.window.FramebufferResize += _ => this.WindowChanged();
         this.window.Move += _ => this.WindowChanged();
         this.window.StateChanged += _ => this.WindowChanged();
-        this.window.FocusChanged += _ => this.inputController.Keyboard.StopRepeat();
+        this.window.FocusChanged += focused =>
+        {
+            this.inputController.Keyboard.StopRepeat();
+            this.layout.ActiveSession?.SetFocus(focused);
+        };
         this.window.Closing += this.Close;
         this.manager.Add(this);
         if (configuration is null || options.Config is not null) this.manager.Watch(this.config, options.Config ?? TerminalConfiguration.ConfigurationPath);
@@ -261,6 +265,12 @@ internal sealed partial class Application : IDisposable
     {
         if (!this.window.IsInitialized) return;
         var transparent = this.config.BackgroundOpacity < 1;
+        if (OperatingSystem.IsLinux())
+        {
+            if (this.window.Native?.X11 is { } x11)
+                this.transparency.ApplyLinuxX11(x11.Display, (nint)x11.Window, transparent, this.config.BackgroundBlur);
+            return;
+        }
         var handle = OperatingSystem.IsWindows() ? this.WindowHandle : OperatingSystem.IsMacOS() ? this.window.Native?.Cocoa ?? 0 : 0;
         this.transparency.Apply(handle, transparent, this.config.BackgroundBlur);
     }
@@ -399,7 +409,7 @@ internal sealed partial class Application : IDisposable
     internal Application NewWindow(TerminalTab? tab = null, (int X, int Y)? position = null, bool initialize = true)
     {
         if (tab is not null && !this.layout.Tabs.Contains(tab)) return this;
-        var options = new LaunchOptions { Restore = false, Backend = this.options.Backend, Config = this.options.Config, Shell = this.options.Shell, Directory = this.options.Directory, Profile = this.options.Profile };
+        var options = new LaunchOptions { Restore = false, Backend = this.options.Backend, Config = this.options.Config, Shell = this.options.Shell, CommandArguments = this.options.CommandArguments, Directory = this.options.Directory, Profile = this.options.Profile };
         var application = new Application(options, this.manager, this.config, this.windowFactory);
         var windowPosition = this.window.Position;
         var offset = TerminalDisplayScale.Pixels(36, this.LayoutScale) * (this.manager.Count - 1);

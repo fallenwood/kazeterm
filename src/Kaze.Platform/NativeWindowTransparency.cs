@@ -20,6 +20,7 @@ internal sealed class NativeWindowTransparency
     private bool windowsTransparencyEnabled = true;
     private long windowsTransparencyChecked = long.MinValue;
     private (int State, int Flags, uint Color)? appliedWindowsPolicy;
+    private (nint Display, nint Window, bool Blur)? appliedX11Blur;
 
     internal bool WindowsBlurDisabled => OperatingSystem.IsWindows() && !this.WindowsTransparencyEnabled();
 
@@ -56,6 +57,36 @@ internal sealed class NativeWindowTransparency
         }
         this.appliedTransparency = transparent;
         this.appliedBlur = blur && transparent;
+    }
+
+    /// <summary>
+    /// Applies X11 compositor background blur hints (<c>_KDE_NET_WM_BLUR_BEHIND_REGION</c>) on Linux X11 windows
+    /// (supported by KWin, picom, Compton, and compatible compositors).
+    /// </summary>
+    internal void ApplyLinuxX11(nint x11Display, nint x11Window, bool transparent, bool blur)
+    {
+        if (!OperatingSystem.IsLinux() || x11Display == 0 || x11Window == 0) return;
+        var enableBlur = transparent && blur;
+        var next = (x11Display, x11Window, enableBlur);
+        if (this.appliedX11Blur == next) return;
+        this.appliedX11Blur = next;
+        try
+        {
+            var atom = XInternAtom(x11Display, "_KDE_NET_WM_BLUR_BEHIND_REGION", false);
+            if (atom == 0) return;
+            if (enableBlur)
+            {
+                var region = 0u;
+                _ = XChangeProperty(x11Display, x11Window, atom, 6 /* XA_CARDINAL */, 32, 0 /* PropModeReplace */, ref region, 1);
+            }
+            else
+            {
+                _ = XDeleteProperty(x11Display, x11Window, atom);
+            }
+            _ = XFlush(x11Display);
+        }
+        catch (DllNotFoundException) { }
+        catch (EntryPointNotFoundException) { }
     }
 
     internal bool WindowsBlurUnavailable => this.WindowsBlurDisabled || this.windowsAccentUnavailable;
@@ -181,6 +212,14 @@ internal sealed class NativeWindowTransparency
     private static extern nint SetWindowLongPtr(nint window, int index, nint value);
     [DllImport("user32.dll", EntryPoint = "SetWindowCompositionAttribute")]
     private static extern bool SetWindowCompositionAttribute(nint window, ref WindowCompositionAttribute attribute);
+    [DllImport("libX11.so.6")]
+    private static extern nint XInternAtom(nint display, [MarshalAs(UnmanagedType.LPStr)] string atomName, [MarshalAs(UnmanagedType.Bool)] bool onlyIfExists);
+    [DllImport("libX11.so.6")]
+    private static extern int XChangeProperty(nint display, nint window, nint property, nint type, int format, int mode, ref uint data, int nelements);
+    [DllImport("libX11.so.6")]
+    private static extern int XDeleteProperty(nint display, nint window, nint property);
+    [DllImport("libX11.so.6")]
+    private static extern int XFlush(nint display);
     [DllImport("/usr/lib/libobjc.A.dylib")]
     private static extern nint objc_getClass(nint name);
     [DllImport("/usr/lib/libobjc.A.dylib")]
