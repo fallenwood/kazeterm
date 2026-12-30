@@ -13,4 +13,7 @@
     <PackageReference Include="SkiaSharp" />
     <PackageReference Include="SkiaSharp.HarfBuzz" />
   </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="Kaze.Terminal.Tests" />
+  </ItemGroup>
 </Project>

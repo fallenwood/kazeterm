@@ -586,17 +586,33 @@ public sealed unsafe class WgpuSurfaceRenderer : ISurfaceRenderer
 
     private void UploadBitmap(SKBitmap bitmap)
     {
-        var rowPitch = checked(((bitmap.RowBytes + 255) / 256) * 256);
-        var requiredLength = checked(rowPitch * bitmap.Height);
-        if (this.uploadPixels.Length != requiredLength)
+        var pixels = bitmap.GetPixelSpan();
+        var rowBytes = bitmap.RowBytes;
+        var aligned = (rowBytes & 255) == 0;
+        if (aligned)
         {
-            this.uploadPixels = new byte[requiredLength];
+            fixed (byte* data = pixels)
+            {
+                foreach (var (top, bottom) in this.damage.Bands)
+                {
+                    var height = bottom - top;
+                    var destination = new ImageCopyTexture { Texture = this.frameTexture, Aspect = TextureAspect.All, Origin = new Origin3D { Y = (uint)top } };
+                    var layout = new TextureDataLayout { BytesPerRow = (uint)rowBytes, RowsPerImage = (uint)height };
+                    var size = new Extent3D { Width = (uint)bitmap.Width, Height = (uint)height, DepthOrArrayLayers = 1 };
+                    this.webGpu.QueueWriteTexture(this.queue, ref destination, data + top * rowBytes, (nuint)(rowBytes * height), ref layout, ref size);
+                }
+            }
+            return;
         }
 
-        var pixels = bitmap.GetPixelSpan();
-        foreach (var (top, bottom) in this.damage.Bands)
+        var rowPitch = checked(((rowBytes + 255) / 256) * 256);
+        var maxBandRows = 0;
+        foreach (var (top, bottom) in this.damage.Bands) maxBandRows = Math.Max(maxBandRows, bottom - top);
+        if (maxBandRows == 0) return;
+        var requiredLength = checked(rowPitch * maxBandRows);
+        if (this.uploadPixels.Length < requiredLength)
         {
-            for (var y = top; y < bottom; y++) pixels.Slice(y * bitmap.RowBytes, bitmap.RowBytes).CopyTo(this.uploadPixels.AsSpan(y * rowPitch, bitmap.RowBytes));
+            this.uploadPixels = new byte[requiredLength];
         }
 
         fixed (byte* data = this.uploadPixels)
@@ -604,10 +620,14 @@ public sealed unsafe class WgpuSurfaceRenderer : ISurfaceRenderer
             foreach (var (top, bottom) in this.damage.Bands)
             {
                 var height = bottom - top;
+                for (var row = 0; row < height; row++)
+                {
+                    pixels.Slice((top + row) * rowBytes, rowBytes).CopyTo(this.uploadPixels.AsSpan(row * rowPitch, rowBytes));
+                }
                 var destination = new ImageCopyTexture { Texture = this.frameTexture, Aspect = TextureAspect.All, Origin = new Origin3D { Y = (uint)top } };
                 var layout = new TextureDataLayout { BytesPerRow = (uint)rowPitch, RowsPerImage = (uint)height };
                 var size = new Extent3D { Width = (uint)bitmap.Width, Height = (uint)height, DepthOrArrayLayers = 1 };
-                this.webGpu.QueueWriteTexture(this.queue, ref destination, data + top * rowPitch, (nuint)(rowPitch * (height - 1) + bitmap.RowBytes), ref layout, ref size);
+                this.webGpu.QueueWriteTexture(this.queue, ref destination, data, (nuint)(rowPitch * (height - 1) + rowBytes), ref layout, ref size);
             }
         }
     }

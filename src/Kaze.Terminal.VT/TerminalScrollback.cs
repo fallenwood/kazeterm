@@ -27,10 +27,11 @@ internal interface ITerminalScrollback
 {
     int Count { get; }
     int Limit { get; }
-    TerminalCell GetCell(int index, int column);
-    TerminalCell[]? GetLine(int index);
+    CompactCell GetCompactCell(int index, int column, out int hyperlinkId);
+    long GetRowId(int index);
+    CompactLine? GetLine(int index);
     TerminalLineWrap GetWrap(int index);
-    TerminalCell[]? Add(TerminalCell[]? line, TerminalLineWrap wrap = TerminalLineWrap.None);
+    CompactLine? Add(CompactLine? line, TerminalLineWrap wrap = TerminalLineWrap.None);
     void SetLimit(int limit);
     void Resize(int columns);
     void Clear();
@@ -44,7 +45,7 @@ internal enum TerminalLineWrap : byte
 
 internal sealed class TerminalRingScrollback(int limit) : ITerminalScrollback
 {
-    private TerminalCell[]?[] lines = [];
+    private CompactLine?[] lines = [];
     private TerminalLineWrap[] wraps = [];
     private int head;
     private int count;
@@ -53,14 +54,21 @@ internal sealed class TerminalRingScrollback(int limit) : ITerminalScrollback
     public int Count => this.count;
     public int Limit => this.limit;
 
-    public TerminalCell GetCell(int index, int column) => this.lines[this.Slot(index)] is { } line
-        ? TerminalBuffer.Cell(line, column) : new(string.Empty, default, 1);
+    public CompactCell GetCompactCell(int index, int column, out int hyperlinkId)
+    {
+        var line = this.lines[this.Slot(index)];
+        if (line is null) { hyperlinkId = 0; return CompactCell.Blank; }
+        hyperlinkId = line.GetHyperlink(column);
+        return TerminalBuffer.NormalizeCell(line.Cells, column);
+    }
 
-    public TerminalCell[]? GetLine(int index) => this.lines[this.Slot(index)];
+    public long GetRowId(int index) => this.lines[this.Slot(index)]?.Id ?? 0;
+
+    public CompactLine? GetLine(int index) => this.lines[this.Slot(index)];
 
     public TerminalLineWrap GetWrap(int index) => this.wraps[this.Slot(index)];
 
-    public TerminalCell[]? Add(TerminalCell[]? line, TerminalLineWrap wrap = TerminalLineWrap.None)
+    public CompactLine? Add(CompactLine? line, TerminalLineWrap wrap = TerminalLineWrap.None)
     {
         if (this.limit <= 0) return line;
         if (this.count == this.limit)
@@ -74,7 +82,7 @@ internal sealed class TerminalRingScrollback(int limit) : ITerminalScrollback
 
         if (this.count == this.lines.Length)
         {
-            var resized = new TerminalCell[]?[Math.Min(this.limit, Math.Max(4, this.lines.Length * 2))];
+            var resized = new CompactLine?[Math.Min(this.limit, Math.Max(4, this.lines.Length * 2))];
             this.CopyTo(resized);
             var resizedWraps = new TerminalLineWrap[resized.Length];
             if (this.count > 0) for (var index = 0; index < this.count; index++) resizedWraps[index] = this.wraps[this.Slot(index)];
@@ -110,7 +118,7 @@ internal sealed class TerminalRingScrollback(int limit) : ITerminalScrollback
             }
             else
             {
-                var resized = new TerminalCell[]?[capacity];
+                var resized = new CompactLine?[capacity];
                 this.CopyTo(resized);
                 var resizedWraps = new TerminalLineWrap[capacity];
                 for (var index = 0; index < this.count; index++) resizedWraps[index] = this.wraps[this.Slot(index)];
@@ -141,11 +149,8 @@ internal sealed class TerminalRingScrollback(int limit) : ITerminalScrollback
 
     private int Slot(int index) => (this.head + index) % this.lines.Length;
 
-    private void CopyTo(TerminalCell[]?[] target)
+    private void CopyTo(CompactLine?[] target)
     {
-        if (this.count == 0) return;
-        var first = Math.Min(this.count, this.lines.Length - this.head);
-        Array.Copy(this.lines, this.head, target, 0, first);
-        Array.Copy(this.lines, 0, target, first, this.count - first);
+        for (var index = 0; index < this.count; index++) target[index] = this.lines[this.Slot(index)];
     }
 }

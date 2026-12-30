@@ -14,8 +14,11 @@ public sealed unsafe class D3D12SurfaceRenderer : ISurfaceRenderer
 
     private readonly D3D12 d3d12;
     private readonly DXGI dxgi;
+    private ComPtr<IDXGIAdapter1> adapter;
     private ComPtr<ID3D12Device> device;
     private ComPtr<ID3D12CommandQueue> commandQueue;
+    private readonly ComPtr<ID3D12CommandAllocator>[] preCommandAllocators = new ComPtr<ID3D12CommandAllocator>[FrameCount];
+    private readonly ComPtr<ID3D12GraphicsCommandList>[] preCommandLists = new ComPtr<ID3D12GraphicsCommandList>[FrameCount];
     private readonly ComPtr<ID3D12CommandAllocator>[] commandAllocators = new ComPtr<ID3D12CommandAllocator>[FrameCount];
     private readonly ComPtr<ID3D12GraphicsCommandList>[] commandLists = new ComPtr<ID3D12GraphicsCommandList>[FrameCount];
     private readonly ComPtr<ID3D12Resource>[] uploadBuffers = new ComPtr<ID3D12Resource>[FrameCount];
@@ -29,6 +32,10 @@ public sealed unsafe class D3D12SurfaceRenderer : ISurfaceRenderer
     private ComPtr<IDXGISwapChain1> swapChain1;
     private ComPtr<IDXGISwapChain3> swapChain;
     private WindowsDirectComposition? composition;
+    private GRContext? grContext;
+    private readonly ComPtr<ID3D12Resource>[] gpuBackBuffers = new ComPtr<ID3D12Resource>[FrameCount];
+    private readonly GRBackendRenderTarget?[] gpuRenderTargets = new GRBackendRenderTarget?[FrameCount];
+    private readonly SKSurface?[] gpuSurfaces = new SKSurface?[FrameCount];
     private uint uploadWidth;
     private uint uploadHeight;
     private uint framebufferWidth;
@@ -37,6 +44,7 @@ public sealed unsafe class D3D12SurfaceRenderer : ISurfaceRenderer
     private bool disposed;
 
     public bool SupportsTransparency => this.composition is not null;
+    public bool SupportsDirectCanvas => this.grContext is not null && !this.grContext.IsAbandoned;
     public SKColorType BitmapColorType => SKColorType.Bgra8888;
 
     public D3D12SurfaceRenderer(nint windowHandle, int width, int height)
@@ -53,6 +61,47 @@ public sealed unsafe class D3D12SurfaceRenderer : ISurfaceRenderer
             this.Dispose();
             throw;
         }
+    }
+
+    public bool Draw(int framebufferWidth, int framebufferHeight, Action<SKCanvas> draw)
+    {
+        ObjectDisposedException.ThrowIf(this.disposed, this);
+        if (!this.SupportsDirectCanvas) return false;
+        framebufferWidth = Math.Max(1, framebufferWidth);
+        framebufferHeight = Math.Max(1, framebufferHeight);
+        this.EnsureSwapChainSize((uint)framebufferWidth, (uint)framebufferHeight);
+        this.EnsureGpuSurfaces();
+
+        var frameIndex = (int)this.swapChain.Get().GetCurrentBackBufferIndex();
+        var surface = this.gpuSurfaces[frameIndex];
+        if (surface is null) return false;
+
+        this.WaitForFrame(frameIndex);
+        var backBufferPointer = *this.gpuBackBuffers[frameIndex].GetAddressOf();
+        // Transition back buffer Present -> RenderTarget before handing it to Skia so Skia's tracked RenderTarget state stays valid across frames.
+        ThrowIfFailed(this.preCommandAllocators[frameIndex].Get().Reset());
+        ThrowIfFailed(this.preCommandLists[frameIndex].Get().Reset(this.preCommandAllocators[frameIndex], default(ComPtr<ID3D12PipelineState>)));
+        var toRenderTarget = CreateBarrier(backBufferPointer, ResourceStates.Present, ResourceStates.RenderTarget);
+        this.preCommandLists[frameIndex].Get().ResourceBarrier(1, &toRenderTarget);
+        ThrowIfFailed(this.preCommandLists[frameIndex].Get().Close());
+        var preCommandList = (ID3D12CommandList*)*this.preCommandLists[frameIndex].GetAddressOf();
+        this.commandQueue.Get().ExecuteCommandLists(1, &preCommandList);
+
+        draw(surface.Canvas);
+        surface.Flush(submit: true, synchronous: false);
+        this.grContext!.Submit(synchronous: false);
+
+        // Transition back buffer RenderTarget -> Present for flip presentation.
+        ThrowIfFailed(this.commandAllocators[frameIndex].Get().Reset());
+        ThrowIfFailed(this.commandLists[frameIndex].Get().Reset(this.commandAllocators[frameIndex], default(ComPtr<ID3D12PipelineState>)));
+        var toPresent = CreateBarrier(backBufferPointer, ResourceStates.RenderTarget, ResourceStates.Present);
+        this.commandLists[frameIndex].Get().ResourceBarrier(1, &toPresent);
+        ThrowIfFailed(this.commandLists[frameIndex].Get().Close());
+        var postCommandList = (ID3D12CommandList*)*this.commandLists[frameIndex].GetAddressOf();
+        this.commandQueue.Get().ExecuteCommandLists(1, &postCommandList);
+        ThrowIfFailed(this.swapChain.Get().Present(1, 0));
+        this.SignalFrame(frameIndex);
+        return true;
     }
 
     public void Draw(SKBitmap bitmap, int framebufferWidth, int framebufferHeight)
@@ -124,6 +173,10 @@ public sealed unsafe class D3D12SurfaceRenderer : ISurfaceRenderer
         {
         }
 
+        this.ReleaseGpuSurfaces();
+        this.grContext?.Dispose();
+        this.grContext = null;
+
         for (var index = 0; index < FrameCount; index++)
         {
             if (this.mappedUploads[index] is not null)
@@ -133,6 +186,8 @@ public sealed unsafe class D3D12SurfaceRenderer : ISurfaceRenderer
             }
 
             this.uploadBuffers[index].Dispose();
+            this.preCommandLists[index].Dispose();
+            this.preCommandAllocators[index].Dispose();
             this.commandLists[index].Dispose();
             this.commandAllocators[index].Dispose();
         }
@@ -150,6 +205,7 @@ public sealed unsafe class D3D12SurfaceRenderer : ISurfaceRenderer
         this.factory.Dispose();
         this.commandQueue.Dispose();
         this.device.Dispose();
+        this.adapter.Dispose();
         this.dxgi.Dispose();
         this.d3d12.Dispose();
     }
@@ -161,14 +217,17 @@ public sealed unsafe class D3D12SurfaceRenderer : ISurfaceRenderer
         ThrowIfFailed(this.dxgi.CreateDXGIFactory2(0, ref factoryId, ref factoryPointer));
         this.factory = new ComPtr<IDXGIFactory2>((IDXGIFactory2*)factoryPointer);
 
+        this.adapter = this.SelectAdapter();
         void* devicePointer = null;
         var deviceId = SilkMarshal.GuidOf<ID3D12Device>();
-        ThrowIfFailed(this.d3d12.CreateDevice((IUnknown*)null, D3DFeatureLevel.Level110, ref deviceId, ref devicePointer));
+        var adapterUnknown = this.adapter.Handle is not null ? (IUnknown*)this.adapter.Handle : (IUnknown*)null;
+        ThrowIfFailed(this.d3d12.CreateDevice(adapterUnknown, D3DFeatureLevel.Level110, ref deviceId, ref devicePointer));
         this.device = new ComPtr<ID3D12Device>((ID3D12Device*)devicePointer);
 
         CommandQueueDesc queueDescription = default;
         queueDescription.Type = CommandListType.Direct;
         ThrowIfFailed(this.device.Get().CreateCommandQueue(ref queueDescription, out this.commandQueue));
+        this.TryInitializeSkiaGpu();
         this.composition = new WindowsDirectComposition(windowHandle);
         var swapChainDescription = new SwapChainDesc1
         {
@@ -197,6 +256,19 @@ public sealed unsafe class D3D12SurfaceRenderer : ISurfaceRenderer
 
         for (var index = 0; index < FrameCount; index++)
         {
+            ThrowIfFailed(this.device.Get().CreateCommandAllocator(CommandListType.Direct, out this.preCommandAllocators[index]));
+            void* preCommandListPointer = null;
+            var preCommandListId = SilkMarshal.GuidOf<ID3D12GraphicsCommandList>();
+            ThrowIfFailed(this.device.Get().CreateCommandList(
+                0,
+                CommandListType.Direct,
+                *this.preCommandAllocators[index].GetAddressOf(),
+                (ID3D12PipelineState*)null,
+                ref preCommandListId,
+                ref preCommandListPointer));
+            this.preCommandLists[index] = new ComPtr<ID3D12GraphicsCommandList>((ID3D12GraphicsCommandList*)preCommandListPointer);
+            ThrowIfFailed(this.preCommandLists[index].Get().Close());
+
             ThrowIfFailed(this.device.Get().CreateCommandAllocator(CommandListType.Direct, out this.commandAllocators[index]));
             void* commandListPointer = null;
             var commandListId = SilkMarshal.GuidOf<ID3D12GraphicsCommandList>();
@@ -227,6 +299,7 @@ public sealed unsafe class D3D12SurfaceRenderer : ISurfaceRenderer
         }
 
         this.WaitForGpuIdle();
+        this.ReleaseGpuSurfaces();
         ThrowIfFailed(this.swapChain.Get().ResizeBuffers(
             FrameCount,
             width,
@@ -236,6 +309,98 @@ public sealed unsafe class D3D12SurfaceRenderer : ISurfaceRenderer
         this.framebufferWidth = width;
         this.framebufferHeight = height;
         foreach (var tracker in this.damage) tracker.Reset();
+    }
+
+    private ComPtr<IDXGIAdapter1> SelectAdapter()
+    {
+        for (uint index = 0; ; index++)
+        {
+            IDXGIAdapter1* candidate = null;
+            var hr = this.factory.Get().EnumAdapters1(index, &candidate);
+            if (hr < 0 || candidate is null) break;
+            AdapterDesc1 desc = default;
+            candidate->GetDesc1(&desc);
+            if ((desc.Flags & (uint)AdapterFlag.Software) == 0)
+            {
+                return new ComPtr<IDXGIAdapter1>(candidate);
+            }
+            candidate->Release();
+        }
+        IDXGIAdapter1* first = null;
+        if (this.factory.Get().EnumAdapters1(0, &first) >= 0 && first is not null)
+        {
+            return new ComPtr<IDXGIAdapter1>(first);
+        }
+        return default;
+    }
+
+    private void TryInitializeSkiaGpu()
+    {
+        if (this.adapter.Handle is null) return;
+        try
+        {
+            var backend = new GRD3DBackendContext
+            {
+                Adapter = (nint)this.adapter.Handle,
+                Device = (nint)this.device.Handle,
+                Queue = (nint)this.commandQueue.Handle,
+            };
+            this.grContext = GRContext.CreateDirect3D(backend);
+        }
+        catch
+        {
+            this.grContext?.Dispose();
+            this.grContext = null;
+        }
+    }
+
+    private void EnsureGpuSurfaces()
+    {
+        if (this.grContext is null || this.gpuSurfaces[0] is not null) return;
+        try
+        {
+            for (var index = 0; index < FrameCount; index++)
+            {
+                this.gpuBackBuffers[index] = this.swapChain.Get().GetBuffer<ID3D12Resource>((uint)index);
+                var info = new GRD3DTextureResourceInfo
+                {
+                    Resource = (nint)(*this.gpuBackBuffers[index].GetAddressOf()),
+                    ResourceState = (uint)ResourceStates.RenderTarget,
+                    Format = (uint)Silk.NET.DXGI.Format.FormatB8G8R8A8Unorm,
+                    SampleCount = 1,
+                    LevelCount = 1,
+                };
+                var target = new GRBackendRenderTarget((int)this.framebufferWidth, (int)this.framebufferHeight, info);
+                var surface = SKSurface.Create(this.grContext, target, GRSurfaceOrigin.TopLeft, SKColorType.Bgra8888);
+                if (surface is null)
+                {
+                    target.Dispose();
+                    throw new InvalidOperationException("Could not create Skia D3D12 render target surface.");
+                }
+                this.gpuRenderTargets[index] = target;
+                this.gpuSurfaces[index] = surface;
+            }
+        }
+        catch
+        {
+            this.ReleaseGpuSurfaces();
+            this.grContext?.Dispose();
+            this.grContext = null;
+        }
+    }
+
+    private void ReleaseGpuSurfaces()
+    {
+        this.grContext?.Flush(submit: true, synchronous: true);
+        for (var index = 0; index < FrameCount; index++)
+        {
+            this.gpuSurfaces[index]?.Dispose();
+            this.gpuSurfaces[index] = null;
+            this.gpuRenderTargets[index]?.Dispose();
+            this.gpuRenderTargets[index] = null;
+            this.gpuBackBuffers[index].Dispose();
+            this.gpuBackBuffers[index] = default;
+        }
     }
 
     private void EnsureUploadBuffers(uint width, uint height)

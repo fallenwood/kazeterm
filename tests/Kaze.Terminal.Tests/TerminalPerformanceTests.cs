@@ -182,4 +182,81 @@ public sealed class TerminalPerformanceTests
         view.Draw(canvas, buffer, rect, palette, false, false);
         Assert.Equal(before, bitmap.GetPixelSpan().ToArray());
     }
+
+    [Fact]
+    public void ScrollingReusesCachedRowBitmapsByRowIdentity()
+    {
+        using var view = new TerminalView(15);
+        var buffer = new TerminalBuffer(20, 4, 16);
+        buffer.Write("row0\r\nrow1\r\nrow2\r\nrow3");
+        using var bitmap = new SKBitmap(240, 120);
+        using var canvas = new SKCanvas(bitmap);
+        var palette = new TerminalPalette(SKColors.Black, SKColors.White, SKColors.Blue, SKColors.White);
+        var bounds = new SKRect(0, 0, 240, 120);
+        view.Draw(canvas, buffer, bounds, palette, false, false);
+        Assert.Equal(4, view.LastRowsRedrawn);
+        var rows = (SKBitmap?[])typeof(TerminalView).GetField("rowBitmaps", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.GetValue(view)!;
+        var row1Bitmap = rows[1];
+        var row2Bitmap = rows[2];
+        var row3Bitmap = rows[3];
+
+        // Scrolling up by 1 line shifts rows 1..3 into screen rows 0..2; only the new bottom row should redraw.
+        buffer.Write("\r\nrow4");
+        view.Draw(canvas, buffer, bounds, palette, false, false);
+        Assert.Equal(1, view.LastRowsRedrawn);
+        Assert.Same(row1Bitmap, rows[0]);
+        Assert.Same(row2Bitmap, rows[1]);
+        Assert.Same(row3Bitmap, rows[2]);
+
+        // Scrolling viewport into scrollback also reuses shifted rows.
+        buffer.Scroll(1);
+        view.Draw(canvas, buffer, bounds, palette, false, false);
+        Assert.Equal(1, view.LastRowsRedrawn);
+        Assert.Same(row1Bitmap, rows[1]);
+        Assert.Same(row2Bitmap, rows[2]);
+        Assert.Same(row3Bitmap, rows[3]);
+    }
+
+    [Fact]
+    public void KittyGraphicsOnlyBypassesRowsIntersectingMiddleZPlacements()
+    {
+        using var view = new TerminalView(15);
+        var buffer = new TerminalBuffer(20, 4);
+        buffer.Write("row0\r\nrow1\r\nrow2\r\nrow3");
+        // 1x1 red RGBA pixel placed above text (z=1) on row 0 should keep all rows cached.
+        var pixel = Convert.ToBase64String([255, 0, 0, 255]);
+        buffer.Write($"\u001b[1;1H\u001b_Ga=T,f=32,s=1,v=1,i=1,z=1,c=1,r=1;{pixel}\u001b\\");
+        using var bitmap = new SKBitmap(240, 120);
+        using var canvas = new SKCanvas(bitmap);
+        var palette = new TerminalPalette(SKColors.Black, SKColors.White, SKColors.Blue, SKColors.White);
+        var bounds = new SKRect(0, 0, 240, 120);
+        view.Draw(canvas, buffer, bounds, palette, false, false);
+        view.Draw(canvas, buffer, bounds, palette, false, false);
+        Assert.Equal(0, view.LastRowsRedrawn);
+
+        // Placement with middle z (-1) covering only row 1 should bypass only row 1, keeping rows 0, 2, 3 cached.
+        buffer.Write($"\u001b[2;1H\u001b_Ga=T,f=32,s=1,v=1,i=2,z=-1,c=1,r=1;{pixel}\u001b\\");
+        view.Draw(canvas, buffer, bounds, palette, false, false);
+        view.Draw(canvas, buffer, bounds, palette, false, false);
+        Assert.Equal(1, view.LastRowsRedrawn);
+    }
+
+    [Fact]
+    public void ContiguousBackgroundCellsCoalesceIntoSingleDrawRect()
+    {
+        using var view = new TerminalView(15);
+        var buffer = new TerminalBuffer(20, 2);
+        buffer.Write("\u001b[48;2;40;80;120mHELLOWORLD\u001b[0m   \u001b[48;2;120;40;80mABC\u001b[0m");
+        using var bitmap = new SKBitmap(240, 60);
+        using var canvas = new SKCanvas(bitmap);
+        var palette = new TerminalPalette(SKColors.Black, SKColors.White, SKColors.Blue, SKColors.White);
+        var bounds = new SKRect(0, 0, 240, 60);
+        view.Draw(canvas, buffer, bounds, palette, false, false);
+        Assert.Equal(2, view.LastBackgroundRects);
+        var firstX = (int)(10 + view.CellWidth * 5);
+        var secondX = (int)(10 + view.CellWidth * 14);
+        var y = 6 + 1;
+        Assert.Equal(new SKColor(40, 80, 120), bitmap.GetPixel(firstX, y));
+        Assert.Equal(new SKColor(120, 40, 80), bitmap.GetPixel(secondX, y));
+    }
 }

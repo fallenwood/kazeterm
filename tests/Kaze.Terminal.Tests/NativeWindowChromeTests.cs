@@ -240,7 +240,16 @@ public sealed class NativeWindowChromeTests
         transparency.PrepareWindows(hwnd);
         using var renderer = new Kaze.Rendering.D3D12SurfaceRenderer(hwnd, 320, 240);
         Assert.True(renderer.SupportsTransparency);
+        Assert.True(renderer.SupportsDirectCanvas);
         transparency.Apply(hwnd, true, true);
+        Assert.True(renderer.Draw(320, 240, gpuCanvas =>
+        {
+            gpuCanvas.Clear(SkiaSharp.SKColors.Transparent);
+            using var paint = new SkiaSharp.SKPaint { Color = SkiaSharp.SKColors.CornflowerBlue };
+            gpuCanvas.DrawRect(10, 10, 100, 40, paint);
+        }));
+        Assert.True(renderer.Draw(400, 280, gpuCanvas => gpuCanvas.Clear(SkiaSharp.SKColors.Black)));
+        Assert.True(renderer.Draw(320, 240, gpuCanvas => gpuCanvas.Clear(SkiaSharp.SKColors.Black)));
         using var bitmap = new SkiaSharp.SKBitmap(new SkiaSharp.SKImageInfo(320, 240, SkiaSharp.SKColorType.Rgba8888, SkiaSharp.SKAlphaType.Premul));
         using var canvas = new SkiaSharp.SKCanvas(bitmap);
         canvas.Clear(SkiaSharp.SKColors.Transparent);

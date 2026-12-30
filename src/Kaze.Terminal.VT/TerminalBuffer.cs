@@ -41,12 +41,17 @@ public sealed class TerminalBuffer
     private bool pendingUtf8;
     private static readonly string[] Characters = CreateCharacters();
     private readonly Dictionary<char, string> characters = [];
+    private readonly CompactStringPool graphemes = new();
+    private readonly CompactStringPool hyperlinks = new();
+    private string? lastHyperlink;
+    private int lastHyperlinkId;
     private ITerminalScrollback scrollback;
-    private TerminalCell[]?[] lines;
+    private CompactLine?[] lines;
     private int[] lineVersions = [];
+    private long nextRowId = 1;
     private int version;
-    private readonly Stack<TerminalCell[]> linePool = new(64);
-    private TerminalCell[]?[] savedLines = [];
+    private readonly Stack<CompactLine> linePool = new(64);
+    private CompactLine?[] savedLines = [];
     private TerminalLineWrap[] lineWraps;
     private TerminalLineWrap[] savedLineWraps = [];
     private TerminalStyle style;
@@ -89,7 +94,7 @@ public sealed class TerminalBuffer
         this.Rows = Math.Clamp(rows, 1, 1000);
         this.scrollback = CreateScrollback(scrollbackMode, scrollbackLimit, this.Columns);
         this.SyncGraphicsHistory();
-        this.lines = new TerminalCell[]?[this.Rows];
+        this.lines = new CompactLine?[this.Rows];
         this.lineVersions = new int[this.Rows];
         this.lineWraps = new TerminalLineWrap[this.Rows];
         this.bottom = this.Rows - 1;
@@ -157,8 +162,14 @@ public sealed class TerminalBuffer
     private TerminalCell CellAt(int column, int row)
     {
         if (column < 0 || column >= this.Columns || row < -this.scrollback.Count || row >= this.Rows) return default;
-        if (row < 0) return this.scrollback.GetCell(this.scrollback.Count + row, column);
-        return this.lines[row] is { } line ? Cell(line, column) : new(string.Empty, default, 1);
+        if (row < 0)
+        {
+            var packed = this.scrollback.GetCompactCell(this.scrollback.Count + row, column, out var linkId);
+            return this.Materialize(packed, linkId);
+        }
+        if (this.lines[row] is not { } line) return new(string.Empty, default, 1);
+        var cell = NormalizeCell(line.Cells, column);
+        return this.Materialize(cell, cell.HasLink ? line.GetHyperlink(column) : 0);
     }
 
     public void Capture(TerminalBufferSnapshot snapshot, int rows)
@@ -166,27 +177,38 @@ public sealed class TerminalBuffer
         lock (this.gate)
         {
             rows = Math.Clamp(rows, 0, this.Rows);
-            if (snapshot.Prepare(this.Columns, rows, this.version))
+            if (snapshot.Prepare(this, this.Columns, rows, this.version))
             {
                 for (var row = 0; row < rows; row++)
                 {
                     var absolute = row - this.scrollOffset;
-                    var revision = absolute < 0 ? -this.version : this.lineVersions[absolute];
-                    if (snapshot.SameRow(row, revision, absolute)) continue;
-                    var target = snapshot.Row(row);
+                    var scrollIndex = this.scrollback.Count + absolute;
+                    var rowId = absolute < 0 ? this.scrollback.GetRowId(scrollIndex) : this.lines[absolute]?.Id ?? 0;
+                    var revision = absolute < 0 ? 0 : this.lineVersions[absolute];
+                    if (snapshot.SameRow(row, revision, rowId, absolute)) continue;
+                    var target = snapshot.RowCells(row);
+                    var targetLinks = snapshot.RowHyperlinks(row);
                     if (absolute < 0)
                     {
-                        for (var column = 0; column < this.Columns; column++) target[column] = this.CellAt(column, absolute);
+                        for (var column = 0; column < this.Columns; column++)
+                        {
+                            target[column] = this.scrollback.GetCompactCell(scrollIndex, column, out var linkId);
+                            targetLinks[column] = linkId;
+                        }
                     }
                     else if (this.lines[absolute] is { } line)
                     {
-                        for (var column = 0; column < this.Columns; column++) target[column] = Cell(line, column);
+                        var cells = line.Cells;
+                        for (var column = 0; column < this.Columns; column++) target[column] = NormalizeCell(cells, column);
+                        if (line.Hyperlinks is { } links) links.AsSpan(0, this.Columns).CopyTo(targetLinks);
+                        else targetLinks.Clear();
                     }
                     else
                     {
-                        target.Fill(new(string.Empty, default, 1));
+                        target.Fill(CompactCell.Blank);
+                        targetLinks.Clear();
                     }
-                    snapshot.SetRow(row, revision, absolute);
+                    snapshot.SetRow(row, revision, rowId, absolute);
                 }
             }
             snapshot.SetState(this.scrollbackSequence, this.scrollOffset, this.scrollback.Count, this.x, this.y, this.cursorVisible);
@@ -203,12 +225,43 @@ public sealed class TerminalBuffer
         }
     }
 
-    internal static TerminalCell Cell(TerminalCell[] line, int column) => Cell(line[column], column > 0 && line[column - 1].Width == 2);
+    internal static CompactCell NormalizeCell(CompactCell[] line, int column)
+        => NormalizeCell(line[column], column > 0 && line[column - 1].Width == 2);
 
-    internal static TerminalCell Cell(TerminalCell cell, bool previousWide)
+    internal static CompactCell NormalizeCell(CompactCell cell, bool previousWide)
     {
-        return cell.Width == 0 && !previousWide
-            ? new(string.Empty, cell.Style, 1) : cell;
+        if (cell.Width == 0 && !previousWide)
+        {
+            var normalized = cell;
+            normalized.Code = 0;
+            normalized.Flags = (byte)((cell.Flags & ~CompactCell.WidthMask) | 1);
+            return normalized;
+        }
+        return cell;
+    }
+
+    internal string ResolveText(CompactCell cell)
+    {
+        if (cell.Code == 0) return string.Empty;
+        if (cell.IsGrapheme) return this.graphemes.Get(cell.GraphemeId);
+        if (cell.Code < Characters.Length) return Characters[cell.Code];
+        if (cell.Code <= char.MaxValue) return this.Character((char)cell.Code);
+        return char.ConvertFromUtf32((int)cell.Code);
+    }
+
+    internal TerminalCell Materialize(CompactCell cell, int hyperlinkId)
+    {
+        var link = hyperlinkId == 0 ? null : this.hyperlinks.Get(hyperlinkId);
+        return new(this.ResolveText(cell), cell.Style, cell.Width, link);
+    }
+
+    private int CurrentHyperlinkId()
+    {
+        var link = this.Protocols.Hyperlink;
+        if (link is null) return 0;
+        if (ReferenceEquals(link, this.lastHyperlink)) return this.lastHyperlinkId;
+        this.lastHyperlink = link;
+        return this.lastHyperlinkId = this.hyperlinks.Intern(link);
     }
 
     public void SetScrollbackMode(TerminalScrollbackMode mode)
@@ -475,7 +528,7 @@ public sealed class TerminalBuffer
             {
                 var ascii = data.IndexOfAnyInRange('\0', '~');
                 var unicode = ascii < 0 ? data.Length : ascii;
-                for (var index = 0; index < unicode; index++) this.Process(data[index]);
+                this.WriteUnicode(data[..unicode]);
                 data = data[unicode..];
                 continue;
             }
@@ -525,17 +578,27 @@ public sealed class TerminalBuffer
             }
             var count = Math.Min(data.Length, this.Columns - this.x);
             var line = this.Line(this.y);
-            var link = this.Protocols.Hyperlink;
+            var linkId = this.CurrentHyperlinkId();
+            var hasLink = linkId != 0;
+            var cells = line.Cells;
             if (count >= 16 && data[..count].IndexOfAnyExcept(data[0]) < 0)
             {
-                line.AsSpan(this.x, count).Fill(new(Characters[data[0]], this.style, 1, link));
+                cells.AsSpan(this.x, count).Fill(CompactCell.FromAscii(data[0], in this.style, hasLink));
+                line.FillHyperlink(this.x, count, linkId);
                 this.AdvanceAscii(count);
                 data = data[count..];
                 continue;
             }
+            var template = CompactCell.FromAscii(0, in this.style, hasLink);
             ref var source = ref MemoryMarshal.GetReference(data);
-            ref var destination = ref line[this.x];
-            for (var index = 0; index < count; index++) Unsafe.Add(ref destination, index) = new(Characters[Unsafe.Add(ref source, index)], this.style, 1, link);
+            ref var destination = ref cells[this.x];
+            for (var index = 0; index < count; index++)
+            {
+                var cell = template;
+                cell.Code = Unsafe.Add(ref source, index);
+                Unsafe.Add(ref destination, index) = cell;
+            }
+            line.FillHyperlink(this.x, count, linkId);
             this.AdvanceAscii(count);
             data = data[count..];
         }
@@ -553,19 +616,93 @@ public sealed class TerminalBuffer
             }
             var count = Math.Min(data.Length, this.Columns - this.x);
             var line = this.Line(this.y);
-            var link = this.Protocols.Hyperlink;
+            var linkId = this.CurrentHyperlinkId();
+            var hasLink = linkId != 0;
+            var cells = line.Cells;
             if (count >= 16 && data[..count].IndexOfAnyExcept(data[0]) < 0)
             {
-                line.AsSpan(this.x, count).Fill(new(Characters[data[0]], this.style, 1, link));
+                cells.AsSpan(this.x, count).Fill(CompactCell.FromAscii((byte)data[0], in this.style, hasLink));
+                line.FillHyperlink(this.x, count, linkId);
                 this.AdvanceAscii(count);
                 data = data[count..];
                 continue;
             }
+            var template = CompactCell.FromAscii(0, in this.style, hasLink);
             ref var source = ref MemoryMarshal.GetReference(data);
-            ref var destination = ref line[this.x];
-            for (var index = 0; index < count; index++) Unsafe.Add(ref destination, index) = new(Characters[Unsafe.Add(ref source, index)], this.style, 1, link);
+            ref var destination = ref cells[this.x];
+            for (var index = 0; index < count; index++)
+            {
+                var cell = template;
+                cell.Code = Unsafe.Add(ref source, index);
+                Unsafe.Add(ref destination, index) = cell;
+            }
+            line.FillHyperlink(this.x, count, linkId);
             this.AdvanceAscii(count);
             data = data[count..];
+        }
+    }
+
+    private void WriteUnicode(ReadOnlySpan<char> data)
+    {
+        var linkId = this.CurrentHyperlinkId();
+        var hasLink = linkId != 0;
+        var template = CompactCell.Empty(in this.style, 2);
+        if (hasLink) template.Flags |= CompactCell.HasHyperlink;
+        var trailing = CompactCell.Empty(in this.style, 0);
+        var index = 0;
+        while (index < data.Length)
+        {
+            var value = data[index];
+            if (this.insert || this.joinNext || char.IsSurrogate(value) || char.IsControl(value)
+                || value is '\u200c' or '\u200d' or >= '\ufe00' and <= '\ufe0f')
+            {
+                this.Process(value);
+                index++;
+                continue;
+            }
+            var wide = IsWide(value);
+            if (!wide && value >= '\u0300' && char.GetUnicodeCategory(value) is System.Globalization.UnicodeCategory.NonSpacingMark
+                or System.Globalization.UnicodeCategory.SpacingCombiningMark or System.Globalization.UnicodeCategory.EnclosingMark)
+            {
+                this.Process(value);
+                index++;
+                continue;
+            }
+            if (this.wrapPending && this.autoWrap)
+            {
+                this.x = 0;
+                this.LineFeed(TerminalLineWrap.Wrapped);
+            }
+            if (wide && this.x == this.Columns - 1)
+            {
+                if (this.autoWrap)
+                {
+                    this.x = 0;
+                    this.LineFeed(TerminalLineWrap.Wrapped | TerminalLineWrap.Padding);
+                }
+                else { index++; continue; }
+            }
+            this.wrapPending = false;
+            var line = this.Line(this.y);
+            var cells = line.Cells;
+            var width = wide ? 2 : 1;
+            var cell = template;
+            cell.Code = value;
+            if (!wide) cell.Flags = (byte)((cell.Flags & ~CompactCell.WidthMask) | 1);
+            cells[this.x] = cell;
+            if (hasLink || line.Hyperlinks is not null) line.SetHyperlink(this.x, linkId);
+            if (wide)
+            {
+                cells[this.x + 1] = trailing;
+                if (line.Hyperlinks is not null) line.SetHyperlink(this.x + 1, 0);
+            }
+            if (this.x + width >= this.Columns)
+            {
+                this.x = this.Columns - 1;
+                this.wrapPending = this.autoWrap;
+            }
+            else this.x += width;
+            index++;
         }
     }
 
@@ -671,38 +808,48 @@ public sealed class TerminalBuffer
             if (char.IsLowSurrogate(value) && (this.x > 0 || this.wrapPending))
             {
                 var line = this.Line(this.y);
+                var cells = line.Cells;
                 var position = this.wrapPending ? this.x : this.x - 1;
-                var index = line[position].Width == 0 ? position - 1 : position;
-                var text = index >= 0 ? line[index].Text : null;
+                var index = cells[position].Width == 0 ? position - 1 : position;
+                var text = index >= 0 ? this.ResolveText(cells[index]) : null;
                 if (text is { Length: > 0 } && char.IsHighSurrogate(text[^1]))
                 {
                     var codepoint = char.ConvertToUtf32(text[^1], value);
                     var wide = codepoint is >= 0x1f300 and <= 0x1faff or >= 0x20000 and <= 0x3fffd;
-                    var original = line[index];
+                    var original = cells[index];
+                    var originalStyle = original.Style;
+                    var originalLink = original.HasLink ? line.GetHyperlink(index) : 0;
                     if (text.Length > 1 && text[^2] == '\u200d')
                     {
-                        line[index] = original with { Text = text + value };
+                        cells[index] = CompactCell.FromGrapheme(this.graphemes.Intern(text + value), in originalStyle, original.Width, originalLink != 0);
                         return;
                     }
                     if (Rune.GetUnicodeCategory(new Rune(codepoint)) is System.Globalization.UnicodeCategory.NonSpacingMark
                         or System.Globalization.UnicodeCategory.SpacingCombiningMark or System.Globalization.UnicodeCategory.EnclosingMark)
                     {
-                        line[index] = original with { Text = text + value };
+                        cells[index] = CompactCell.FromGrapheme(this.graphemes.Intern(text + value), in originalStyle, original.Width, originalLink != 0);
                         return;
                     }
                     if (wide && index == this.Columns - 1)
                     {
-                        if (!this.autoWrap) { line[index] = default; return; }
-                        line[index] = default;
+                        if (!this.autoWrap) { cells[index] = default; line.SetHyperlink(index, 0); return; }
+                        cells[index] = default;
+                        line.SetHyperlink(index, 0);
                         this.x = 0;
                         this.LineFeed(TerminalLineWrap.Wrapped | TerminalLineWrap.Padding);
                         line = this.Line(this.y);
+                        cells = line.Cells;
                         index = 0;
                     }
-                    line[index] = original with { Text = text + value, Width = wide ? 2 : 1 };
-                    if (wide && index + 1 < this.Columns && (line[index + 1].Text is not { Length: > 0 } || index == 0 && this.x == 0))
+                    var combined = text.Length == 1
+                        ? CompactCell.FromCodepoint((uint)codepoint, in originalStyle, wide ? 2 : 1, originalLink != 0)
+                        : CompactCell.FromGrapheme(this.graphemes.Intern(text + value), in originalStyle, wide ? 2 : 1, originalLink != 0);
+                    cells[index] = combined;
+                    line.SetHyperlink(index, originalLink);
+                    if (wide && index + 1 < this.Columns && (cells[index + 1].IsEmpty || index == 0 && this.x == 0))
                     {
-                        line[index + 1] = new(string.Empty, this.style, 0);
+                        cells[index + 1] = CompactCell.Empty(in this.style, 0);
+                        line.SetHyperlink(index + 1, 0);
                         if (index == 0 && this.x == 0 || index + 1 == this.x) this.x = Math.Min(this.Columns - 1, index + 2);
                     }
                     if (wide && index + 2 >= this.Columns) this.wrapPending = this.autoWrap;
@@ -712,30 +859,35 @@ public sealed class TerminalBuffer
             return;
         }
 
-        if (value is '\u200c' or '\u200d' or >= '\ufe00' and <= '\ufe0f' || char.GetUnicodeCategory(value) is System.Globalization.UnicodeCategory.NonSpacingMark
+        if (value is '\u200c' or '\u200d' or >= '\ufe00' and <= '\ufe0f' || (value >= '\u0300' && !IsWide(value) && char.GetUnicodeCategory(value) is System.Globalization.UnicodeCategory.NonSpacingMark
             or System.Globalization.UnicodeCategory.SpacingCombiningMark
-            or System.Globalization.UnicodeCategory.EnclosingMark)
+            or System.Globalization.UnicodeCategory.EnclosingMark))
         {
             if (this.x > 0 || this.wrapPending)
             {
                 var line = this.Line(this.y);
+                var cells = line.Cells;
                 var position = this.wrapPending ? this.x : this.x - 1;
-                var index = line[position].Width == 0 ? position - 1 : position;
-                if (index >= 0 && line[index].Text is { Length: > 0 })
+                var index = cells[position].Width == 0 ? position - 1 : position;
+                if (index >= 0 && !cells[index].IsEmpty)
                 {
-                    line[index] = line[index] with { Text = line[index].Text + value };
-                    if (value == '\ufe0f' && line[index].Width == 1 && index + 1 < this.Columns && line[index].Text is { Length: > 1 })
+                    var original = cells[index];
+                    var originalStyle = original.Style;
+                    var combined = this.ResolveText(original) + value;
+                    var widthNow = original.Width;
+                    if (value == '\ufe0f' && widthNow == 1 && index + 1 < this.Columns && combined.Length > 1)
                     {
-                        var text = line[index].Text;
-                        var previous = text[^2];
-                        if (previous is '\u2764' or '\u263a' or '\u2639' or >= '\u2600' and <= '\u27bf' && line[index + 1].Text is not { Length: > 0 })
+                        var previous = combined[^2];
+                        if (previous is '\u2764' or '\u263a' or '\u2639' or >= '\u2600' and <= '\u27bf' && cells[index + 1].IsEmpty)
                         {
-                            line[index] = line[index] with { Width = 2 };
-                            line[index + 1] = new(string.Empty, this.style, 0);
+                            widthNow = 2;
+                            cells[index + 1] = CompactCell.Empty(in this.style, 0);
+                            line.SetHyperlink(index + 1, 0);
                             if (this.x == index + 1) this.x = Math.Min(this.Columns - 1, index + 2);
                             if (index + 2 >= this.Columns) this.wrapPending = this.autoWrap;
                         }
                     }
+                    cells[index] = CompactCell.FromGrapheme(this.graphemes.Intern(combined), in originalStyle, widthNow, original.HasLink);
                 }
             }
             if (value == '\u200d') this.joinNext = true;
@@ -748,12 +900,19 @@ public sealed class TerminalBuffer
             if (this.x > 0 || this.wrapPending)
             {
                 var line = this.Line(this.y);
+                var cells = line.Cells;
                 var position = this.wrapPending ? this.x : this.x - 1;
-                var index = line[position].Width == 0 ? position - 1 : position;
-                if (index >= 0 && line[index].Text is { Length: > 0 } && line[index].Text[^1] == '\u200d')
+                var index = cells[position].Width == 0 ? position - 1 : position;
+                if (index >= 0 && !cells[index].IsEmpty)
                 {
-                    line[index] = line[index] with { Text = line[index].Text + value };
-                    return;
+                    var existing = this.ResolveText(cells[index]);
+                    if (existing.Length > 0 && existing[^1] == '\u200d')
+                    {
+                        var original = cells[index];
+                        var originalStyle = original.Style;
+                        cells[index] = CompactCell.FromGrapheme(this.graphemes.Intern(existing + value), in originalStyle, original.Width, original.HasLink);
+                        return;
+                    }
                 }
             }
         }
@@ -776,15 +935,27 @@ public sealed class TerminalBuffer
         }
 
         this.wrapPending = false;
-        var cells = this.Line(this.y);
+        var targetLine = this.Line(this.y);
+        var targetCells = targetLine.Cells;
         if (this.insert)
         {
-            Array.Copy(cells, this.x, cells, Math.Min(this.Columns - 1, this.x + width), this.Columns - this.x - width);
-            Array.Clear(cells, this.x, width);
+            Array.Copy(targetCells, this.x, targetCells, Math.Min(this.Columns - 1, this.x + width), this.Columns - this.x - width);
+            Array.Clear(targetCells, this.x, width);
+            if (targetLine.Hyperlinks is { } links)
+            {
+                Array.Copy(links, this.x, links, Math.Min(this.Columns - 1, this.x + width), this.Columns - this.x - width);
+                Array.Clear(links, this.x, width);
+            }
         }
 
-        cells[this.x] = new(this.Character(value), this.style, width, this.Protocols.Hyperlink);
-        if (width == 2) cells[this.x + 1] = new(string.Empty, this.style, 0);
+        var currentLinkId = this.CurrentHyperlinkId();
+        targetCells[this.x] = CompactCell.FromCodepoint(value, in this.style, width, currentLinkId != 0);
+        targetLine.SetHyperlink(this.x, currentLinkId);
+        if (width == 2)
+        {
+            targetCells[this.x + 1] = CompactCell.Empty(in this.style, 0);
+            targetLine.SetHyperlink(this.x + 1, 0);
+        }
         if (this.x + width >= this.Columns)
         {
             this.x = this.Columns - 1;
@@ -958,16 +1129,25 @@ public sealed class TerminalBuffer
         else this.Protocols.Handle(this.osc.ToString());
     }
 
-    private TerminalCell[] Line(int row)
+    private CompactLine Line(int row)
     {
         this.Mark(row);
-        return this.lines[row] ??= (this.linePool.TryPop(out var line) ? line : new TerminalCell[this.Columns]);
+        if (this.lines[row] is { } existing) return existing;
+        var id = this.nextRowId++;
+        CompactLine line;
+        if (this.linePool.TryPop(out var pooled) && pooled.Cells.Length == this.Columns)
+        {
+            pooled.Id = id;
+            line = pooled;
+        }
+        else line = new CompactLine(this.Columns, id);
+        return this.lines[row] = line;
     }
 
-    private void Recycle(TerminalCell[]? line)
+    private void Recycle(CompactLine? line)
     {
-        if (line is null || this.linePool.Count >= 64) return;
-        Array.Clear(line);
+        if (line is null || this.linePool.Count >= 64 || line.Cells.Length != this.Columns) return;
+        line.Clear();
         this.linePool.Push(line);
     }
 
@@ -1025,7 +1205,12 @@ public sealed class TerminalBuffer
         }
         else this.Recycle(this.lines[top]);
 
-        for (var row = top; row < bottom; row++) { this.lines[row] = this.lines[row + 1]; this.lineWraps[row] = this.lineWraps[row + 1]; this.Mark(row); }
+        for (var row = top; row < bottom; row++)
+        {
+            this.lines[row] = this.lines[row + 1];
+            this.lineWraps[row] = this.lineWraps[row + 1];
+            this.lineVersions[row] = this.lineVersions[row + 1];
+        }
         this.lines[bottom] = null;
         this.lineWraps[bottom] = TerminalLineWrap.None;
         this.Mark(bottom);
@@ -1035,7 +1220,12 @@ public sealed class TerminalBuffer
     private void ScrollDown(int top, int bottom)
     {
         this.Recycle(this.lines[bottom]);
-        for (var row = bottom; row > top; row--) { this.lines[row] = this.lines[row - 1]; this.lineWraps[row] = this.lineWraps[row - 1]; this.Mark(row); }
+        for (var row = bottom; row > top; row--)
+        {
+            this.lines[row] = this.lines[row - 1];
+            this.lineWraps[row] = this.lineWraps[row - 1];
+            this.lineVersions[row] = this.lineVersions[row - 1];
+        }
         this.lines[top] = null;
         this.lineWraps[top] = TerminalLineWrap.None;
         this.Mark(top);
@@ -1056,23 +1246,39 @@ public sealed class TerminalBuffer
     private void InsertCells(int count)
     {
         var line = this.Line(this.y);
+        var cells = line.Cells;
         count = Math.Min(count, this.Columns - this.x);
-        Array.Copy(line, this.x, line, this.x + count, this.Columns - this.x - count);
-        Array.Clear(line, this.x, count);
+        Array.Copy(cells, this.x, cells, this.x + count, this.Columns - this.x - count);
+        Array.Clear(cells, this.x, count);
+        if (line.Hyperlinks is { } links)
+        {
+            Array.Copy(links, this.x, links, this.x + count, this.Columns - this.x - count);
+            Array.Clear(links, this.x, count);
+        }
     }
 
     private void DeleteCells(int count)
     {
         var line = this.Line(this.y);
+        var cells = line.Cells;
         count = Math.Min(count, this.Columns - this.x);
-        Array.Copy(line, this.x + count, line, this.x, this.Columns - this.x - count);
-        Array.Clear(line, this.Columns - count, count);
+        Array.Copy(cells, this.x + count, cells, this.x, this.Columns - this.x - count);
+        Array.Clear(cells, this.Columns - count, count);
+        if (line.Hyperlinks is { } links)
+        {
+            Array.Copy(links, this.x + count, links, this.x, this.Columns - this.x - count);
+            Array.Clear(links, this.Columns - count, count);
+        }
     }
 
     private void EraseCells(int start, int count)
     {
         var line = this.Line(this.y);
-        for (var index = start; index < Math.Min(this.Columns, start + count); index++) line[index] = new(string.Empty, this.style, 1);
+        var cells = line.Cells;
+        var blank = CompactCell.Empty(in this.style, 1);
+        var end = Math.Min(this.Columns, start + count);
+        for (var index = start; index < end; index++) cells[index] = blank;
+        line.FillHyperlink(start, Math.Max(0, end - start), 0);
     }
 
     private void EraseLine(int mode)
@@ -1125,7 +1331,7 @@ public sealed class TerminalBuffer
         this.savedLines = this.lines;
         this.savedLineWraps = this.lineWraps;
         this.savedScrollback = this.scrollOffset;
-        this.lines = new TerminalCell[]?[this.Rows];
+        this.lines = new CompactLine?[this.Rows];
         this.lineWraps = new TerminalLineWrap[this.Rows];
         this.MarkAll();
         this.alternateActive = true;
@@ -1153,6 +1359,10 @@ public sealed class TerminalBuffer
         Array.Clear(this.lineWraps);
         this.MarkAll();
         this.ClearScrollback();
+        this.graphemes.Clear();
+        this.hyperlinks.Clear();
+        this.lastHyperlink = null;
+        this.lastHyperlinkId = 0;
         this.style = default;
         this.x = this.y = this.top = 0;
         this.bottom = this.Rows - 1;
@@ -1168,9 +1378,9 @@ public sealed class TerminalBuffer
         this.Graphics.Clear(true);
     }
 
-    private static TerminalCell[]?[] ResizeLines(TerminalCell[]?[] source, int oldRows, int rows, int oldColumns, int columns)
+    private static CompactLine?[] ResizeLines(CompactLine?[] source, int oldRows, int rows, int oldColumns, int columns)
     {
-        var result = new TerminalCell[]?[rows];
+        var result = new CompactLine?[rows];
         for (var index = 0; index < Math.Min(oldRows, rows); index++)
         {
             if (source[index] is { } line) result[index] = ResizeLine(line, columns);
@@ -1179,12 +1389,22 @@ public sealed class TerminalBuffer
         return result;
     }
 
-    internal static TerminalCell[] ResizeLine(TerminalCell[] line, int columns)
+    internal static CompactLine ResizeLine(CompactLine line, int columns)
     {
-        if (line.Length == columns) return line;
-        var resized = new TerminalCell[columns];
-        Array.Copy(line, resized, Math.Min(line.Length, columns));
-        if (columns < line.Length && resized[^1].Width == 2) resized[^1] = default;
+        if (line.Cells.Length == columns) return line;
+        var resized = new CompactLine(columns, line.Id);
+        var copy = Math.Min(line.Cells.Length, columns);
+        Array.Copy(line.Cells, resized.Cells, copy);
+        if (line.Hyperlinks is { } links)
+        {
+            resized.Hyperlinks = new int[columns];
+            Array.Copy(links, resized.Hyperlinks, copy);
+        }
+        if (columns < line.Cells.Length && resized.Cells[^1].Width == 2)
+        {
+            resized.Cells[^1] = default;
+            if (resized.Hyperlinks is not null) resized.Hyperlinks[^1] = 0;
+        }
         return resized;
     }
 

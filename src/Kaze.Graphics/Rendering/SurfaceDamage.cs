@@ -1,5 +1,8 @@
 namespace Kaze.Rendering;
 
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
+using System.Runtime.Intrinsics;
 using SkiaSharp;
 
 internal sealed class SurfaceDamage
@@ -32,15 +35,18 @@ internal sealed class SurfaceDamage
             this.height = bitmap.Height;
             this.stride = bitmap.RowBytes;
             this.color = bitmap.ColorType;
+            pixels[..length].CopyTo(this.previous);
+            if (bitmap.Height > 0) this.bands.Add((0, bitmap.Height));
+            return;
         }
+        var rowBytes = bitmap.RowBytes;
         var start = -1;
         for (var row = 0; row < bitmap.Height; row++)
         {
-            var offset = row * bitmap.RowBytes;
-            var source = pixels.Slice(offset, bitmap.RowBytes);
-            var target = this.previous.AsSpan(offset, bitmap.RowBytes);
-            var different = changed || !source.SequenceEqual(target);
-            if (different)
+            var offset = row * rowBytes;
+            var source = pixels.Slice(offset, rowBytes);
+            var target = this.previous.AsSpan(offset, rowBytes);
+            if (!RowsEqual(source, target))
             {
                 source.CopyTo(target);
                 if (start < 0) start = row;
@@ -52,5 +58,31 @@ internal sealed class SurfaceDamage
             }
         }
         if (start >= 0) this.bands.Add((start, bitmap.Height));
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static bool RowsEqual(ReadOnlySpan<byte> source, ReadOnlySpan<byte> target)
+    {
+        var length = source.Length;
+        ref var src = ref MemoryMarshal.GetReference(source);
+        ref var dst = ref MemoryMarshal.GetReference(target);
+        var offset = 0;
+        if (Vector256.IsHardwareAccelerated)
+        {
+            while (offset + Vector256<byte>.Count <= length)
+            {
+                if (Vector256.LoadUnsafe(ref src, (nuint)offset) != Vector256.LoadUnsafe(ref dst, (nuint)offset)) return false;
+                offset += Vector256<byte>.Count;
+            }
+        }
+        if (Vector128.IsHardwareAccelerated)
+        {
+            while (offset + Vector128<byte>.Count <= length)
+            {
+                if (Vector128.LoadUnsafe(ref src, (nuint)offset) != Vector128.LoadUnsafe(ref dst, (nuint)offset)) return false;
+                offset += Vector128<byte>.Count;
+            }
+        }
+        return source[offset..].SequenceEqual(target[offset..]);
     }
 }
