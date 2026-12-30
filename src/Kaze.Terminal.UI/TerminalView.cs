@@ -68,7 +68,10 @@ public sealed class TerminalView : IDisposable
     private bool ligaturesEnabled = true;
     private bool customBoxDrawing;
     private string[] fallbackFamilies = [];
+    private TerminalFontCodepointRange[] codepointMap = [];
     private string[] fontFeatures = [];
+    private long visualBellUntil;
+    private int visualBellDurationMs = 150;
     private readonly long startTick = Environment.TickCount64;
     public string CursorShape { get; set; } = "block";
     public bool CustomBoxDrawing { get => this.customBoxDrawing; set { if (this.customBoxDrawing != value) { this.customBoxDrawing = value; this.InvalidateRows(); } } }
@@ -132,6 +135,23 @@ public sealed class TerminalView : IDisposable
         this.InvalidateRows();
     }
 
+    public void SetFontCodepointMap(IReadOnlyList<TerminalFontCodepointRange>? ranges)
+    {
+        var next = ranges is { Count: > 0 } ? ranges.ToArray() : [];
+        if (this.codepointMap.AsSpan().SequenceEqual(next)) return;
+        this.codepointMap = next;
+        this.shaper.SetCodepointMap(next);
+        this.InvalidateRows();
+    }
+
+    public void TriggerVisualBell(int durationMs = 150)
+    {
+        this.visualBellDurationMs = Math.Clamp(durationMs, 30, 1000);
+        this.visualBellUntil = Environment.TickCount64 + this.visualBellDurationMs;
+    }
+
+    public bool IsVisualBellActive => this.visualBellUntil > Environment.TickCount64;
+
     public void SetFontFeatures(bool ligatures, IReadOnlyList<string>? features)
     {
         var next = features is { Count: > 0 } ? features.ToArray() : [];
@@ -179,6 +199,7 @@ public sealed class TerminalView : IDisposable
         this.SetFontFamilies(config.FontFamily, config.BoldFontFamily, config.ItalicFontFamily, config.BoldItalicFontFamily);
         this.SetFontSize(config.FontSize);
         this.SetFallbackFontFamilies(config.FallbackFontFamilies);
+        this.SetFontCodepointMap(config.FontCodepointMap);
         this.SetFontFeatures(config.FontLigatures, config.FontFeatures);
         this.CustomBoxDrawing = config.CustomBoxDrawing;
         this.LineHeight = config.LineHeight;
@@ -615,8 +636,84 @@ public sealed class TerminalView : IDisposable
             }
         }
 
+        this.DrawUnicodePlaceholders(canvas, buffer, originX, originY, columns, rows);
         this.DrawHintsOverlay(canvas, originX, originY, columns, rows);
+        var bellRemaining = this.visualBellUntil - Environment.TickCount64;
+        if (bellRemaining > 0 && this.visualBellDurationMs > 0)
+        {
+            var ratio = Math.Clamp(bellRemaining / (float)this.visualBellDurationMs, 0f, 1f);
+            this.paint.Color = palette.Foreground.WithAlpha((byte)Math.Round(70 * ratio));
+            canvas.DrawRect(rect, this.paint);
+        }
         canvas.Restore();
+    }
+
+    private void DrawUnicodePlaceholders(SKCanvas canvas, TerminalBuffer buffer, float originX, float originY, int columns, int rows)
+    {
+        for (var row = 0; row < rows; row++)
+        {
+            var activeImageId = 0;
+            var activePlacementId = 0;
+            var expectedRow = 0;
+            var expectedCol = 0;
+            for (var col = 0; col < columns; col++)
+            {
+                var cell = this.snapshot.GetCompactCell(col, row);
+                if (cell.IsEmpty || cell.Width == 0) { activeImageId = 0; continue; }
+                var text = this.snapshot.ResolveText(cell);
+                if (text.Length == 0) { activeImageId = 0; continue; }
+                var style = this.snapshot.GetStyle(col, row);
+                if (!TerminalGraphicsPlaceholders.TryParseCell(text, in style, out var imageId, out var placementId, out var cellRow, out var cellCol))
+                {
+                    activeImageId = 0;
+                    continue;
+                }
+                int rIdx, cIdx;
+                if (cellRow is { } explicitRow)
+                {
+                    rIdx = explicitRow;
+                    cIdx = cellCol ?? 0;
+                    activeImageId = imageId;
+                    activePlacementId = placementId;
+                    expectedRow = rIdx;
+                    expectedCol = cIdx + 1;
+                }
+                else if (activeImageId == imageId && activePlacementId == placementId)
+                {
+                    rIdx = expectedRow;
+                    cIdx = expectedCol++;
+                }
+                else
+                {
+                    rIdx = 0;
+                    cIdx = 0;
+                    activeImageId = imageId;
+                    activePlacementId = placementId;
+                    expectedRow = 0;
+                    expectedCol = 1;
+                }
+
+                var image = buffer.Graphics.Image(imageId);
+                if (image is null) continue;
+                var vPlacement = buffer.Graphics.FindVirtualPlacement(imageId, placementId);
+                var totalCols = Math.Max(1, vPlacement?.Columns > 0 ? vPlacement.Columns : (int)MathF.Ceiling(image.Width / MathF.Max(1f, this.CellWidth)));
+                var totalRows = Math.Max(1, vPlacement?.Rows > 0 ? vPlacement.Rows : (int)MathF.Ceiling(image.Height / MathF.Max(1f, this.CellHeight)));
+                if (cIdx >= totalCols || rIdx >= totalRows) continue;
+
+                var bitmapValue = this.EnsureImageBitmap(image);
+                var srcX0 = vPlacement is { X: > 0 } ? vPlacement.X : 0;
+                var srcY0 = vPlacement is { Y: > 0 } ? vPlacement.Y : 0;
+                var srcW = vPlacement is { Width: > 0 } ? Math.Min(vPlacement.Width, image.Width - srcX0) : image.Width - srcX0;
+                var srcH = vPlacement is { Height: > 0 } ? Math.Min(vPlacement.Height, image.Height - srcY0) : image.Height - srcY0;
+                if (srcW <= 0 || srcH <= 0) continue;
+
+                var sliceW = srcW / (float)totalCols;
+                var sliceH = srcH / (float)totalRows;
+                var source = new SKRect(srcX0 + cIdx * sliceW, srcY0 + rIdx * sliceH, srcX0 + (cIdx + 1) * sliceW, srcY0 + (rIdx + 1) * sliceH);
+                var target = this.CellRect(originX, originY, col, row, Math.Max(1, cell.Width));
+                canvas.DrawBitmap(bitmapValue, source, target, new SKSamplingOptions(SKFilterMode.Linear), this.paint);
+            }
+        }
     }
 
     private void DrawHintsOverlay(SKCanvas canvas, float originX, float originY, int columns, int rows)
@@ -962,6 +1059,10 @@ public sealed class TerminalView : IDisposable
             if (!cell.IsEmpty)
             {
                 var text = this.snapshot.ResolveText(cell);
+                // Kitty Unicode placeholder cells (U+10EEEE) are rendered as image slices by DrawUnicodePlaceholders.
+                if (text.Length >= 2 && char.IsHighSurrogate(text[0]) && char.IsLowSurrogate(text[1])
+                    && char.ConvertToUtf32(text[0], text[1]) == TerminalGraphicsPlaceholders.PlaceholderCodepoint)
+                    continue;
                 if (text.Length > 0)
                 {
                     var script = TerminalTextShaper.Script(text);
@@ -1152,33 +1253,40 @@ public sealed class TerminalView : IDisposable
         if (removed is not null) foreach (var id in removed) this.images.Remove(id);
     }
 
+    private SKBitmap EnsureImageBitmap(TerminalImage image)
+    {
+        if (!this.images.TryGetValue(image.Id, out var cache) || !ReferenceEquals(cache.Image, image))
+        {
+            if (cache.Bitmap is not null) cache.Bitmap.Dispose();
+            var bitmap = new SKBitmap(new SKImageInfo(image.Width, image.Height, SKColorType.Rgba8888, SKAlphaType.Premul));
+            var pixels = image.Pixels;
+            for (var row = 0; row < image.Height; row++)
+            for (var column = 0; column < image.Width; column++)
+            {
+                var index = (row * image.Width + column) * 4;
+                bitmap.SetPixel(column, row, new SKColor(pixels[index], pixels[index + 1], pixels[index + 2], pixels[index + 3]));
+            }
+            this.images[image.Id] = cache = (image, bitmap);
+        }
+        return cache.Bitmap;
+    }
+
     private void DrawGraphics(SKCanvas canvas, TerminalBuffer buffer, IReadOnlyList<TerminalImagePlacement> placements, float x, float y, bool above, int? minimumZ = null)
     {
         foreach (var placement in placements)
         {
+            if (placement.Virtual) continue;
             if ((placement.Z >= 0) != above) continue;
             if (minimumZ is { } minimum && placement.Z < minimum) continue;
             var image = buffer.Graphics.Image(placement.Id);
             if (image is null) continue;
-            if (!this.images.TryGetValue(image.Id, out var cache) || !ReferenceEquals(cache.Image, image))
-            {
-                if (cache.Bitmap is not null) cache.Bitmap.Dispose();
-                var bitmap = new SKBitmap(new SKImageInfo(image.Width, image.Height, SKColorType.Rgba8888, SKAlphaType.Premul));
-                var pixels = image.Pixels;
-                for (var row = 0; row < image.Height; row++)
-                for (var column = 0; column < image.Width; column++)
-                {
-                    var index = (row * image.Width + column) * 4;
-                    bitmap.SetPixel(column, row, new SKColor(pixels[index], pixels[index + 1], pixels[index + 2], pixels[index + 3]));
-                }
-                this.images[image.Id] = (image, bitmap);
-            }
-            var bitmapValue = this.images[image.Id].Bitmap;
+            var bitmapValue = this.EnsureImageBitmap(image);
+            var (resolvedCol, resolvedRow) = buffer.Graphics.ResolvePosition(placement);
             var source = new SKRect(Math.Clamp(placement.X, 0, image.Width), Math.Clamp(placement.Y, 0, image.Height), Math.Clamp(placement.Width > 0 ? placement.X + placement.Width : image.Width, 0, image.Width), Math.Clamp(placement.Height > 0 ? placement.Y + placement.Height : image.Height, 0, image.Height));
             var width = placement.Columns > 0 ? placement.Columns * this.CellWidth : placement.Rows > 0 ? source.Width * placement.Rows * this.CellHeight / Math.Max(1, source.Height) : source.Width;
             var height = placement.Rows > 0 ? placement.Rows * this.CellHeight : placement.Columns > 0 ? source.Height * placement.Columns * this.CellWidth / Math.Max(1, source.Width) : source.Height;
             var offsetX = Math.Min(placement.OffsetX, this.CellWidth - 1); var offsetY = Math.Min(placement.OffsetY, this.CellHeight - 1);
-            var target = new SKRect(x + placement.Column * this.CellWidth + offsetX, y + (placement.Row + buffer.ScrollOffset) * this.CellHeight + offsetY, x + placement.Column * this.CellWidth + width + (placement.Columns > 0 ? 0 : offsetX), y + (placement.Row + buffer.ScrollOffset) * this.CellHeight + height + (placement.Rows > 0 ? 0 : offsetY));
+            var target = new SKRect(x + resolvedCol * this.CellWidth + offsetX, y + (resolvedRow + buffer.ScrollOffset) * this.CellHeight + offsetY, x + resolvedCol * this.CellWidth + width + (placement.Columns > 0 ? 0 : offsetX), y + (resolvedRow + buffer.ScrollOffset) * this.CellHeight + height + (placement.Rows > 0 ? 0 : offsetY));
             if (source.Width > 0 && source.Height > 0) canvas.DrawBitmap(bitmapValue, source, target, new SKSamplingOptions(SKFilterMode.Linear), this.paint);
         }
     }

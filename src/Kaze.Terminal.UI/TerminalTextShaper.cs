@@ -4,6 +4,7 @@ using System.Globalization;
 using System.Runtime.InteropServices;
 using System.Text;
 using HarfBuzzSharp;
+using Kaze.Terminal.VT;
 using SkiaSharp;
 using SkiaSharp.HarfBuzz;
 
@@ -17,6 +18,7 @@ internal sealed class TerminalTextShaper : IDisposable
     private readonly Dictionary<(SKTypeface Typeface, float Size, bool Bold, float Skew, string Text), SKTextBlob> blobs = [];
     private readonly List<SKFont> fonts = [];
     private readonly List<SKTypeface> explicitFallbacks = [];
+    private readonly List<(int Start, int End, SKTypeface Typeface, float Scale)> codepointMaps = [];
     private readonly List<Feature> parsedFeatures = [];
     private readonly List<string> featureSpecs = [];
     private readonly StringBuilder text = new();
@@ -28,6 +30,7 @@ internal sealed class TerminalTextShaper : IDisposable
 
     internal bool LigaturesEnabled => this.ligaturesEnabled;
     internal IReadOnlyList<string> FontFeatures => this.featureSpecs;
+    internal int CodepointMapCount => this.codepointMaps.Count;
 
     internal void SetFallbackFamilies(IReadOnlyList<string> families)
     {
@@ -42,6 +45,50 @@ internal sealed class TerminalTextShaper : IDisposable
             var matched = TerminalFontOptions.Match(name, SKFontStyle.Normal);
             if (matched is not null) this.explicitFallbacks.Add(matched);
         }
+    }
+
+    internal void SetCodepointMap(IReadOnlyList<TerminalFontCodepointRange> ranges)
+    {
+        foreach (var entry in this.codepointMaps) entry.Typeface.Dispose();
+        this.codepointMaps.Clear();
+        this.singleGlyphs.Clear();
+        this.missing.Clear();
+        foreach (var blob in this.blobs.Values) blob.Dispose();
+        this.blobs.Clear();
+        for (var i = 0; i < ranges.Count; i++)
+        {
+            var range = ranges[i];
+            if (string.IsNullOrWhiteSpace(range.Family)) continue;
+            var matched = TerminalFontOptions.Match(range.Family.Trim(), SKFontStyle.Normal);
+            if (matched is not null)
+                this.codepointMaps.Add((range.Start, range.End, matched, Math.Clamp(range.Scale, 0.5f, 2f)));
+        }
+    }
+
+    internal static bool IsEmojiCodepoint(int codepoint)
+        => codepoint is (>= 0x1F300 and <= 0x1FAFF)
+            or (>= 0x2600 and <= 0x27BF)
+            or (>= 0x1F1E6 and <= 0x1F1FF)
+            or 0x231A or 0x231B or (>= 0x23E9 and <= 0x23F3) or (>= 0x23F8 and <= 0x23FA)
+            or 0x25FD or 0x25FE or 0x2B50 or 0x2B55;
+
+    internal static bool IsNerdFontSymbol(int codepoint)
+        => codepoint is (>= 0xE000 and <= 0xF8FF)
+            or (>= 0xF0000 and <= 0xFFFFD)
+            or (>= 0x100000 and <= 0x10FFFD)
+            or (>= 0x23FB and <= 0x23FE)
+            or 0x2B58;
+
+    private SKFont? TryMatchCodepointMap(SKFont primaryFont, int codepoint)
+    {
+        for (var i = 0; i < this.codepointMaps.Count; i++)
+        {
+            var entry = this.codepointMaps[i];
+            if (codepoint < entry.Start || codepoint > entry.End) continue;
+            var candidate = this.GetOrCreateFallbackFont(primaryFont, entry.Typeface, entry.Scale);
+            if (candidate.GetGlyph(codepoint) != 0) return candidate;
+        }
+        return null;
     }
 
     internal void SetFeatures(bool ligatures, IReadOnlyList<string> features)
@@ -95,6 +142,15 @@ internal sealed class TerminalTextShaper : IDisposable
             return glyph != 0;
         }
 
+        // 1. Check explicit per-codepoint-range font overrides first (overrides primary font, Ghostty font-codepoint-map style).
+        if (this.TryMatchCodepointMap(font, codepoint) is { } mappedFont)
+        {
+            resolvedFont = mappedFont;
+            glyph = mappedFont.GetGlyph(codepoint);
+            this.CacheSingleGlyph(key, resolvedFont, glyph);
+            return true;
+        }
+
         glyph = font.GetGlyph(codepoint);
         if (glyph != 0)
         {
@@ -103,11 +159,12 @@ internal sealed class TerminalTextShaper : IDisposable
             return true;
         }
 
-        // Check explicit user-configured fallback font list first (e.g. CJK / Emoji / Nerd Font).
+        // 2. Check explicit user-configured fallback font list (e.g. CJK / Emoji / Nerd Font).
+        var isSymbolOrEmoji = IsEmojiCodepoint(codepoint) || IsNerdFontSymbol(codepoint);
         for (var i = 0; i < this.explicitFallbacks.Count; i++)
         {
             var explicitFace = this.explicitFallbacks[i];
-            var candidate = this.GetOrCreateFallbackFont(font, explicitFace);
+            var candidate = this.GetOrCreateFallbackFont(font, explicitFace, isSymbolOrEmoji ? ComputeMetricScale(font, explicitFace) : 1f);
             var candidateGlyph = candidate.GetGlyph(codepoint);
             if (candidateGlyph != 0)
             {
@@ -158,7 +215,7 @@ internal sealed class TerminalTextShaper : IDisposable
             this.fallbacks.Add(fallbackKey, fallback);
         }
 
-        resolvedFont = this.GetOrCreateFallbackFont(font, fallback);
+        resolvedFont = this.GetOrCreateFallbackFont(font, fallback, isSymbolOrEmoji ? ComputeMetricScale(font, fallback) : 1f);
         glyph = resolvedFont.GetGlyph(codepoint);
         this.CacheSingleGlyph(key, resolvedFont, glyph);
         return glyph != 0;
@@ -245,19 +302,38 @@ internal sealed class TerminalTextShaper : IDisposable
         this.singleGlyphs[key] = (resolved, glyph);
     }
 
-    private SKFont GetOrCreateFallbackFont(SKFont font, SKTypeface fallback)
+    private SKFont GetOrCreateFallbackFont(SKFont font, SKTypeface fallback, float metricScale = 1f)
     {
+        var targetSize = MathF.Max(4f, MathF.Round(font.Size * metricScale * 4f) / 4f);
         foreach (var existing in this.fonts)
         {
             if ((ReferenceEquals(existing.Typeface, fallback) || existing.Typeface?.FamilyName == fallback.FamilyName && existing.Typeface?.FontStyle == fallback.FontStyle)
-                && existing.Size == font.Size && existing.Embolden == font.Embolden && existing.SkewX == font.SkewX)
+                && MathF.Abs(existing.Size - targetSize) < 0.05f && existing.Embolden == font.Embolden && existing.SkewX == font.SkewX)
             {
                 return existing;
             }
         }
-        var selected = new SKFont(fallback, font.Size) { Subpixel = font.Subpixel, Edging = font.Edging, Embolden = font.Embolden, SkewX = font.SkewX };
+        var selected = new SKFont(fallback, targetSize) { Subpixel = font.Subpixel, Edging = font.Edging, Embolden = font.Embolden, SkewX = font.SkewX };
         this.fonts.Add(selected);
         return selected;
+    }
+
+    /// <summary>
+    /// Computes an alignment scale factor so fallback fonts (Color Emoji, Nerd Font icons, CJK)
+    /// match the primary monospace font's vertical metrics without overflowing cell boundaries.
+    /// </summary>
+    internal static float ComputeMetricScale(SKFont primary, SKTypeface fallback)
+    {
+        var primaryMetrics = primary.Metrics;
+        var primaryHeight = primaryMetrics.Descent - primaryMetrics.Ascent;
+        if (primaryHeight <= 0.1f) return 1f;
+        using var probe = new SKFont(fallback, primary.Size);
+        var fbMetrics = probe.Metrics;
+        var fbHeight = fbMetrics.Descent - fbMetrics.Ascent;
+        if (fbHeight <= 0.1f) return 1f;
+        var ratio = primaryHeight / fbHeight;
+        // Only gently clamp oversized/undersized fallback metrics (e.g. Color Emoji / Symbols Nerd Font)
+        return Math.Clamp(ratio, 0.72f, 1.15f);
     }
 
     internal static int ScriptCodepoint(int value)
@@ -355,10 +431,13 @@ internal sealed class TerminalTextShaper : IDisposable
         {
             var category = Rune.GetUnicodeCategory(rune);
             if (category is UnicodeCategory.NonSpacingMark or UnicodeCategory.SpacingCombiningMark or UnicodeCategory.EnclosingMark or UnicodeCategory.Format or UnicodeCategory.Control) continue;
-            if (font.GetGlyph(rune.Value) != 0) continue;
+            if (this.TryMatchCodepointMap(font, rune.Value) is { } mapped) return mapped;
+            var isSymbolOrEmoji = IsEmojiCodepoint(rune.Value) || IsNerdFontSymbol(rune.Value);
+            if (!isSymbolOrEmoji && font.GetGlyph(rune.Value) != 0) continue;
+            if (isSymbolOrEmoji && font.GetGlyph(rune.Value) != 0 && !text.Contains('\uFE0F') && !text.Contains('\u200D')) continue;
             for (var i = 0; i < this.explicitFallbacks.Count; i++)
             {
-                var candidate = this.GetOrCreateFallbackFont(font, this.explicitFallbacks[i]);
+                var candidate = this.GetOrCreateFallbackFont(font, this.explicitFallbacks[i], isSymbolOrEmoji ? ComputeMetricScale(font, this.explicitFallbacks[i]) : 1f);
                 if (candidate.GetGlyph(rune.Value) != 0) return candidate;
             }
             var weight = font.Embolden ? (int)SKFontStyleWeight.Bold : primary.FontStyle.Weight;
@@ -373,7 +452,7 @@ internal sealed class TerminalTextShaper : IDisposable
                 if (fallback is null) { if (this.missing.Count < 4096) this.missing.Add(key); continue; }
                 this.fallbacks.Add(key, fallback);
             }
-            return this.GetOrCreateFallbackFont(font, fallback);
+            return this.GetOrCreateFallbackFont(font, fallback, isSymbolOrEmoji ? ComputeMetricScale(font, fallback) : 1f);
         }
         return font;
     }
@@ -405,6 +484,8 @@ internal sealed class TerminalTextShaper : IDisposable
         this.Clear();
         foreach (var tf in this.explicitFallbacks) tf.Dispose();
         this.explicitFallbacks.Clear();
+        foreach (var entry in this.codepointMaps) entry.Typeface.Dispose();
+        this.codepointMaps.Clear();
         this.hbBuffer.Dispose();
     }
 

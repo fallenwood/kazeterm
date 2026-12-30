@@ -265,6 +265,12 @@ internal sealed partial class Application : IDisposable
     {
         if (!this.window.IsInitialized) return;
         var transparent = this.config.BackgroundOpacity < 1;
+        if (OperatingSystem.IsLinux())
+        {
+            if (this.window.Native?.X11 is { } x11)
+                this.transparency.ApplyLinuxX11(x11.Display, (nint)x11.Window, transparent, this.config.BackgroundBlur);
+            return;
+        }
         var handle = OperatingSystem.IsWindows() ? this.WindowHandle : OperatingSystem.IsMacOS() ? this.window.Native?.Cocoa ?? 0 : 0;
         this.transparency.Apply(handle, transparent, this.config.BackgroundBlur);
     }

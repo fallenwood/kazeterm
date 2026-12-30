@@ -88,6 +88,23 @@ internal static class TerminalKazeConfiguration
         config.ItalicFontFamily = String(effective, "font", "italic_family") is { Length: > 0 } italicFamily ? italicFamily : null;
         config.BoldItalicFontFamily = String(effective, "font", "bold_italic_family") is { Length: > 0 } boldItalicFamily ? boldItalicFamily : null;
         config.FallbackFontFamilies = Array(effective, "font", "fallback");
+        if (Get(effective, "font", "codepoint_map") is TomlTable cpMap)
+        {
+            config.FontCodepointMap = [];
+            foreach (var entry in cpMap)
+            {
+                if (!TerminalFontCodepointRange.TryParseRange(entry.Key, out var cpStart, out var cpEnd)) continue;
+                if (entry.Value is string cpFamily && !string.IsNullOrWhiteSpace(cpFamily))
+                {
+                    config.FontCodepointMap.Add(new TerminalFontCodepointRange(cpStart, cpEnd, cpFamily.Trim()));
+                }
+                else if (entry.Value is TomlTable cpTable && String(cpTable, "family") is { Length: > 0 } tblFamily)
+                {
+                    var scale = Number(cpTable, 1f, "scale");
+                    config.FontCodepointMap.Add(new TerminalFontCodepointRange(cpStart, cpEnd, tblFamily.Trim(), float.IsFinite(scale) ? Math.Clamp(scale, 0.5f, 2f) : 1f));
+                }
+            }
+        }
         config.FontFeatures = Array(effective, "font", "features");
         config.FontLigatures = Boolean(effective, config.FontLigatures, "font", "ligatures");
         config.CustomBoxDrawing = Boolean(effective, config.CustomBoxDrawing, "font", "custom_box_drawing");
@@ -165,6 +182,8 @@ internal static class TerminalKazeConfiguration
         config.TabBarVisible = Boolean(effective, config.TabBarVisible, "kaze", "tab_bar_visible");
         config.Transitions = Boolean(effective, config.Transitions, "kaze", "transitions");
         config.Bell = Boolean(effective, config.Bell, "kaze", "bell");
+        config.VisualBell = Boolean(effective, config.VisualBell, "kaze", "visual_bell");
+        config.VisualBellDurationMs = (int)Number(effective, config.VisualBellDurationMs, "kaze", "visual_bell_duration_ms");
         if (Get(effective, "kaze", "ui_style") is { } uiStyle)
         {
             if (uiStyle is not string styleName || !TerminalUiStyles.TryParse(styleName, out var style))
@@ -241,7 +260,7 @@ internal static class TerminalKazeConfiguration
             ["hints.alphabet"] = config.HintAlphabet,
             ["terminal.working_directory"] = config.WorkingDirectory, ["terminal.default_profile"] = config.DefaultProfile, ["terminal.env"] = Copy(config.Environment),
             ["cursor.shape"] = config.Cursor, ["cursor.blink"] = config.BlinkingCursor, ["notification.enabled"] = config.Notifications,
-            ["kaze.tab_bar_visible"] = config.TabBarVisible, ["kaze.transitions"] = config.Transitions, ["kaze.bell"] = config.Bell, ["kaze.remote_control"] = config.RemoteControl,
+            ["kaze.tab_bar_visible"] = config.TabBarVisible, ["kaze.transitions"] = config.Transitions, ["kaze.bell"] = config.Bell, ["kaze.visual_bell"] = config.VisualBell, ["kaze.visual_bell_duration_ms"] = config.VisualBellDurationMs, ["kaze.remote_control"] = config.RemoteControl,
             ["kaze.remote_name"] = config.RemoteName, ["kaze.update_url"] = config.UpdateUrl, ["kaze.colors"] = Copy(config.Colors),
             ["kaze.ui_style"] = TerminalUiStyles.Name(config.UiStyle),
             ["kaze.scrollback_mode"] = TerminalScrollbackModes.Name(config.ScrollbackMode),
@@ -877,6 +896,8 @@ internal static class TerminalKazeConfiguration
         config.TabBarVisible = (bool)snapshot["kaze.tab_bar_visible"]!;
         config.Transitions = snapshot.TryGetValue("kaze.transitions", out var transitions) && transitions is false ? false : true;
         config.Bell = (bool)snapshot["kaze.bell"]!;
+        config.VisualBell = snapshot.TryGetValue("kaze.visual_bell", out var vb) && vb is true;
+        config.VisualBellDurationMs = snapshot.TryGetValue("kaze.visual_bell_duration_ms", out var vbd) && vbd is int vbdInt ? vbdInt : 150;
         config.UiStyle = snapshot.TryGetValue("kaze.ui_style", out var uiStyle) && uiStyle is string styleName &&
             TerminalUiStyles.TryParse(styleName, out var style) ? style : TerminalUiStyle.Default;
         config.ScrollbackMode = snapshot.TryGetValue("kaze.scrollback_mode", out var scrollbackMode) && scrollbackMode is string name &&

@@ -57,7 +57,16 @@ internal static class TerminalVtHelpers
         ["setrgbf"] = "\u001b[38;2;%p1%d;%p2%d;%p3%dm",
         ["setrgbb"] = "\u001b[48;2;%p1%d;%p2%d;%p3%dm",
         ["Sync"] = "\u001b[?2026h",
-        ["Su"] = ""
+        ["Su"] = "",
+        ["Ms"] = "\u001b]52;%p1%s;%p2%s\u001b\\",
+        ["smol"] = "\u001b[53m",
+        ["rmol"] = "\u001b[55m",
+        ["colors"] = "256",
+        ["Co"] = "256",
+        ["Ss"] = "\u001b[%p1%d q",
+        ["Se"] = "\u001b[2 q",
+        ["Cs"] = "\u001b]12;%p1%s\u0007",
+        ["Cr"] = "\u001b]112\u0007"
     };
 
     internal static void HandleXtgettcap(string payload, Action<string> respond)

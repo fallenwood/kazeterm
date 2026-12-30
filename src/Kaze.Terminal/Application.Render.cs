@@ -100,7 +100,12 @@ internal sealed partial class Application
         if (this.layout.ActiveSession?.Buffer.Protocols.Bell == true)
         {
             this.layout.ActiveSession.Buffer.Protocols.ClearBell();
-            if (this.config.Bell && OperatingSystem.IsWindows()) Console.Beep();
+            if (this.config.VisualBell && this.layout.Active?.Active is { } bellPane)
+            {
+                this.sessions.View(bellPane).TriggerVisualBell(this.config.VisualBellDurationMs);
+                this.Invalidate();
+            }
+            if (this.config.Bell && !this.config.VisualBell && OperatingSystem.IsWindows()) Console.Beep();
             if (this.config.Notifications) this.services.Notify(TerminalStrings.ApplicationName, TerminalStrings.TerminalBell);
         }
         if (this.layout.ActiveSession?.Buffer.Protocols.Clipboard is { } clipboard && this.keyboard is not null && clipboard != this.lastClipboard)

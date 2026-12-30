@@ -41,6 +41,7 @@ public sealed class TerminalConfiguration
     public string? ItalicFontFamily { get; set; }
     public string? BoldItalicFontFamily { get; set; }
     public List<string> FallbackFontFamilies { get; set; } = [];
+    public List<TerminalFontCodepointRange> FontCodepointMap { get; set; } = [];
     public List<string> FontFeatures { get; set; } = [];
     public bool FontLigatures { get; set; } = true;
     public bool CustomBoxDrawing { get; set; } = true;
@@ -95,6 +96,8 @@ public sealed class TerminalConfiguration
     public bool FocusOnHover { get; set; }
     public bool Notifications { get; set; }
     public bool Bell { get; set; } = true;
+    public bool VisualBell { get; set; }
+    public int VisualBellDurationMs { get; set; } = 150;
     public bool KeyDebug { get; set; }
     public bool BlinkingCursor { get; set; } = true;
     public bool Transitions { get; set; } = true;
@@ -151,7 +154,9 @@ public sealed class TerminalConfiguration
         this.ItalicFontFamily = string.IsNullOrWhiteSpace(this.ItalicFontFamily) ? null : this.ItalicFontFamily.Trim();
         this.BoldItalicFontFamily = string.IsNullOrWhiteSpace(this.BoldItalicFontFamily) ? null : this.BoldItalicFontFamily.Trim();
         this.FallbackFontFamilies ??= [];
+        this.FontCodepointMap ??= [];
         this.FontFeatures ??= [];
+        this.VisualBellDurationMs = Math.Clamp(this.VisualBellDurationMs, 30, 1000);
         this.BackgroundImage = string.IsNullOrWhiteSpace(this.BackgroundImage) ? null : this.BackgroundImage.Trim();
         this.BackgroundImageFit = this.BackgroundImageFit is "contain" or "stretch" or "center" ? this.BackgroundImageFit : "cover";
         this.CustomShader = string.IsNullOrWhiteSpace(this.CustomShader) ? null : this.CustomShader.Trim();

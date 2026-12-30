@@ -208,6 +208,27 @@ internal sealed class TerminalChromeComponent(Application app) : TerminalUiCompo
             this.Icon(canvas, icon, content.Left + 8, content.Top + (content.Height - 15) / 2, 15, iconColor);
             var textX = content.Left + 30; var textWidth = content.Width - 60;
             this.Text(canvas, TerminalChrome.Ellipsis(this.State.font, label, textWidth), textX, content.Top + content.Height / 2 + 5, active ? palette.Foreground : palette.Muted);
+            if (tab.Active?.Session?.Buffer.Protocols.Progress is { State: not TerminalProgressState.None } progress)
+            {
+                var barColor = progress.State switch
+                {
+                    TerminalProgressState.Error => new SKColor(232, 80, 80),
+                    TerminalProgressState.Paused => new SKColor(235, 190, 60),
+                    _ => palette.Accent
+                };
+                var fraction = progress.State == TerminalProgressState.Indeterminate
+                    ? 0.35f
+                    : Math.Clamp(progress.Value / 100f, 0.05f, 1f);
+                var barX = content.Left + 4;
+                var barW = MathF.Max(0, (content.Width - 8) * fraction);
+                if (progress.State == TerminalProgressState.Indeterminate)
+                {
+                    var phase = (TerminalUiState.Now % 1200) / 1200f;
+                    barX = content.Left + 4 + (content.Width - 8 - barW) * phase;
+                }
+                this.State.paint.Color = barColor;
+                canvas.DrawRect(barX, content.Bottom - 2.5f, barW, 2.5f, this.State.paint);
+            }
             if (tab.Pinned) this.Icon(canvas, TerminalIcon.Pin, content.Right - 24, content.Top + (content.Height - 14) / 2, 14, palette.Accent);
             else if (active || rect.Contains(hover))
             {

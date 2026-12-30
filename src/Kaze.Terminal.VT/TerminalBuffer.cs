@@ -131,6 +131,7 @@ public sealed class TerminalBuffer
     private readonly List<TerminalKittyKeyboardFlags> mainKittyKeyboardStack = [];
     private readonly List<TerminalKittyKeyboardFlags> altKittyKeyboardStack = [];
     private bool joinNext;
+    private string? lastGraphicText;
     private float cellWidth = 10;
     private float cellHeight = 20;
 
@@ -1036,6 +1037,7 @@ public sealed class TerminalBuffer
             }
             line.FillHyperlink(this.x, count, linkId);
             line.FillExtendedStyle(this.x, count, extStyle);
+            this.lastGraphicText = Characters[data[count - 1]];
             this.AdvanceAscii(count);
             data = data[count..];
         }
@@ -1077,6 +1079,7 @@ public sealed class TerminalBuffer
             }
             line.FillHyperlink(this.x, count, linkId);
             line.FillExtendedStyle(this.x, count, extStyle);
+            this.lastGraphicText = Characters[data[count - 1]];
             this.AdvanceAscii(count);
             data = data[count..];
         }
@@ -1436,6 +1439,7 @@ public sealed class TerminalBuffer
         targetCells[this.x] = CompactCell.FromCodepoint(value, in this.style, width, currentLinkId != 0);
         targetLine.SetHyperlink(this.x, currentLinkId);
         targetLine.SetExtendedStyle(this.x, extStyle);
+        this.lastGraphicText = value < Characters.Length ? Characters[value] : value.ToString();
         if (width == 2 && this.x + 1 <= rightEdge)
         {
             targetCells[this.x + 1] = CompactCell.Empty(in this.style, 0);
@@ -1589,6 +1593,13 @@ public sealed class TerminalBuffer
             return;
         }
 
+        // DEC Rectangular Area Operations: DECFRA (CSI Pc;Pt;Pl;Pb;Pr $ x), DECERA (CSI Pt;Pl;Pb;Pr $ z), DECCRA (CSI Pts;Pls;Pbs;Prs;Pps;Ptd;Pld;Ppd $ v)
+        if (prefix == '\0' && intermediate == '$' && command is 'x' or 'z' or 'v')
+        {
+            this.HandleRectangularOperation(command, values);
+            return;
+        }
+
         // DECSCUSR (Set Cursor Style): CSI Ps SP q
         if (prefix == '\0' && intermediate == ' ' && command == 'q')
         {
@@ -1668,6 +1679,17 @@ public sealed class TerminalBuffer
         if (command is 'A' or 'B' or 'C' or 'D' or 'E' or 'F' or 'G' or '`' or 'd' or 'H' or 'f'
             or 'I' or 'Z' or 'J' or 'K' or 'L' or 'M' or 'P' or '@' or 'X' or 'S' or 'T' or 'r' or 's' or 'u')
             this.wrapPending = false;
+        // Repeat preceding graphic character (REP): CSI Ps b
+        if (command == 'b' && this.lastGraphicText is { Length: > 0 } repeated)
+        {
+            var repeatCount = Math.Clamp(Value(), 1, this.Columns * this.Rows);
+            this.csi = false;
+            this.sequence.Clear();
+            for (var r = 0; r < repeatCount; r++)
+                foreach (var ch in repeated) this.Process(ch);
+            return;
+        }
+
         switch (command)
         {
             case 'A': this.y = Math.Max(this.origin ? this.top : 0, this.y - Value()); break;
@@ -2001,6 +2023,135 @@ public sealed class TerminalBuffer
     private TerminalColor ResolveIndexedColor(int index)
         => this.Protocols.PaletteOverrides.TryGetValue(index, out var overridden) ? overridden : TerminalColor.FromIndex(index);
 
+    private static int RectParam(ReadOnlySpan<int> values, int index, int fallback)
+        => index < values.Length && values[index] > 0 ? values[index] : fallback;
+
+    private void HandleRectangularOperation(char command, ReadOnlySpan<int> values)
+    {
+        var baseTop = this.origin ? this.top : 0;
+        var baseBottom = this.origin ? this.bottom : this.Rows - 1;
+        var baseLeft = this.origin ? this.LeftEdge : 0;
+        var baseRight = this.origin ? this.RightEdge : this.Columns - 1;
+
+        if (command == 'x') // DECFRA: CSI Pc ; Pt ; Pl ; Pb ; Pr $ x
+        {
+            var fillCode = values.Length > 0 ? values[0] : 32;
+            if (fillCode is < 32 or > 126 && fillCode is < 160 or > 255) return;
+            var fillChar = (char)fillCode;
+            var pt = Math.Clamp(baseTop + RectParam(values, 1, 1) - 1, baseTop, baseBottom);
+            var pl = Math.Clamp(baseLeft + RectParam(values, 2, 1) - 1, baseLeft, baseRight);
+            var pb = Math.Clamp(baseTop + RectParam(values, 3, baseBottom - baseTop + 1) - 1, baseTop, baseBottom);
+            var pr = Math.Clamp(baseLeft + RectParam(values, 4, baseRight - baseLeft + 1) - 1, baseLeft, baseRight);
+            if (pt > pb || pl > pr) return;
+            var ext = CompactExtendedStyle.FromStyle(in this.style);
+            for (var r = pt; r <= pb; r++)
+            {
+                var line = this.Line(r);
+                for (var c = pl; c <= pr; c++)
+                {
+                    line.Cells[c] = CompactCell.FromCodepoint(fillChar, in this.style, 1, false);
+                    line.SetHyperlink(c, 0);
+                    line.SetExtendedStyle(c, ext);
+                }
+            }
+            return;
+        }
+
+        if (command == 'z') // DECERA: CSI Pt ; Pl ; Pb ; Pr $ z
+        {
+            var pt = Math.Clamp(baseTop + RectParam(values, 0, 1) - 1, baseTop, baseBottom);
+            var pl = Math.Clamp(baseLeft + RectParam(values, 1, 1) - 1, baseLeft, baseRight);
+            var pb = Math.Clamp(baseTop + RectParam(values, 2, baseBottom - baseTop + 1) - 1, baseTop, baseBottom);
+            var pr = Math.Clamp(baseLeft + RectParam(values, 3, baseRight - baseLeft + 1) - 1, baseLeft, baseRight);
+            if (pt > pb || pl > pr) return;
+            for (var r = pt; r <= pb; r++)
+            {
+                var line = this.Line(r);
+                for (var c = pl; c <= pr; c++)
+                {
+                    line.Cells[c] = CompactCell.Empty(in this.style, 1);
+                    line.SetHyperlink(c, 0);
+                    line.SetExtendedStyle(c, default);
+                }
+            }
+            return;
+        }
+
+        if (command == 'v') // DECCRA: CSI Pts ; Pls ; Pbs ; Prs ; Pps ; Ptd ; Pld ; Ppd $ v
+        {
+            var pts = Math.Clamp(baseTop + RectParam(values, 0, 1) - 1, baseTop, baseBottom);
+            var pls = Math.Clamp(baseLeft + RectParam(values, 1, 1) - 1, baseLeft, baseRight);
+            var pbs = Math.Clamp(baseTop + RectParam(values, 2, baseBottom - baseTop + 1) - 1, baseTop, baseBottom);
+            var prs = Math.Clamp(baseLeft + RectParam(values, 3, baseRight - baseLeft + 1) - 1, baseLeft, baseRight);
+            var ptd = Math.Clamp(baseTop + RectParam(values, 5, 1) - 1, baseTop, baseBottom);
+            var pld = Math.Clamp(baseLeft + RectParam(values, 6, 1) - 1, baseLeft, baseRight);
+            if (pts > pbs || pls > prs) return;
+            var rectH = pbs - pts + 1;
+            var rectW = prs - pls + 1;
+            var copied = new (CompactCell Cell, int Link, CompactExtendedStyle Ext)[rectH * rectW];
+            for (var r = 0; r < rectH; r++)
+            {
+                var srcLine = this.lines[pts + r];
+                for (var c = 0; c < rectW; c++)
+                {
+                    if (srcLine is null) copied[r * rectW + c] = default;
+                    else copied[r * rectW + c] = (srcLine.Cells[pls + c], srcLine.GetHyperlink(pls + c), srcLine.GetExtendedStyle(pls + c));
+                }
+            }
+            for (var r = 0; r < rectH && ptd + r <= baseBottom; r++)
+            {
+                var dstLine = this.Line(ptd + r);
+                for (var c = 0; c < rectW && pld + c <= baseRight; c++)
+                {
+                    var item = copied[r * rectW + c];
+                    dstLine.Cells[pld + c] = item.Cell;
+                    dstLine.SetHyperlink(pld + c, item.Link);
+                    dstLine.SetExtendedStyle(pld + c, item.Ext);
+                }
+            }
+        }
+    }
+
+    private void HandleDecrqss(string query)
+    {
+        switch (query)
+        {
+            case " q": // DECSCUSR
+                this.Response?.Invoke($"\u001bP1$r{(int)this.cursorStyle} q\u001b\\");
+                break;
+            case "r": // DECSTBM
+                this.Response?.Invoke($"\u001bP1$r{this.top + 1};{this.bottom + 1}r\u001b\\");
+                break;
+            case "s": // DECSLRM
+                this.Response?.Invoke($"\u001bP1$r{this.leftMargin + 1};{this.rightMargin + 1}s\u001b\\");
+                break;
+            case "m": // SGR
+                this.Response?.Invoke($"\u001bP1$r{this.FormatCurrentSgr()}m\u001b\\");
+                break;
+            default:
+                this.Response?.Invoke("\u001bP0$r\u001b\\");
+                break;
+        }
+    }
+
+    private string FormatCurrentSgr()
+    {
+        var sb = new StringBuilder("0");
+        var attrs = this.style.Attributes;
+        if ((attrs & TerminalAttributes.Bold) != 0) sb.Append(";1");
+        if ((attrs & TerminalAttributes.Dim) != 0) sb.Append(";2");
+        if ((attrs & TerminalAttributes.Italic) != 0) sb.Append(";3");
+        if ((attrs & TerminalAttributes.Underline) != 0) sb.Append(";4");
+        if ((attrs & TerminalAttributes.Blink) != 0) sb.Append(";5");
+        if ((attrs & TerminalAttributes.Inverse) != 0) sb.Append(";7");
+        if ((attrs & TerminalAttributes.Hidden) != 0) sb.Append(";8");
+        if ((attrs & TerminalAttributes.Strike) != 0) sb.Append(";9");
+        if ((attrs & TerminalAttributes.Overline) != 0) sb.Append(";53");
+        if (this.style.Foreground is { } fg) sb.Append($";38;2;{fg.R};{fg.G};{fg.B}");
+        if (this.style.Background is { } bg) sb.Append($";48;2;{bg.R};{bg.G};{bg.B}");
+        return sb.ToString();
+    }
+
     private void ExecuteDcs()
     {
         if (this.dcs.Length == 0) return;
@@ -2008,6 +2159,12 @@ public sealed class TerminalBuffer
         if (payload.StartsWith("+q", StringComparison.Ordinal))
         {
             TerminalVtHelpers.HandleXtgettcap(payload[2..], value => this.Response?.Invoke(value));
+            return;
+        }
+        // DECRQSS (Request Status String): DCS $ q Pt ST
+        if (payload.StartsWith("$q", StringComparison.Ordinal))
+        {
+            this.HandleDecrqss(payload[2..]);
             return;
         }
         // Sixel image: DCS [P1;P2;P3] q ... ST
