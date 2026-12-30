@@ -97,7 +97,11 @@ internal sealed partial class Application : IDisposable
         this.window.FramebufferResize += _ => this.WindowChanged();
         this.window.Move += _ => this.WindowChanged();
         this.window.StateChanged += _ => this.WindowChanged();
-        this.window.FocusChanged += _ => this.inputController.Keyboard.StopRepeat();
+        this.window.FocusChanged += focused =>
+        {
+            this.inputController.Keyboard.StopRepeat();
+            this.layout.ActiveSession?.SetFocus(focused);
+        };
         this.window.Closing += this.Close;
         this.manager.Add(this);
         if (configuration is null || options.Config is not null) this.manager.Watch(this.config, options.Config ?? TerminalConfiguration.ConfigurationPath);

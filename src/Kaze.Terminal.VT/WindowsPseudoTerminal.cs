@@ -60,7 +60,7 @@ internal sealed partial class WindowsPseudoTerminal(string shell, string[] argum
                     var commandBuffer = command.ToCharArray();
                     var mutable = new char[commandBuffer.Length + 1];
                     commandBuffer.CopyTo(mutable, 0);
-                    var envBlock = environment is { Count: > 0 } ? BuildEnvironment(environment) : null;
+                    var envBlock = BuildEnvironment(environment);
                     var envHandle = envBlock is null ? default : GCHandle.Alloc(envBlock, GCHandleType.Pinned);
                     fixed (char* commandPointer = mutable)
                     fixed (char* directoryPointer = directory)
@@ -244,14 +244,19 @@ internal sealed partial class WindowsPseudoTerminal(string shell, string[] argum
 
     private static Win32Exception WinError() => new(Marshal.GetLastPInvokeError());
 
-    private static char[] BuildEnvironment(IReadOnlyDictionary<string, string> overrides)
+    private static char[] BuildEnvironment(IReadOnlyDictionary<string, string>? overrides)
     {
         var values = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         foreach (System.Collections.DictionaryEntry entry in Environment.GetEnvironmentVariables())
         {
             if (entry.Key is string key && entry.Value is string value) values[key] = value;
         }
-        foreach (var item in overrides) values[item.Key] = item.Value;
+        values.TryAdd("TERM", "xterm-256color");
+        values.TryAdd("COLORTERM", "truecolor");
+        if (overrides is not null)
+        {
+            foreach (var item in overrides) values[item.Key] = item.Value;
+        }
         return values.OrderBy(item => item.Key, StringComparer.OrdinalIgnoreCase).Select(item => item.Key + "=" + item.Value + "\0").JoinToString("").ToCharArray().Append('\0').ToArray();
     }
 

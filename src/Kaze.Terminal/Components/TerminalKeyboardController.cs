@@ -37,7 +37,10 @@ internal sealed class TerminalKeyboardController(Application app) : TerminalAppl
             return;
         }
         if (this.State.settingField is not null) { this.State.settingValue += value; this.app.Invalidate(); return; }
-        this.app.layout.ActiveSession?.WriteInput(value.ToString());
+        var shift = keyboard.IsKeyPressed(Key.ShiftLeft) || keyboard.IsKeyPressed(Key.ShiftRight);
+        var alt = keyboard.IsKeyPressed(Key.AltLeft) || keyboard.IsKeyPressed(Key.AltRight);
+        var super = keyboard.IsKeyPressed(Key.SuperLeft) || keyboard.IsKeyPressed(Key.SuperRight);
+        this.app.layout.ActiveSession?.SendText(value.ToString(), false, shift, alt, TerminalKeyEventType.Press, super);
         if (this.app.layout.Active?.Active is { } active) this.app.sessions.View(active).ClearSelection();
         this.app.Invalidate();
     }
@@ -61,6 +64,17 @@ internal sealed class TerminalKeyboardController(Application app) : TerminalAppl
     {
         if (key is Key.ControlLeft or Key.ControlRight) this.app.inputController.Mouse.ControlChanged(keyboard);
         if (this.repeat is { } current && current.Key == key && ReferenceEquals(current.Keyboard, keyboard)) this.StopRepeat();
+        if (!this.State.settingsVisible && this.State.overlay is null && this.State.menu is null && this.State.settingField is null && !this.State.searchFocused
+            && this.app.layout.ActiveSession is { } session
+            && (session.Buffer.KittyKeyboardFlags & TerminalKittyKeyboardFlags.ReportEventTypes) != 0)
+        {
+            var control = keyboard.IsKeyPressed(Key.ControlLeft) || keyboard.IsKeyPressed(Key.ControlRight);
+            var shift = keyboard.IsKeyPressed(Key.ShiftLeft) || keyboard.IsKeyPressed(Key.ShiftRight);
+            var alt = keyboard.IsKeyPressed(Key.AltLeft) || keyboard.IsKeyPressed(Key.AltRight);
+            var super = keyboard.IsKeyPressed(Key.SuperLeft) || keyboard.IsKeyPressed(Key.SuperRight);
+            if (key == Key.KeypadEnter) session.SendKey(TerminalKey.Enter, control, shift, alt, TerminalKeyEventType.Release, super);
+            else if (Enum.TryParse<TerminalKey>(key.ToString(), out var terminalKey)) session.SendKey(terminalKey, control, shift, alt, TerminalKeyEventType.Release, super);
+        }
     }
 
     internal void StopRepeat() => this.repeat = null;
@@ -76,7 +90,7 @@ internal sealed class TerminalKeyboardController(Application app) : TerminalAppl
         var alt = current.Keyboard.IsKeyPressed(Key.AltLeft) || current.Keyboard.IsKeyPressed(Key.AltRight);
         if (!this.ShouldRepeat(current.Key, control, shift, alt)) { this.StopRepeat(); return; }
         this.repeat = (current.Keyboard, current.Key, now + RepeatInterval);
-        this.ProcessKeyDown(current.Keyboard, current.Key, 0);
+        this.ProcessKeyDown(current.Keyboard, current.Key, 0, TerminalKeyEventType.Repeat);
     }
 
     private bool ShouldRepeat(Key key, bool control, bool shift, bool alt)
@@ -106,11 +120,12 @@ internal sealed class TerminalKeyboardController(Application app) : TerminalAppl
         return false;
     }
 
-    private void ProcessKeyDown(IKeyboard keyboard, Key key, int _)
+    private void ProcessKeyDown(IKeyboard keyboard, Key key, int _, TerminalKeyEventType eventType = TerminalKeyEventType.Press)
     {
         var control = keyboard.IsKeyPressed(Key.ControlLeft) || keyboard.IsKeyPressed(Key.ControlRight);
         var shift = keyboard.IsKeyPressed(Key.ShiftLeft) || keyboard.IsKeyPressed(Key.ShiftRight);
         var alt = keyboard.IsKeyPressed(Key.AltLeft) || keyboard.IsKeyPressed(Key.AltRight);
+        var super = keyboard.IsKeyPressed(Key.SuperLeft) || keyboard.IsKeyPressed(Key.SuperRight);
         if (this.app.config.KeyDebug) { this.State.debugKey = (control ? "Ctrl+" : "") + (shift ? "Shift+" : "") + (alt ? "Alt+" : "") + key; this.app.Invalidate(); }
         if (this.State.overlay == TerminalIds.CloseWindow)
         {
@@ -197,8 +212,8 @@ internal sealed class TerminalKeyboardController(Application app) : TerminalAppl
             this.app.sessions.Copy(); return;
         }
         if (control && !shift && key == Key.V) { this.app.sessions.Paste(); return; }
-        if (key == Key.KeypadEnter) this.app.layout.ActiveSession?.SendKey(TerminalKey.Enter);
-        else if (Enum.TryParse<TerminalKey>(key.ToString(), out var terminalKey)) this.app.layout.ActiveSession?.SendKey(terminalKey, control, shift, alt);
+        if (key == Key.KeypadEnter) this.app.layout.ActiveSession?.SendKey(TerminalKey.Enter, control, shift, alt, eventType, super);
+        else if (Enum.TryParse<TerminalKey>(key.ToString(), out var terminalKey)) this.app.layout.ActiveSession?.SendKey(terminalKey, control, shift, alt, eventType, super);
         if (this.app.layout.Active?.Active is { } activePane) this.app.sessions.View(activePane).ClearSelection();
         this.app.Invalidate();
     }

@@ -37,7 +37,8 @@ internal sealed class TerminalPanesComponent(Application app) : TerminalUiCompon
         var search = this.app.sessions.Search(pane);
         view.SetMatches(search.Matches, search.Selected);
         var hyperlink = this.app.inputController.Mouse.HyperlinkHover(pane, content);
-        view.Draw(canvas, session.Buffer, content, new(this.State.Palette.Background, this.State.Palette.Foreground, this.State.Palette.Selection, this.State.Palette.Accent, this.State.AnsiColors()), ReferenceEquals(tab.Active, pane), !this.app.config.BlinkingCursor || TerminalFrameScheduler.CursorVisible(this.State.frameTime), hyperlink);
+        var blinkEnabled = this.app.config.BlinkingCursor && session.Buffer.CursorBlinking;
+        view.Draw(canvas, session.Buffer, content, new(this.State.Palette.Background, this.State.Palette.Foreground, this.State.Palette.Selection, this.State.Palette.Accent, this.State.AnsiColors()), ReferenceEquals(tab.Active, pane), !blinkEnabled || TerminalFrameScheduler.CursorVisible(this.State.frameTime), hyperlink);
         var scrollbar = TerminalScrollBarGeometry.Measure(session.Buffer, rect, this.app.config.ShowMinimap);
         this.State.scrollbars.Add((pane, scrollbar));
         var palette = this.State.Palette;

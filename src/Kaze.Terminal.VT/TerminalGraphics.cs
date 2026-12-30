@@ -101,6 +101,38 @@ public sealed class TerminalGraphics : IDisposable
         if (changed) this.Changed?.Invoke();
     }
 
+    public void AddImagePlacement(int width, int height, byte[] pixels, int column, int row, int columns = 0, int rows = 0, bool moveCursor = true)
+    {
+        if (Volatile.Read(ref this.disposed) || width <= 0 || height <= 0 || pixels.Length < width * height * 4) return;
+        int movedRows;
+        lock (this.placements)
+        {
+            var id = -(++this.nextId);
+            this.images[id] = new TerminalImage(id, 0, width, height, pixels);
+            var cellCols = columns > 0 ? columns : Math.Max(1, (int)MathF.Ceiling(width / MathF.Max(1, this.cellWidth)));
+            var cellRows = rows > 0 ? rows : Math.Max(1, (int)MathF.Ceiling(height / MathF.Max(1, this.cellHeight)));
+            this.placements.Add(new TerminalImagePlacement(id, 0, 0, column, row, cellCols, cellRows, 0, 0, width, height, 0));
+            movedRows = cellRows;
+        }
+        if (moveCursor) this.CursorMoveBy?.Invoke(0, movedRows);
+        this.Changed?.Invoke();
+    }
+
+    public bool TryDecodePng(byte[] data, out int width, out int height, out byte[] pixels)
+    {
+        try
+        {
+            pixels = Png(data, out width, out height);
+            return true;
+        }
+        catch (Exception exception) when (exception is InvalidDataException or IOException or EndOfStreamException)
+        {
+            width = height = 0;
+            pixels = [];
+            return false;
+        }
+    }
+
     public void Command(string command, int column, int row)
     {
         if (Volatile.Read(ref this.disposed)) return;

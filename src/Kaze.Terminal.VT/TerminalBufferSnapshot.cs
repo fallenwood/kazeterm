@@ -5,6 +5,7 @@ public sealed class TerminalBufferSnapshot
 {
     private CompactCell[] cells = [];
     private int[] hyperlinks = [];
+    private CompactExtendedStyle[] extendedStyles = [];
     private int[] revisions = [];
     private long[] rowIds = [];
     private int[] sources = [];
@@ -20,16 +21,28 @@ public sealed class TerminalBufferSnapshot
     public int CursorX { get; private set; }
     public int CursorY { get; private set; }
     public bool CursorVisible { get; private set; }
+    public TerminalCursorStyle CursorStyle { get; private set; }
+    public TerminalColor? CursorColor { get; private set; }
 
     public TerminalCell GetCell(int column, int row)
     {
         if ((uint)column >= (uint)this.Columns || (uint)row >= (uint)this.Rows || this.owner is null) return default;
         var index = row * this.Columns + column;
-        return this.owner.Materialize(this.cells[index], this.hyperlinks[index]);
+        return this.owner.Materialize(this.cells[index], this.hyperlinks[index], this.extendedStyles[index]);
     }
 
     internal CompactCell GetCompactCell(int column, int row)
         => (uint)column < (uint)this.Columns && (uint)row < (uint)this.Rows ? this.cells[row * this.Columns + column] : default;
+
+    internal TerminalStyle GetStyle(int column, int row)
+    {
+        if ((uint)column >= (uint)this.Columns || (uint)row >= (uint)this.Rows) return default;
+        var index = row * this.Columns + column;
+        var cell = this.cells[index];
+        if (!cell.HasExtendedStyle) return cell.Style;
+        var ext = this.extendedStyles[index];
+        return cell.GetStyle(ext.UnderlineColor, ext.UnderlineStyle, ext.ExtendedAttributes);
+    }
 
     internal string ResolveText(CompactCell cell) => this.owner is not null ? this.owner.ResolveText(cell) : string.Empty;
 
@@ -54,6 +67,7 @@ public sealed class TerminalBufferSnapshot
 
     internal Span<CompactCell> RowCells(int row) => this.cells.AsSpan(row * this.Columns, this.Columns);
     internal Span<int> RowHyperlinks(int row) => this.hyperlinks.AsSpan(row * this.Columns, this.Columns);
+    internal Span<CompactExtendedStyle> RowExtendedStyles(int row) => this.extendedStyles.AsSpan(row * this.Columns, this.Columns);
 
     internal bool SameRow(int row, int revision, long rowId, int source)
         => this.revisions[row] == revision && this.rowIds[row] == rowId && this.sources[row] == source;
@@ -74,6 +88,7 @@ public sealed class TerminalBufferSnapshot
             this.columns = columns;
             this.cells = new CompactCell[columns * rows];
             this.hyperlinks = new int[columns * rows];
+            this.extendedStyles = new CompactExtendedStyle[columns * rows];
             this.revisions = new int[rows];
             this.rowIds = new long[rows];
             this.sources = new int[rows];
@@ -93,7 +108,7 @@ public sealed class TerminalBufferSnapshot
         return true;
     }
 
-    internal void SetState(long sequence, int offset, int count, int x, int y, bool cursor)
+    internal void SetState(long sequence, int offset, int count, int x, int y, bool cursor, TerminalCursorStyle cursorStyle = TerminalCursorStyle.Default, TerminalColor? cursorColor = null)
     {
         this.Sequence = sequence;
         this.ScrollOffset = offset;
@@ -101,5 +116,7 @@ public sealed class TerminalBufferSnapshot
         this.CursorX = x;
         this.CursorY = y;
         this.CursorVisible = cursor;
+        this.CursorStyle = cursorStyle;
+        this.CursorColor = cursorColor;
     }
 }

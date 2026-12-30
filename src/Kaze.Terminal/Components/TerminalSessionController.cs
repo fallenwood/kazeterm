@@ -131,6 +131,21 @@ internal sealed class TerminalSessionController(Application app) : TerminalAppli
     {
         buffer.SetScrollbackMode(this.app.config.ScrollbackMode);
         buffer.SetScrollbackLimit(this.app.config.Scrollback);
+        buffer.Protocols.PaletteProvider = () =>
+        {
+            var palette = this.State.Palette;
+            var ansi = this.State.AnsiColors();
+            var converted = new TerminalColor[ansi.Length];
+            for (var i = 0; i < ansi.Length; i++) converted[i] = new(ansi[i].Red, ansi[i].Green, ansi[i].Blue);
+            var bg = palette.Background;
+            var dark = (0.299f * bg.Red + 0.587f * bg.Green + 0.114f * bg.Blue) < 128f;
+            return new(
+                new(palette.Foreground.Red, palette.Foreground.Green, palette.Foreground.Blue),
+                new(bg.Red, bg.Green, bg.Blue),
+                new(palette.Accent.Red, palette.Accent.Green, palette.Accent.Blue),
+                converted,
+                dark);
+        };
     }
 
     internal TerminalProfile? Profile(string? name = null) => this.app.config.Profile(name) ??

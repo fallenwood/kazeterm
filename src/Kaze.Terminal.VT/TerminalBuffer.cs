@@ -26,10 +26,36 @@ public readonly record struct TerminalColor(byte R, byte G, byte B)
 public enum TerminalAttributes
 {
     None = 0, Bold = 1, Dim = 2, Italic = 4, Underline = 8, Inverse = 16,
-    Hidden = 32, Strike = 64, Faint = Dim
+    Hidden = 32, Strike = 64, Blink = 128, Overline = 256, Faint = Dim
 }
 
-public readonly record struct TerminalStyle(TerminalColor? Foreground = null, TerminalColor? Background = null, TerminalAttributes Attributes = TerminalAttributes.None);
+public enum TerminalUnderlineStyle : byte
+{
+    None = 0,
+    Single = 1,
+    Double = 2,
+    Curly = 3,
+    Dotted = 4,
+    Dashed = 5
+}
+
+public enum TerminalCursorStyle : byte
+{
+    Default = 0,
+    BlinkingBlock = 1,
+    SteadyBlock = 2,
+    BlinkingUnderline = 3,
+    SteadyUnderline = 4,
+    BlinkingBar = 5,
+    SteadyBar = 6
+}
+
+public readonly record struct TerminalStyle(
+    TerminalColor? Foreground = null,
+    TerminalColor? Background = null,
+    TerminalAttributes Attributes = TerminalAttributes.None,
+    TerminalUnderlineStyle UnderlineStyle = TerminalUnderlineStyle.None,
+    TerminalColor? UnderlineColor = null);
 
 public readonly record struct TerminalCell(string Text, TerminalStyle Style, int Width = 1, string? Hyperlink = null);
 
@@ -59,24 +85,37 @@ public sealed class TerminalBuffer
     private readonly StringBuilder sequence = new(256);
     private readonly StringBuilder osc = new(256);
     private bool escape;
+    private char charsetDesignate;
+    private bool g0DecGraphics;
+    private bool g1DecGraphics;
+    private bool useG1;
     private bool csi;
     private bool inOsc;
     private bool oscEscape;
     private bool inApc;
     private bool apcEscape;
     private readonly StringBuilder apc = new(256);
+    private bool inDcs;
+    private bool dcsEscape;
+    private readonly StringBuilder dcs = new(256);
     private bool wrapPending;
     private bool autoWrap = true;
     private bool origin;
     private bool insert;
     private bool alternateActive;
     private bool cursorVisible = true;
+    private bool cursorBlinking = true;
+    private TerminalCursorStyle cursorStyle = TerminalCursorStyle.Default;
     private int top;
     private int bottom;
+    private bool leftRightMarginMode;
+    private int leftMargin;
+    private int rightMargin;
     private int savedX;
     private int savedY;
     private int savedScrollback;
     private int tabSize = 8;
+    private bool[] tabStops = [];
     private int x;
     private int y;
     private int scrollOffset;
@@ -84,7 +123,16 @@ public sealed class TerminalBuffer
     private int mouseTracking;
     private int sgrMouse;
     private int urxvtMouse;
+    private int focusReporting;
+    private int synchronizedOutput;
+    private int graphemeClusterMode;
+    private int themeReporting;
+    private int modifyOtherKeys;
+    private readonly List<TerminalKittyKeyboardFlags> mainKittyKeyboardStack = [];
+    private readonly List<TerminalKittyKeyboardFlags> altKittyKeyboardStack = [];
     private bool joinNext;
+    private float cellWidth = 10;
+    private float cellHeight = 20;
 
     public TerminalBuffer(int columns, int rows, int scrollbackLimit) : this(columns, rows, scrollbackLimit, TerminalScrollbackMode.RingBuffer) { }
 
@@ -98,6 +146,8 @@ public sealed class TerminalBuffer
         this.lineVersions = new int[this.Rows];
         this.lineWraps = new TerminalLineWrap[this.Rows];
         this.bottom = this.Rows - 1;
+        this.rightMargin = this.Columns - 1;
+        this.tabStops = CreateDefaultTabStops(this.Columns, this.tabSize);
         this.Protocols.Response += value => this.Response?.Invoke(value);
         this.Graphics.Response += value => this.Response?.Invoke(value);
         this.Graphics.Changed += () => this.Changed?.Invoke();
@@ -124,9 +174,27 @@ public sealed class TerminalBuffer
     // The sequence advances on full-screen scrolling even when old history is evicted or disabled.
     internal (long Sequence, int Offset, int Count) ScrollbackPosition { get { lock (this.gate) return (this.scrollbackSequence, this.scrollOffset, this.scrollback.Count); } }
     public bool CursorVisible { get { lock (this.gate) return this.cursorVisible; } }
+    public bool CursorBlinking { get { lock (this.gate) return this.cursorBlinking; } }
+    public TerminalCursorStyle CursorStyle { get { lock (this.gate) return this.cursorStyle; } }
     public bool ApplicationCursor { get; private set; }
     public bool ApplicationKeypad { get; private set; }
     public bool BracketedPaste { get; private set; }
+    public bool FocusReporting => Volatile.Read(ref this.focusReporting) != 0;
+    public bool SynchronizedOutput => Volatile.Read(ref this.synchronizedOutput) != 0;
+    public bool GraphemeClusterMode => Volatile.Read(ref this.graphemeClusterMode) != 0;
+    public bool ThemeReporting => Volatile.Read(ref this.themeReporting) != 0;
+    public int ModifyOtherKeys => Volatile.Read(ref this.modifyOtherKeys);
+    public TerminalKittyKeyboardFlags KittyKeyboardFlags
+    {
+        get
+        {
+            lock (this.gate)
+            {
+                var stack = this.alternateActive ? this.altKittyKeyboardStack : this.mainKittyKeyboardStack;
+                return stack.Count > 0 ? stack[^1] : TerminalKittyKeyboardFlags.None;
+            }
+        }
+    }
     public string Title { get; private set; } = string.Empty;
     public bool ApplicationMouse => this.MouseTracking != 0;
     public int MouseMode => this.SgrMouse ? 1006 : this.MouseTracking;
@@ -144,6 +212,23 @@ public sealed class TerminalBuffer
     public TerminalGraphics Graphics { get; } = new();
     public event Action<string>? Response;
     public event Action? Changed;
+
+    public void SetCellMetrics(float width, float height)
+    {
+        if (float.IsFinite(width) && width > 0) this.cellWidth = width;
+        if (float.IsFinite(height) && height > 0) this.cellHeight = height;
+        this.Graphics.SetCellSize(this.cellWidth, this.cellHeight);
+    }
+
+    public void ReportFocus(bool focused)
+    {
+        if (this.FocusReporting) this.Response?.Invoke(focused ? "\u001b[I" : "\u001b[O");
+    }
+
+    public void ReportTheme(bool dark)
+    {
+        if (this.ThemeReporting) this.Response?.Invoke(dark ? "\u001b[?997;1n" : "\u001b[?997;2n");
+    }
 
     public TerminalCell GetCell(int column, int row)
     {
@@ -206,12 +291,12 @@ public sealed class TerminalBuffer
         if (column < 0 || column >= this.Columns || row < -this.scrollback.Count || row >= this.Rows) return default;
         if (row < 0)
         {
-            var packed = this.scrollback.GetCompactCell(this.scrollback.Count + row, column, out var linkId);
-            return this.Materialize(packed, linkId);
+            var packed = this.scrollback.GetCompactCell(this.scrollback.Count + row, column, out var linkId, out var ext);
+            return this.Materialize(packed, linkId, ext);
         }
         if (this.lines[row] is not { } line) return new(string.Empty, default, 1);
         var cell = NormalizeCell(line.Cells, column);
-        return this.Materialize(cell, cell.HasLink ? line.GetHyperlink(column) : 0);
+        return this.Materialize(cell, cell.HasLink ? line.GetHyperlink(column) : 0, cell.HasExtendedStyle ? line.GetExtendedStyle(column) : default);
     }
 
     public void Capture(TerminalBufferSnapshot snapshot, int rows)
@@ -230,12 +315,14 @@ public sealed class TerminalBuffer
                     if (snapshot.SameRow(row, revision, rowId, absolute)) continue;
                     var target = snapshot.RowCells(row);
                     var targetLinks = snapshot.RowHyperlinks(row);
+                    var targetExtended = snapshot.RowExtendedStyles(row);
                     if (absolute < 0)
                     {
                         for (var column = 0; column < this.Columns; column++)
                         {
-                            target[column] = this.scrollback.GetCompactCell(scrollIndex, column, out var linkId);
+                            target[column] = this.scrollback.GetCompactCell(scrollIndex, column, out var linkId, out var ext);
                             targetLinks[column] = linkId;
+                            targetExtended[column] = ext;
                         }
                     }
                     else if (this.lines[absolute] is { } line)
@@ -244,16 +331,19 @@ public sealed class TerminalBuffer
                         for (var column = 0; column < this.Columns; column++) target[column] = NormalizeCell(cells, column);
                         if (line.Hyperlinks is { } links) links.AsSpan(0, this.Columns).CopyTo(targetLinks);
                         else targetLinks.Clear();
+                        if (line.ExtendedStyles is { } extStyles) extStyles.AsSpan(0, this.Columns).CopyTo(targetExtended);
+                        else targetExtended.Clear();
                     }
                     else
                     {
                         target.Fill(CompactCell.Blank);
                         targetLinks.Clear();
+                        targetExtended.Clear();
                     }
                     snapshot.SetRow(row, revision, rowId, absolute);
                 }
             }
-            snapshot.SetState(this.scrollbackSequence, this.scrollOffset, this.scrollback.Count, this.x, this.y, this.cursorVisible);
+            snapshot.SetState(this.scrollbackSequence, this.scrollOffset, this.scrollback.Count, this.x, this.y, this.cursorVisible, this.cursorStyle, this.Protocols.CursorColorOverride);
         }
     }
 
@@ -291,10 +381,13 @@ public sealed class TerminalBuffer
         return char.ConvertFromUtf32((int)cell.Code);
     }
 
-    internal TerminalCell Materialize(CompactCell cell, int hyperlinkId)
+    internal TerminalCell Materialize(CompactCell cell, int hyperlinkId, CompactExtendedStyle extendedStyle = default)
     {
         var link = hyperlinkId == 0 ? null : this.hyperlinks.Get(hyperlinkId);
-        return new(this.ResolveText(cell), cell.Style, cell.Width, link);
+        var style = cell.HasExtendedStyle
+            ? cell.GetStyle(extendedStyle.UnderlineColor, extendedStyle.UnderlineStyle, extendedStyle.ExtendedAttributes)
+            : cell.Style;
+        return new(this.ResolveText(cell), style, cell.Width, link);
     }
 
     private int CurrentHyperlinkId()
@@ -411,25 +504,180 @@ public sealed class TerminalBuffer
             var oldColumns = this.Columns;
             var oldRows = this.Rows;
             var oldBottom = this.bottom;
-            this.lines = ResizeLines(this.lines, oldRows, rows, oldColumns, columns);
-            this.lineVersions = new int[rows];
-            this.MarkAll();
-            this.savedLines = ResizeLines(this.savedLines, this.savedLines.Length, rows, oldColumns, columns);
-            this.lineWraps = ResizeWraps(this.lineWraps, rows, oldColumns != columns);
-            this.savedLineWraps = ResizeWraps(this.savedLineWraps, rows, oldColumns != columns);
-            if (oldColumns != columns)
+
+            if (!this.alternateActive && oldColumns != columns && this.HasWrappedActiveLines())
             {
+                this.ReflowActiveScreen(oldColumns, columns, rows);
+                this.savedLines = ResizeLines(this.savedLines, this.savedLines.Length, rows, oldColumns, columns);
+                this.savedLineWraps = ResizeWraps(this.savedLineWraps, rows, true);
                 this.scrollback.Resize(columns);
             }
+            else
+            {
+                this.lines = ResizeLines(this.lines, oldRows, rows, oldColumns, columns);
+                this.lineWraps = ResizeWraps(this.lineWraps, rows, oldColumns != columns);
+                this.savedLines = ResizeLines(this.savedLines, this.savedLines.Length, rows, oldColumns, columns);
+                this.savedLineWraps = ResizeWraps(this.savedLineWraps, rows, oldColumns != columns);
+                if (oldColumns != columns) this.scrollback.Resize(columns);
+            }
+
+            this.lineVersions = new int[rows];
+            this.MarkAll();
 
             this.Columns = columns;
             this.Rows = rows;
+            this.tabStops = CreateDefaultTabStops(columns, this.tabSize);
+            this.leftMargin = Math.Min(this.leftMargin, columns - 1);
+            this.rightMargin = this.leftRightMarginMode ? Math.Clamp(this.rightMargin, this.leftMargin, columns - 1) : columns - 1;
             this.x = Math.Min(this.x, columns - 1);
             this.y = Math.Min(this.y, rows - 1);
             this.top = Math.Min(this.top, rows - 1);
             this.bottom = oldBottom == oldRows - 1 ? rows - 1 : Math.Min(oldBottom, rows - 1);
             this.scrollOffset = Math.Min(this.scrollOffset, this.scrollback.Count);
             this.wrapPending = false;
+        }
+    }
+
+    private bool HasWrappedActiveLines()
+    {
+        for (var row = 0; row < this.lineWraps.Length; row++)
+            if ((this.lineWraps[row] & TerminalLineWrap.Wrapped) != 0) return true;
+        return false;
+    }
+
+    private void ReflowActiveScreen(int oldColumns, int newColumns, int newRows)
+    {
+        // Determine last non-empty row (at least cursor row)
+        var lastRow = this.y;
+        for (var row = this.lines.Length - 1; row > lastRow; row--)
+        {
+            if (this.lines[row] is { } line && ContentEnd(line.Cells, oldColumns) > 0) { lastRow = row; break; }
+        }
+
+        var reflowedLines = new List<CompactLine?>(lastRow + 1);
+        var reflowedWraps = new List<TerminalLineWrap>(lastRow + 1);
+        var newCursorX = this.x;
+        var newCursorY = this.y;
+        var cursorMapped = false;
+
+        var rowIndex = 0;
+        while (rowIndex <= lastRow)
+        {
+            var groupStart = rowIndex;
+            while (rowIndex < lastRow && (this.lineWraps[rowIndex] & TerminalLineWrap.Wrapped) != 0)
+                rowIndex++;
+            var groupEnd = rowIndex;
+            rowIndex++;
+
+            var cursorInGroup = this.y >= groupStart && this.y <= groupEnd;
+            var cursorLogicalOffset = -1;
+
+            // Flatten logical line cells
+            var flatCells = new List<(CompactCell Cell, int Link, CompactExtendedStyle Ext)>();
+            for (var r = groupStart; r <= groupEnd; r++)
+            {
+                var line = this.lines[r];
+                var wrap = this.lineWraps[r];
+                var isWrapped = r < groupEnd;
+                int limit;
+                if (line is null) limit = 0;
+                else if (isWrapped)
+                {
+                    limit = (wrap & TerminalLineWrap.Padding) != 0 ? oldColumns - 1 : oldColumns;
+                }
+                else
+                {
+                    limit = ContentEnd(line.Cells, oldColumns);
+                    if (cursorInGroup && r == this.y && this.x > limit) limit = Math.Min(oldColumns, this.x);
+                }
+
+                for (var c = 0; c < limit; c++)
+                {
+                    if (cursorInGroup && r == this.y && c == this.x) cursorLogicalOffset = flatCells.Count;
+                    var cell = line is not null ? NormalizeCell(line.Cells, c) : CompactCell.Blank;
+                    if (cell.Width == 0) continue; // trailing half of wide char
+                    var link = line is not null && cell.HasLink ? line.GetHyperlink(c) : 0;
+                    var ext = line is not null && cell.HasExtendedStyle ? line.GetExtendedStyle(c) : default;
+                    flatCells.Add((cell, link, ext));
+                }
+                if (cursorInGroup && r == this.y && cursorLogicalOffset < 0) cursorLogicalOffset = flatCells.Count;
+            }
+
+            if (flatCells.Count == 0)
+            {
+                if (cursorInGroup) { newCursorX = 0; newCursorY = reflowedLines.Count; cursorMapped = true; }
+                reflowedLines.Add(null);
+                reflowedWraps.Add(TerminalLineWrap.None);
+                continue;
+            }
+
+            var currentLine = new CompactLine(newColumns, this.nextRowId++);
+            var col = 0;
+            for (var i = 0; i < flatCells.Count; i++)
+            {
+                var (cell, link, ext) = flatCells[i];
+                var width = Math.Max(1, cell.Width);
+                if (width == 2 && col == newColumns - 1)
+                {
+                    reflowedLines.Add(currentLine);
+                    reflowedWraps.Add(TerminalLineWrap.Wrapped | TerminalLineWrap.Padding);
+                    currentLine = new CompactLine(newColumns, this.nextRowId++);
+                    col = 0;
+                }
+                if (cursorInGroup && i == cursorLogicalOffset)
+                {
+                    newCursorX = col;
+                    newCursorY = reflowedLines.Count;
+                    cursorMapped = true;
+                }
+                currentLine.Cells[col] = cell;
+                if (link != 0) currentLine.SetHyperlink(col, link);
+                if (!ext.IsDefault) currentLine.SetExtendedStyle(col, ext);
+                if (width == 2 && col + 1 < newColumns)
+                {
+                    var trailingStyle = cell.Style;
+                    currentLine.Cells[col + 1] = CompactCell.Empty(in trailingStyle, 0);
+                }
+                col += width;
+                if (col >= newColumns && i + 1 < flatCells.Count)
+                {
+                    reflowedLines.Add(currentLine);
+                    reflowedWraps.Add(TerminalLineWrap.Wrapped);
+                    currentLine = new CompactLine(newColumns, this.nextRowId++);
+                    col = 0;
+                }
+            }
+            if (cursorInGroup && !cursorMapped)
+            {
+                newCursorX = Math.Min(col, newColumns - 1);
+                newCursorY = reflowedLines.Count;
+                cursorMapped = true;
+            }
+            reflowedLines.Add(currentLine);
+            reflowedWraps.Add(TerminalLineWrap.None);
+        }
+
+        // Push excess top lines into scrollback if reflowed lines exceed newRows
+        var overflow = Math.Max(0, reflowedLines.Count - newRows);
+        for (var i = 0; i < overflow; i++)
+        {
+            this.scrollbackSequence++;
+            this.Recycle(this.scrollback.Add(reflowedLines[i], reflowedWraps[i]));
+        }
+        var nextLines = new CompactLine?[newRows];
+        var nextWraps = new TerminalLineWrap[newRows];
+        var remaining = Math.Min(newRows, reflowedLines.Count - overflow);
+        for (var i = 0; i < remaining; i++)
+        {
+            nextLines[i] = reflowedLines[overflow + i];
+            nextWraps[i] = reflowedWraps[overflow + i];
+        }
+        this.lines = nextLines;
+        this.lineWraps = nextWraps;
+        if (cursorMapped)
+        {
+            this.x = Math.Clamp(newCursorX, 0, newColumns - 1);
+            this.y = Math.Clamp(newCursorY - overflow, 0, newRows - 1);
         }
     }
 
@@ -441,8 +689,10 @@ public sealed class TerminalBuffer
     {
         if (bytes.IsEmpty) return;
         var changed = false;
+        var notify = false;
         lock (this.gate)
         {
+            var wasSynced = this.synchronizedOutput != 0;
             this.Touch();
             if (scalar && !this.pendingUtf8 && System.Text.Ascii.IsValid(bytes))
             {
@@ -470,8 +720,10 @@ public sealed class TerminalBuffer
                 }
                 else this.pendingUtf8 = false;
             }
+            // DEC 2026: suppress redraw notifications while synchronized output is active; notify when leaving sync mode or normal writes.
+            notify = changed && (this.synchronizedOutput == 0 || wasSynced && this.synchronizedOutput == 0);
         }
-        if (changed) this.Changed?.Invoke();
+        if (notify) this.Changed?.Invoke();
     }
 
     public void Write(string text)
@@ -514,7 +766,9 @@ public sealed class TerminalBuffer
         }
     }
 
-    private TerminalVtMode? Mode => this.inApc || this.inOsc ? TerminalVtMode.String : this.csi ? TerminalVtMode.Csi : this.escape ? null : TerminalVtMode.Ground;
+    private bool ActiveDecGraphics => this.useG1 ? this.g1DecGraphics : this.g0DecGraphics;
+
+    private TerminalVtMode? Mode => this.inApc || this.inOsc || this.inDcs ? TerminalVtMode.String : this.csi ? TerminalVtMode.Csi : this.escape || this.charsetDesignate != '\0' ? null : TerminalVtMode.Ground;
 
     private int ProcessBytes(ReadOnlySpan<byte> data)
     {
@@ -523,7 +777,7 @@ public sealed class TerminalBuffer
         {
             if (data[0] >= 0x80) return length - data.Length;
             var mode = this.Mode;
-            if (mode is null || mode == TerminalVtMode.String && (this.oscEscape || this.apcEscape) || mode == TerminalVtMode.Ground && (this.insert || this.joinNext))
+            if (mode is null || mode == TerminalVtMode.String && (this.oscEscape || this.apcEscape || this.dcsEscape) || mode == TerminalVtMode.Ground && (this.insert || this.joinNext || this.ActiveDecGraphics || this.leftRightMarginMode))
             {
                 this.Process((char)data[0]);
                 data = data[1..];
@@ -547,19 +801,33 @@ public sealed class TerminalBuffer
             var run = data[..end];
             if (mode == TerminalVtMode.Ground) this.WriteAscii(run);
             else if (mode == TerminalVtMode.Csi) AppendAscii(this.sequence, run, 256);
-            else if (this.inOsc) AppendAscii(this.osc, run, 4096);
+            else if (this.inOsc) AppendAscii(this.osc, run, this.OscLimit(run));
+            else if (this.inDcs) AppendAscii(this.dcs, run, 4_194_304);
             else AppendAscii(this.apc, run, 16_384);
             data = data[end..];
         }
         return length;
     }
 
+    private int OscLimit(ReadOnlySpan<byte> incoming)
+        => this.osc.Length >= 5
+            ? (this.osc[0] == '1' && this.osc[1] == '3' && this.osc[2] == '3' && this.osc[3] == '7' && this.osc[4] == ';' ? 4_194_304 : 4096)
+            : (this.osc.Length == 0 && incoming.Length >= 5 && incoming[0] == (byte)'1' && incoming[1] == (byte)'3' && incoming[2] == (byte)'3' && incoming[3] == (byte)'7' && incoming[4] == (byte)';' ? 4_194_304 : 4096);
+
+    private int OscLimit(ReadOnlySpan<char> incoming)
+        => this.osc.Length >= 5
+            ? (this.osc[0] == '1' && this.osc[1] == '3' && this.osc[2] == '3' && this.osc[3] == '7' && this.osc[4] == ';' ? 4_194_304 : 4096)
+            : (this.osc.Length == 0 && incoming.Length >= 5 && incoming[0] == '1' && incoming[1] == '3' && incoming[2] == '3' && incoming[3] == '7' && incoming[4] == ';' ? 4_194_304 : 4096);
+
+    private int OscLimit()
+        => this.osc.Length >= 5 && this.osc[0] == '1' && this.osc[1] == '3' && this.osc[2] == '3' && this.osc[3] == '7' && this.osc[4] == ';' ? 4_194_304 : 4096;
+
     private void ProcessChars(ReadOnlySpan<char> data)
     {
         while (!data.IsEmpty)
         {
             var mode = this.Mode;
-            if (mode is null || mode == TerminalVtMode.String && (this.oscEscape || this.apcEscape) || mode == TerminalVtMode.Ground && (this.insert || this.joinNext))
+            if (mode is null || mode == TerminalVtMode.String && (this.oscEscape || this.apcEscape || this.dcsEscape) || mode == TerminalVtMode.Ground && (this.insert || this.joinNext || this.ActiveDecGraphics || this.leftRightMarginMode))
             {
                 this.Process(data[0]);
                 data = data[1..];
@@ -590,7 +858,8 @@ public sealed class TerminalBuffer
             var run = data[..end];
             if (mode == TerminalVtMode.Ground) this.WriteAscii(run);
             else if (mode == TerminalVtMode.Csi) AppendChars(this.sequence, run, 256);
-            else if (this.inOsc) AppendChars(this.osc, run, 4096);
+            else if (this.inOsc) AppendChars(this.osc, run, this.OscLimit(run));
+            else if (this.inDcs) AppendChars(this.dcs, run, 4_194_304);
             else AppendChars(this.apc, run, 16_384);
             data = data[end..];
         }
@@ -622,11 +891,13 @@ public sealed class TerminalBuffer
             var line = this.Line(this.y);
             var linkId = this.CurrentHyperlinkId();
             var hasLink = linkId != 0;
+            var extStyle = CompactExtendedStyle.FromStyle(in this.style);
             var cells = line.Cells;
             if (count >= 16 && data[..count].IndexOfAnyExcept(data[0]) < 0)
             {
                 cells.AsSpan(this.x, count).Fill(CompactCell.FromAscii(data[0], in this.style, hasLink));
                 line.FillHyperlink(this.x, count, linkId);
+                line.FillExtendedStyle(this.x, count, extStyle);
                 this.AdvanceAscii(count);
                 data = data[count..];
                 continue;
@@ -641,6 +912,7 @@ public sealed class TerminalBuffer
                 Unsafe.Add(ref destination, index) = cell;
             }
             line.FillHyperlink(this.x, count, linkId);
+            line.FillExtendedStyle(this.x, count, extStyle);
             this.AdvanceAscii(count);
             data = data[count..];
         }
@@ -660,11 +932,13 @@ public sealed class TerminalBuffer
             var line = this.Line(this.y);
             var linkId = this.CurrentHyperlinkId();
             var hasLink = linkId != 0;
+            var extStyle = CompactExtendedStyle.FromStyle(in this.style);
             var cells = line.Cells;
             if (count >= 16 && data[..count].IndexOfAnyExcept(data[0]) < 0)
             {
                 cells.AsSpan(this.x, count).Fill(CompactCell.FromAscii((byte)data[0], in this.style, hasLink));
                 line.FillHyperlink(this.x, count, linkId);
+                line.FillExtendedStyle(this.x, count, extStyle);
                 this.AdvanceAscii(count);
                 data = data[count..];
                 continue;
@@ -679,6 +953,7 @@ public sealed class TerminalBuffer
                 Unsafe.Add(ref destination, index) = cell;
             }
             line.FillHyperlink(this.x, count, linkId);
+            line.FillExtendedStyle(this.x, count, extStyle);
             this.AdvanceAscii(count);
             data = data[count..];
         }
@@ -688,6 +963,7 @@ public sealed class TerminalBuffer
     {
         var linkId = this.CurrentHyperlinkId();
         var hasLink = linkId != 0;
+        var extStyle = CompactExtendedStyle.FromStyle(in this.style);
         var template = CompactCell.Empty(in this.style, 2);
         if (hasLink) template.Flags |= CompactCell.HasHyperlink;
         var trailing = CompactCell.Empty(in this.style, 0);
@@ -733,10 +1009,12 @@ public sealed class TerminalBuffer
             if (!wide) cell.Flags = (byte)((cell.Flags & ~CompactCell.WidthMask) | 1);
             cells[this.x] = cell;
             if (hasLink || line.Hyperlinks is not null) line.SetHyperlink(this.x, linkId);
+            if (!extStyle.IsDefault || line.ExtendedStyles is not null) line.SetExtendedStyle(this.x, extStyle);
             if (wide)
             {
                 cells[this.x + 1] = trailing;
                 if (line.Hyperlinks is not null) line.SetHyperlink(this.x + 1, 0);
+                if (line.ExtendedStyles is not null) line.SetExtendedStyle(this.x + 1, default);
             }
             if (this.x + width >= this.Columns)
             {
@@ -761,6 +1039,20 @@ public sealed class TerminalBuffer
 
     private void Process(char value)
     {
+        if (this.inDcs)
+        {
+            if (value == '\a' || value == '\\' && this.dcsEscape)
+            {
+                this.ExecuteDcs();
+                this.inDcs = this.dcsEscape = false;
+                this.dcs.Clear();
+                return;
+            }
+            if (this.dcsEscape) this.dcs.Append('\u001b');
+            this.dcsEscape = value == '\u001b';
+            if (!this.dcsEscape && this.dcs.Length < 4_194_304) this.dcs.Append(value);
+            return;
+        }
         if (this.inApc)
         {
             if (value == '\a' || value == '\\' && this.apcEscape)
@@ -778,7 +1070,7 @@ public sealed class TerminalBuffer
         {
             if (value == '\a' || value == '\\' && this.oscEscape)
             {
-                this.ExecuteOsc();
+                this.ExecuteOsc(value == '\a' ? "\a" : "\u001b\\");
                 this.inOsc = false;
                 this.oscEscape = false;
                 return;
@@ -786,7 +1078,7 @@ public sealed class TerminalBuffer
 
             if (this.oscEscape) this.osc.Append('\u001b');
             this.oscEscape = value == '\u001b';
-            if (!this.oscEscape && this.osc.Length < 4096) this.osc.Append(value);
+            if (!this.oscEscape && this.osc.Length < this.OscLimit()) this.osc.Append(value);
             return;
         }
 
@@ -811,6 +1103,16 @@ public sealed class TerminalBuffer
             return;
         }
 
+        if (this.charsetDesignate != '\0')
+        {
+            var slot = this.charsetDesignate;
+            this.charsetDesignate = '\0';
+            var dec = value == '0';
+            if (slot == '(') this.g0DecGraphics = dec;
+            else if (slot == ')') this.g1DecGraphics = dec;
+            return;
+        }
+
         if (this.escape)
         {
             this.escape = false;
@@ -819,16 +1121,17 @@ public sealed class TerminalBuffer
                 case '[': this.csi = true; this.sequence.Clear(); return;
                 case ']': this.inOsc = true; this.osc.Clear(); return;
                 case '_': this.inApc = true; this.apc.Clear(); return;
+                case 'P': this.inDcs = true; this.dcs.Clear(); return;
                 case '7': this.SaveCursor(); return;
                 case '8': this.RestoreCursor(); return;
                 case 'D': this.LineFeed(); return;
-                case 'E': this.x = 0; this.LineFeed(); return;
+                case 'E': this.x = this.LeftEdge; this.LineFeed(); return;
+                case 'H': this.SetTabStop(this.x); return;
                 case 'M': this.ReverseIndex(); return;
                 case 'c': this.Reset(); return;
                 case '=': this.ApplicationKeypad = true; return;
                 case '>': this.ApplicationKeypad = false; return;
-                case '(' or ')' or '*' or '+': this.escape = true; return;
-                case '0' or 'A' or 'B': return;
+                case '(' or ')' or '*' or '+': this.charsetDesignate = value; return;
             }
 
             return;
@@ -838,10 +1141,12 @@ public sealed class TerminalBuffer
         {
             case '\u001b': this.escape = true; return;
             case '\a': this.Protocols.Ring(); return;
-            case '\b': this.x = Math.Max(0, this.x - 1); this.wrapPending = false; return;
-            case '\t': this.x = Math.Min(this.Columns - 1, (this.x / this.tabSize + 1) * this.tabSize); return;
-            case '\r': this.x = 0; this.wrapPending = false; return;
+            case '\b': this.x = Math.Max(this.LeftEdge, this.x - 1); this.wrapPending = false; return;
+            case '\t': this.x = this.NextTabStop(this.x); return;
+            case '\r': this.x = this.LeftEdge; this.wrapPending = false; return;
             case '\n' or '\v' or '\f': this.LineFeed(); return;
+            case '\x0e': this.useG1 = true; return;
+            case '\x0f': this.useG1 = false; return;
             case '\0': return;
         }
 
@@ -959,18 +1264,23 @@ public sealed class TerminalBuffer
             }
         }
 
+        if (this.ActiveDecGraphics && value is >= '_' and <= '~')
+            value = TerminalVtHelpers.MapDecSpecialGraphics(value);
+
         var width = IsWide(value) ? 2 : 1;
+        var leftEdge = this.LeftEdge;
+        var rightEdge = this.RightEdge;
         if (this.wrapPending && this.autoWrap)
         {
-            this.x = 0;
+            this.x = leftEdge;
             this.LineFeed(TerminalLineWrap.Wrapped);
         }
 
-        if (width == 2 && this.x == this.Columns - 1)
+        if (width == 2 && this.x == rightEdge)
         {
             if (this.autoWrap)
             {
-                this.x = 0;
+                this.x = leftEdge;
                 this.LineFeed(TerminalLineWrap.Wrapped | TerminalLineWrap.Padding);
             }
             else return;
@@ -979,42 +1289,114 @@ public sealed class TerminalBuffer
         this.wrapPending = false;
         var targetLine = this.Line(this.y);
         var targetCells = targetLine.Cells;
+        var extStyle = CompactExtendedStyle.FromStyle(in this.style);
         if (this.insert)
         {
-            Array.Copy(targetCells, this.x, targetCells, Math.Min(this.Columns - 1, this.x + width), this.Columns - this.x - width);
-            Array.Clear(targetCells, this.x, width);
-            if (targetLine.Hyperlinks is { } links)
+            var limit = rightEdge + 1;
+            if (this.x < limit)
             {
-                Array.Copy(links, this.x, links, Math.Min(this.Columns - 1, this.x + width), this.Columns - this.x - width);
-                Array.Clear(links, this.x, width);
+                var shift = Math.Min(width, limit - this.x);
+                var tail = limit - this.x - shift;
+                if (tail > 0)
+                {
+                    Array.Copy(targetCells, this.x, targetCells, this.x + shift, tail);
+                    if (targetLine.Hyperlinks is { } links) Array.Copy(links, this.x, links, this.x + shift, tail);
+                    if (targetLine.ExtendedStyles is { } exts) Array.Copy(exts, this.x, exts, this.x + shift, tail);
+                }
+                Array.Clear(targetCells, this.x, shift);
+                if (targetLine.Hyperlinks is { } clearLinks) Array.Clear(clearLinks, this.x, shift);
+                if (targetLine.ExtendedStyles is { } clearExts) Array.Clear(clearExts, this.x, shift);
             }
         }
 
         var currentLinkId = this.CurrentHyperlinkId();
         targetCells[this.x] = CompactCell.FromCodepoint(value, in this.style, width, currentLinkId != 0);
         targetLine.SetHyperlink(this.x, currentLinkId);
-        if (width == 2)
+        targetLine.SetExtendedStyle(this.x, extStyle);
+        if (width == 2 && this.x + 1 <= rightEdge)
         {
             targetCells[this.x + 1] = CompactCell.Empty(in this.style, 0);
             targetLine.SetHyperlink(this.x + 1, 0);
+            targetLine.SetExtendedStyle(this.x + 1, default);
         }
-        if (this.x + width >= this.Columns)
+        if (this.x + width > rightEdge)
         {
-            this.x = this.Columns - 1;
+            this.x = rightEdge;
             this.wrapPending = this.autoWrap;
         }
         else this.x += width;
     }
 
+    private int LeftEdge => this.leftRightMarginMode ? this.leftMargin : 0;
+    private int RightEdge => this.leftRightMarginMode ? this.rightMargin : this.Columns - 1;
+
+    private static bool[] CreateDefaultTabStops(int columns, int tabSize)
+    {
+        var stops = new bool[columns];
+        for (var col = tabSize; col < columns; col += tabSize) stops[col] = true;
+        return stops;
+    }
+
+    private void SetTabStop(int column)
+    {
+        if ((uint)column < (uint)this.tabStops.Length) this.tabStops[column] = true;
+    }
+
+    private int NextTabStop(int column)
+    {
+        var right = this.RightEdge;
+        for (var next = column + 1; next <= right && next < this.tabStops.Length; next++)
+            if (this.tabStops[next]) return next;
+        return right;
+    }
+
+    private int PreviousTabStop(int column)
+    {
+        var left = this.LeftEdge;
+        for (var prev = column - 1; prev >= left && prev >= 0; prev--)
+            if (this.tabStops[prev]) return prev;
+        return left;
+    }
+
+    private void ClearTabStops(int mode)
+    {
+        if (mode == 0)
+        {
+            if ((uint)this.x < (uint)this.tabStops.Length) this.tabStops[this.x] = false;
+        }
+        else if (mode == 3)
+        {
+            Array.Clear(this.tabStops);
+        }
+    }
+
     private void ExecuteCsi(char command)
     {
-        var privateMode = this.sequence.Length > 0 && this.sequence[0] is '?' or '>' or '<' or '=';
+        var seqLength = this.sequence.Length;
+        var prefix = seqLength > 0 && this.sequence[0] is '?' or '>' or '<' or '=' ? this.sequence[0] : '\0';
+        var paramEnd = seqLength;
+        var intermediate = '\0';
+        while (paramEnd > (prefix != '\0' ? 1 : 0) && this.sequence[paramEnd - 1] is >= ' ' and <= '/')
+        {
+            intermediate = this.sequence[paramEnd - 1];
+            paramEnd--;
+        }
+
+        // Fast path for SGR (CSI ... m) supporting both ';' and ':' subparameters with zero heap allocation.
+        if (prefix == '\0' && intermediate == '\0' && command == 'm')
+        {
+            Span<char> raw = stackalloc char[paramEnd];
+            this.sequence.CopyTo(0, raw, paramEnd);
+            this.SetStyle(raw);
+            return;
+        }
+
         Span<int> storage = stackalloc int[257];
         var count = 0;
-        var start = privateMode ? 1 : 0;
-        for (var index = start; index <= this.sequence.Length; index++)
+        var start = prefix != '\0' ? 1 : 0;
+        for (var index = start; index <= paramEnd; index++)
         {
-            if (index < this.sequence.Length && this.sequence[index] != ';') continue;
+            if (index < paramEnd && this.sequence[index] != ';') continue;
             var value = 0;
             for (var digit = start; digit < index; digit++)
             {
@@ -1027,61 +1409,164 @@ public sealed class TerminalBuffer
             start = index + 1;
         }
         var values = storage[..count];
-
+        var hasParams = paramEnd > (prefix != '\0' ? 1 : 0);
         var first = count > 0 ? values[0] : 0;
         var second = count > 1 ? values[1] : 0;
         int Value(int index = 0, int fallback = 1) => (index == 0 ? first : second) > 0 ? (index == 0 ? first : second) : fallback;
-        if (privateMode)
+
+        // Kitty Keyboard Protocol: CSI > flags u (push), CSI < count u (pop), CSI ? u (query), CSI = flags ; mode u (set)
+        if (command == 'u' && intermediate == '\0' && prefix is '>' or '<' or '?' or '=')
         {
-            foreach (var mode in values)
+            this.HandleKittyKeyboard(prefix, values, hasParams);
+            return;
+        }
+
+        // Secondary DA (DA2): CSI > c
+        if (prefix == '>' && intermediate == '\0' && command == 'c' && (!hasParams || first == 0))
+        {
+            this.Response?.Invoke("\u001b[>65;500;1c");
+            return;
+        }
+
+        // XTVERSION: CSI > q
+        if (prefix == '>' && intermediate == '\0' && command == 'q' && (!hasParams || first == 0))
+        {
+            this.Response?.Invoke($"\u001bP>|{TerminalVtHelpers.TerminalName} {TerminalVtHelpers.TerminalVersion}\u001b\\");
+            return;
+        }
+
+        // modifyOtherKeys: CSI > 4 ; m m  /  CSI > 4 m (reset)
+        if (prefix == '>' && intermediate == '\0' && command == 'm')
+        {
+            if (count >= 1 && values[0] == 4)
+            {
+                var level = count >= 2 ? Math.Clamp(values[1], 0, 2) : 0;
+                Volatile.Write(ref this.modifyOtherKeys, level);
+            }
+            else if (!hasParams)
+            {
+                Volatile.Write(ref this.modifyOtherKeys, 0);
+            }
+            return;
+        }
+
+        // Query modifyOtherKeys: CSI ? 4 m
+        if (prefix == '?' && intermediate == '\0' && command == 'm' && count >= 1 && values[0] == 4)
+        {
+            this.Response?.Invoke($"\u001b[>4;{Volatile.Read(ref this.modifyOtherKeys)}m");
+            return;
+        }
+
+        // DECRQM (Request Mode): CSI ? Ps $ p  or  CSI Ps $ p
+        if (intermediate == '$' && command == 'p' && count >= 1)
+        {
+            var mode = values[0];
+            var status = prefix == '?' ? this.QueryDecPrivateMode(mode) : this.QueryAnsiMode(mode);
+            this.Response?.Invoke(prefix == '?' ? $"\u001b[?{mode};{status}$y" : $"\u001b[{mode};{status}$y");
+            return;
+        }
+
+        // DECSCUSR (Set Cursor Style): CSI Ps SP q
+        if (prefix == '\0' && intermediate == ' ' && command == 'q')
+        {
+            var styleCode = hasParams ? first : 0;
+            if (styleCode is >= 0 and <= 6)
+            {
+                this.cursorStyle = (TerminalCursorStyle)styleCode;
+                this.cursorBlinking = styleCode is 0 or 1 or 3 or 5;
+            }
+            return;
+        }
+
+        // Color scheme query (DEC 2031 companion): CSI ? 996 n
+        if (prefix == '?' && intermediate == '\0' && command == 'n' && count >= 1 && values[0] == 996)
+        {
+            var dark = this.Protocols.PaletteProvider?.Invoke().DarkTheme ?? true;
+            this.Response?.Invoke(dark ? "\u001b[?997;1n" : "\u001b[?997;2n");
+            return;
+        }
+
+        if (prefix == '?')
+        {
+            if (command is 'h' or 'l')
             {
                 var enabled = command == 'h';
-                switch (mode)
+                foreach (var mode in values)
                 {
-                    case 1: this.ApplicationCursor = enabled; break;
-                    case 6: this.origin = enabled; this.x = 0; this.y = enabled ? this.top : 0; break;
-                    case 7: this.autoWrap = enabled; break;
-                    case 12: this.cursorVisible = enabled; break;
-                    case 25: this.cursorVisible = enabled; break;
-                    case 47 or 1047 or 1049:
-                        if (enabled) this.EnableAlternate(mode == 1049);
-                        else this.DisableAlternate(mode == 1049);
-                        break;
-                    case 1048: if (enabled) this.SaveCursor(); else this.RestoreCursor(); break;
-                    case 2004: this.BracketedPaste = enabled; break;
-                    case 9 or 1000 or 1002 or 1003:
-                        var tracking = mode == 9 ? 1 : mode == 1000 ? 2 : mode == 1002 ? 4 : 8;
-                        Volatile.Write(ref this.mouseTracking, enabled ? this.mouseTracking | tracking : this.mouseTracking & ~tracking);
-                        break;
-                    case 1006:
-                        Volatile.Write(ref this.sgrMouse, enabled ? 1 : 0);
-                        break;
-                    case 1015:
-                        Volatile.Write(ref this.urxvtMouse, enabled ? 1 : 0);
-                        break;
+                    switch (mode)
+                    {
+                        case 1: this.ApplicationCursor = enabled; break;
+                        case 6: this.origin = enabled; this.x = this.LeftEdge; this.y = enabled ? this.top : 0; break;
+                        case 7: this.autoWrap = enabled; break;
+                        case 12: this.cursorBlinking = enabled; break;
+                        case 25: this.cursorVisible = enabled; break;
+                        case 47 or 1047 or 1049:
+                            if (enabled) this.EnableAlternate(mode == 1049);
+                            else this.DisableAlternate(mode == 1049);
+                            break;
+                        case 69:
+                            this.leftRightMarginMode = enabled;
+                            if (!enabled) { this.leftMargin = 0; this.rightMargin = this.Columns - 1; }
+                            break;
+                        case 1004:
+                            Volatile.Write(ref this.focusReporting, enabled ? 1 : 0);
+                            break;
+                        case 1048: if (enabled) this.SaveCursor(); else this.RestoreCursor(); break;
+                        case 2004: this.BracketedPaste = enabled; break;
+                        case 2026:
+                            Volatile.Write(ref this.synchronizedOutput, enabled ? 1 : 0);
+                            break;
+                        case 2027:
+                            Volatile.Write(ref this.graphemeClusterMode, enabled ? 1 : 0);
+                            break;
+                        case 2031:
+                            Volatile.Write(ref this.themeReporting, enabled ? 1 : 0);
+                            break;
+                        case 9 or 1000 or 1002 or 1003:
+                            var tracking = mode == 9 ? 1 : mode == 1000 ? 2 : mode == 1002 ? 4 : 8;
+                            Volatile.Write(ref this.mouseTracking, enabled ? this.mouseTracking | tracking : this.mouseTracking & ~tracking);
+                            break;
+                        case 1006:
+                            Volatile.Write(ref this.sgrMouse, enabled ? 1 : 0);
+                            break;
+                        case 1015:
+                            Volatile.Write(ref this.urxvtMouse, enabled ? 1 : 0);
+                            break;
+                    }
                 }
             }
 
             return;
         }
 
+        if (prefix != '\0' || intermediate != '\0') return;
+
         // Styling and queries must not cancel delayed wrapping at the right margin.
         if (command is 'A' or 'B' or 'C' or 'D' or 'E' or 'F' or 'G' or '`' or 'd' or 'H' or 'f'
-            or 'J' or 'K' or 'L' or 'M' or 'P' or '@' or 'X' or 'S' or 'T' or 'r' or 's' or 'u')
+            or 'I' or 'Z' or 'J' or 'K' or 'L' or 'M' or 'P' or '@' or 'X' or 'S' or 'T' or 'r' or 's' or 'u')
             this.wrapPending = false;
         switch (command)
         {
             case 'A': this.y = Math.Max(this.origin ? this.top : 0, this.y - Value()); break;
             case 'B': this.y = Math.Min(this.origin ? this.bottom : this.Rows - 1, this.y + Value()); break;
-            case 'C': this.x = Math.Min(this.Columns - 1, this.x + Value()); break;
-            case 'D': this.x = Math.Max(0, this.x - Value()); break;
-            case 'E': this.x = 0; this.y = Math.Min(this.origin ? this.bottom : this.Rows - 1, this.y + Value()); break;
-            case 'F': this.x = 0; this.y = Math.Max(this.origin ? this.top : 0, this.y - Value()); break;
-            case 'G' or '`': this.x = Math.Clamp(Value() - 1, 0, this.Columns - 1); break;
+            case 'C': this.x = Math.Min(this.RightEdge, this.x + Value()); break;
+            case 'D': this.x = Math.Max(this.LeftEdge, this.x - Value()); break;
+            case 'E': this.x = this.LeftEdge; this.y = Math.Min(this.origin ? this.bottom : this.Rows - 1, this.y + Value()); break;
+            case 'F': this.x = this.LeftEdge; this.y = Math.Max(this.origin ? this.top : 0, this.y - Value()); break;
+            case 'G' or '`': this.x = Math.Clamp(Value() - 1 + (this.origin && this.leftRightMarginMode ? this.leftMargin : 0), this.origin ? this.LeftEdge : 0, this.origin ? this.RightEdge : this.Columns - 1); break;
             case 'd': this.y = Math.Clamp(Value() - 1 + (this.origin ? this.top : 0), this.origin ? this.top : 0, this.origin ? this.bottom : this.Rows - 1); break;
             case 'H' or 'f':
                 this.y = Math.Clamp(Value() - 1 + (this.origin ? this.top : 0), this.origin ? this.top : 0, this.origin ? this.bottom : this.Rows - 1);
-                this.x = Math.Clamp(Value(1) - 1, 0, this.Columns - 1);
+                this.x = Math.Clamp(Value(1) - 1 + (this.origin && this.leftRightMarginMode ? this.leftMargin : 0), this.origin ? this.LeftEdge : 0, this.origin ? this.RightEdge : this.Columns - 1);
+                break;
+            case 'I':
+                for (var i = 0; i < Value(); i++) this.x = this.NextTabStop(this.x);
+                break;
+            case 'Z':
+                for (var i = 0; i < Value(); i++) this.x = this.PreviousTabStop(this.x);
+                break;
+            case 'g':
+                this.ClearTabStops(hasParams ? first : 0);
                 break;
             case 'J': this.EraseDisplay(values.Length == 0 ? 0 : values[0]); break;
             case 'K': this.EraseLine(values.Length == 0 ? 0 : values[0]); break;
@@ -1095,70 +1580,334 @@ public sealed class TerminalBuffer
             case 'r':
                 this.top = Math.Clamp(Value() - 1, 0, this.Rows - 1);
                 this.bottom = Math.Clamp(Value(1, this.Rows) - 1, this.top, this.Rows - 1);
-                this.x = 0;
+                this.x = this.LeftEdge;
                 this.y = this.origin ? this.top : 0;
                 break;
-            case 's': this.SaveCursor(); break;
+            case 's':
+                if (this.leftRightMarginMode)
+                {
+                    var left = Math.Clamp(Value() - 1, 0, this.Columns - 1);
+                    var right = Math.Clamp(Value(1, this.Columns) - 1, left, this.Columns - 1);
+                    if (left < right)
+                    {
+                        this.leftMargin = left;
+                        this.rightMargin = right;
+                        this.x = this.origin ? this.leftMargin : 0;
+                        this.y = this.origin ? this.top : 0;
+                    }
+                }
+                else this.SaveCursor();
+                break;
             case 'u': this.RestoreCursor(); break;
-            case 'm': this.SetStyle(values); break;
+            case 't': this.HandleXtWinOps(values); break;
             case 'h' when values.Contains(4): this.insert = true; break;
             case 'l' when values.Contains(4): this.insert = false; break;
             case 'n' when values.Contains(6): this.Response?.Invoke($"\u001b[{(this.origin ? this.y - this.top : this.y) + 1};{this.x + 1}R"); break;
             case 'n' when values.Contains(5): this.Response?.Invoke("\u001b[0n"); break;
-            case 'c' when values.Length == 0 || values[0] == 0: this.Response?.Invoke("\u001b[?1;2c"); break;
+            case 'c' when !hasParams || first == 0: this.Response?.Invoke("\u001b[?65;1;4;6;18;22c"); break;
         }
     }
 
-    private void SetStyle(ReadOnlySpan<int> values)
+    private void HandleKittyKeyboard(char prefix, ReadOnlySpan<int> values, bool hasParams)
     {
-        if (values.Length == 0) { this.style = default; return; }
-        for (var index = 0; index < values.Length; index++)
+        var stack = this.alternateActive ? this.altKittyKeyboardStack : this.mainKittyKeyboardStack;
+        switch (prefix)
         {
-            var value = values[index];
+            case '?':
+                var current = stack.Count > 0 ? (int)stack[^1] : 0;
+                this.Response?.Invoke($"\u001b[?{current}u");
+                break;
+            case '>':
+                var pushFlags = (TerminalKittyKeyboardFlags)(hasParams && values.Length > 0 ? values[0] & 0x1f : 0);
+                if (stack.Count >= 32) stack.RemoveAt(0);
+                stack.Add(pushFlags);
+                break;
+            case '<':
+                var popCount = hasParams && values.Length > 0 && values[0] > 0 ? values[0] : 1;
+                while (popCount-- > 0 && stack.Count > 0) stack.RemoveAt(stack.Count - 1);
+                break;
+            case '=':
+                var setFlags = (TerminalKittyKeyboardFlags)(hasParams && values.Length > 0 ? values[0] & 0x1f : 0);
+                var mode = values.Length >= 2 ? values[1] : 1;
+                var existing = stack.Count > 0 ? stack[^1] : TerminalKittyKeyboardFlags.None;
+                var next = mode switch
+                {
+                    2 => existing | setFlags,
+                    3 => existing & ~setFlags,
+                    _ => setFlags
+                };
+                if (stack.Count == 0) stack.Add(next);
+                else stack[^1] = next;
+                break;
+        }
+    }
+
+    private int QueryDecPrivateMode(int mode) => mode switch
+    {
+        1 => this.ApplicationCursor ? 1 : 2,
+        6 => this.origin ? 1 : 2,
+        7 => this.autoWrap ? 1 : 2,
+        12 => this.cursorBlinking ? 1 : 2,
+        25 => this.cursorVisible ? 1 : 2,
+        47 or 1047 or 1049 => this.alternateActive ? 1 : 2,
+        69 => this.leftRightMarginMode ? 1 : 2,
+        9 => (Volatile.Read(ref this.mouseTracking) & 1) != 0 ? 1 : 2,
+        1000 => (Volatile.Read(ref this.mouseTracking) & 2) != 0 ? 1 : 2,
+        1002 => (Volatile.Read(ref this.mouseTracking) & 4) != 0 ? 1 : 2,
+        1003 => (Volatile.Read(ref this.mouseTracking) & 8) != 0 ? 1 : 2,
+        1004 => this.FocusReporting ? 1 : 2,
+        1006 => this.SgrMouse ? 1 : 2,
+        1015 => this.UrxvtMouse ? 1 : 2,
+        2004 => this.BracketedPaste ? 1 : 2,
+        2026 => this.SynchronizedOutput ? 1 : 2,
+        2027 => this.GraphemeClusterMode ? 1 : 2,
+        2031 => this.ThemeReporting ? 1 : 2,
+        _ => 0
+    };
+
+    private int QueryAnsiMode(int mode) => mode switch
+    {
+        4 => this.insert ? 1 : 2,
+        _ => 0
+    };
+
+    private void HandleXtWinOps(ReadOnlySpan<int> values)
+    {
+        if (values.Length == 0) return;
+        switch (values[0])
+        {
+            case 14: // Text area size in pixels: CSI 4 ; height ; width t
+                var pxH = Math.Max(1, (int)MathF.Round(this.Rows * this.cellHeight));
+                var pxW = Math.Max(1, (int)MathF.Round(this.Columns * this.cellWidth));
+                this.Response?.Invoke($"\u001b[4;{pxH};{pxW}t");
+                break;
+            case 16: // Character cell size in pixels: CSI 6 ; height ; width t
+                this.Response?.Invoke($"\u001b[6;{Math.Max(1, (int)MathF.Round(this.cellHeight))};{Math.Max(1, (int)MathF.Round(this.cellWidth))}t");
+                break;
+            case 18: // Text area size in characters: CSI 8 ; rows ; cols t
+                this.Response?.Invoke($"\u001b[8;{this.Rows};{this.Columns}t");
+                break;
+        }
+    }
+
+    private void SetStyle(ReadOnlySpan<char> raw)
+    {
+        if (raw.IsEmpty) { this.style = default; return; }
+        // Fast path when there are no ':' subparameters (zero allocations)
+        if (raw.IndexOf(':') < 0)
+        {
+            Span<int> values = stackalloc int[64];
+            var count = 0;
+            var start = 0;
+            for (var i = 0; i <= raw.Length; i++)
+            {
+                if (i < raw.Length && raw[i] != ';') continue;
+                var val = 0;
+                for (var d = start; d < i; d++)
+                {
+                    var ch = raw[d];
+                    if (ch is < '0' or > '9') { val = 0; break; }
+                    if (val < int.MaxValue / 10 || val == int.MaxValue / 10 && ch - '0' <= 7) val = val * 10 + (ch - '0');
+                    else { val = 0; break; }
+                }
+                if (count < values.Length) values[count++] = val;
+                start = i + 1;
+            }
+            for (var index = 0; index < count; index++)
+            {
+                var value = values[index];
+                if (value == 0) this.style = default;
+                else if (value == 1) this.style = this.style with { Attributes = this.style.Attributes | TerminalAttributes.Bold };
+                else if (value == 2) this.style = this.style with { Attributes = this.style.Attributes | TerminalAttributes.Dim };
+                else if (value == 3) this.style = this.style with { Attributes = this.style.Attributes | TerminalAttributes.Italic };
+                else if (value == 4) this.style = this.style with { Attributes = this.style.Attributes | TerminalAttributes.Underline, UnderlineStyle = TerminalUnderlineStyle.Single };
+                else if (value is 5 or 6) this.style = this.style with { Attributes = this.style.Attributes | TerminalAttributes.Blink };
+                else if (value == 7) this.style = this.style with { Attributes = this.style.Attributes | TerminalAttributes.Inverse };
+                else if (value == 8) this.style = this.style with { Attributes = this.style.Attributes | TerminalAttributes.Hidden };
+                else if (value == 9) this.style = this.style with { Attributes = this.style.Attributes | TerminalAttributes.Strike };
+                else if (value == 21) this.style = this.style with { Attributes = this.style.Attributes | TerminalAttributes.Underline, UnderlineStyle = TerminalUnderlineStyle.Double };
+                else if (value == 22) this.style = this.style with { Attributes = this.style.Attributes & ~(TerminalAttributes.Bold | TerminalAttributes.Dim) };
+                else if (value == 23) this.style = this.style with { Attributes = this.style.Attributes & ~TerminalAttributes.Italic };
+                else if (value == 24) this.style = this.style with { Attributes = this.style.Attributes & ~TerminalAttributes.Underline, UnderlineStyle = TerminalUnderlineStyle.None };
+                else if (value == 25) this.style = this.style with { Attributes = this.style.Attributes & ~TerminalAttributes.Blink };
+                else if (value == 27) this.style = this.style with { Attributes = this.style.Attributes & ~TerminalAttributes.Inverse };
+                else if (value == 28) this.style = this.style with { Attributes = this.style.Attributes & ~TerminalAttributes.Hidden };
+                else if (value == 29) this.style = this.style with { Attributes = this.style.Attributes & ~TerminalAttributes.Strike };
+                else if (value == 53) this.style = this.style with { Attributes = this.style.Attributes | TerminalAttributes.Overline };
+                else if (value == 55) this.style = this.style with { Attributes = this.style.Attributes & ~TerminalAttributes.Overline };
+                else if (value is 38 or 48 or 58)
+                {
+                    TerminalColor? color = null;
+                    if (index + 2 < count && values[index + 1] == 5 && values[index + 2] is >= 0 and <= 255)
+                    {
+                        color = this.ResolveIndexedColor(values[index + 2]);
+                        index += 2;
+                    }
+                    else if (index + 4 < count && values[index + 1] == 2
+                        && values[index + 2] is >= 0 and <= 255 && values[index + 3] is >= 0 and <= 255 && values[index + 4] is >= 0 and <= 255)
+                    {
+                        color = new((byte)values[index + 2], (byte)values[index + 3], (byte)values[index + 4]);
+                        index += 4;
+                    }
+                    this.ApplyExtendedColor(value, color);
+                }
+                else if (value == 39) this.style = this.style with { Foreground = null };
+                else if (value == 49) this.style = this.style with { Background = null };
+                else if (value == 59) this.style = this.style with { UnderlineColor = null };
+                else if (value is >= 30 and <= 37 || value is >= 90 and <= 97) this.style = this.style with { Foreground = this.ResolveIndexedColor(value < 38 ? value - 30 : value - 90 + 8) };
+                else if (value is >= 40 and <= 47 || value is >= 100 and <= 107) this.style = this.style with { Background = this.ResolveIndexedColor(value < 48 ? value - 40 : value - 100 + 8) };
+            }
+            return;
+        }
+
+        var segments = raw.ToString().Split(';');
+        for (var index = 0; index < segments.Length; index++)
+        {
+            var segment = segments[index];
+            if (segment.Length == 0) { this.style = default; continue; }
+
+            var colon = segment.IndexOf(':');
+            if (colon >= 0)
+            {
+                this.ApplyColonStyle(segment);
+                continue;
+            }
+
+            if (!int.TryParse(segment, out var value)) value = 0;
             if (value == 0) this.style = default;
             else if (value == 1) this.style = this.style with { Attributes = this.style.Attributes | TerminalAttributes.Bold };
             else if (value == 2) this.style = this.style with { Attributes = this.style.Attributes | TerminalAttributes.Dim };
             else if (value == 3) this.style = this.style with { Attributes = this.style.Attributes | TerminalAttributes.Italic };
-            else if (value == 4) this.style = this.style with { Attributes = this.style.Attributes | TerminalAttributes.Underline };
+            else if (value == 4) this.style = this.style with { Attributes = this.style.Attributes | TerminalAttributes.Underline, UnderlineStyle = TerminalUnderlineStyle.Single };
+            else if (value is 5 or 6) this.style = this.style with { Attributes = this.style.Attributes | TerminalAttributes.Blink };
             else if (value == 7) this.style = this.style with { Attributes = this.style.Attributes | TerminalAttributes.Inverse };
             else if (value == 8) this.style = this.style with { Attributes = this.style.Attributes | TerminalAttributes.Hidden };
             else if (value == 9) this.style = this.style with { Attributes = this.style.Attributes | TerminalAttributes.Strike };
+            else if (value == 21) this.style = this.style with { Attributes = this.style.Attributes | TerminalAttributes.Underline, UnderlineStyle = TerminalUnderlineStyle.Double };
             else if (value == 22) this.style = this.style with { Attributes = this.style.Attributes & ~(TerminalAttributes.Bold | TerminalAttributes.Dim) };
             else if (value == 23) this.style = this.style with { Attributes = this.style.Attributes & ~TerminalAttributes.Italic };
-            else if (value == 24) this.style = this.style with { Attributes = this.style.Attributes & ~TerminalAttributes.Underline };
+            else if (value == 24) this.style = this.style with { Attributes = this.style.Attributes & ~TerminalAttributes.Underline, UnderlineStyle = TerminalUnderlineStyle.None };
+            else if (value == 25) this.style = this.style with { Attributes = this.style.Attributes & ~TerminalAttributes.Blink };
             else if (value == 27) this.style = this.style with { Attributes = this.style.Attributes & ~TerminalAttributes.Inverse };
             else if (value == 28) this.style = this.style with { Attributes = this.style.Attributes & ~TerminalAttributes.Hidden };
             else if (value == 29) this.style = this.style with { Attributes = this.style.Attributes & ~TerminalAttributes.Strike };
-            else if (value is 38 or 48)
+            else if (value == 53) this.style = this.style with { Attributes = this.style.Attributes | TerminalAttributes.Overline };
+            else if (value == 55) this.style = this.style with { Attributes = this.style.Attributes & ~TerminalAttributes.Overline };
+            else if (value is 38 or 48 or 58)
             {
                 TerminalColor? color = null;
-                if (index + 2 < values.Length && values[index + 1] == 5 && values[index + 2] is >= 0 and <= 255)
+                if (index + 2 < segments.Length && int.TryParse(segments[index + 1], out var kind))
                 {
-                    color = TerminalColor.FromIndex(values[index + 2]);
-                    index += 2;
+                    if (kind == 5 && int.TryParse(segments[index + 2], out var paletteIdx) && paletteIdx is >= 0 and <= 255)
+                    {
+                        color = this.ResolveIndexedColor(paletteIdx);
+                        index += 2;
+                    }
+                    else if (kind == 2 && index + 4 < segments.Length
+                        && int.TryParse(segments[index + 2], out var r) && r is >= 0 and <= 255
+                        && int.TryParse(segments[index + 3], out var g) && g is >= 0 and <= 255
+                        && int.TryParse(segments[index + 4], out var b) && b is >= 0 and <= 255)
+                    {
+                        color = new((byte)r, (byte)g, (byte)b);
+                        index += 4;
+                    }
                 }
-                else if (index + 4 < values.Length && values[index + 1] == 2
-                    && values[index + 2] is >= 0 and <= 255 && values[index + 3] is >= 0 and <= 255 && values[index + 4] is >= 0 and <= 255)
-                {
-                    color = new((byte)values[index + 2], (byte)values[index + 3], (byte)values[index + 4]);
-                    index += 4;
-                }
-
-                if (value == 38) this.style = this.style with { Foreground = color };
-                else this.style = this.style with { Background = color };
+                this.ApplyExtendedColor(value, color);
             }
             else if (value == 39) this.style = this.style with { Foreground = null };
             else if (value == 49) this.style = this.style with { Background = null };
-            else if (value is >= 30 and <= 37 || value is >= 90 and <= 97) this.style = this.style with { Foreground = TerminalColor.FromIndex(value < 38 ? value - 30 : value - 90 + 8) };
-            else if (value is >= 40 and <= 47 || value is >= 100 and <= 107) this.style = this.style with { Background = TerminalColor.FromIndex(value < 48 ? value - 40 : value - 100 + 8) };
+            else if (value == 59) this.style = this.style with { UnderlineColor = null };
+            else if (value is >= 30 and <= 37 || value is >= 90 and <= 97) this.style = this.style with { Foreground = this.ResolveIndexedColor(value < 38 ? value - 30 : value - 90 + 8) };
+            else if (value is >= 40 and <= 47 || value is >= 100 and <= 107) this.style = this.style with { Background = this.ResolveIndexedColor(value < 48 ? value - 40 : value - 100 + 8) };
         }
     }
 
-    private void ExecuteOsc()
+    private void ApplyColonStyle(string segment)
+    {
+        var parts = segment.Split(':');
+        if (!int.TryParse(parts[0], out var code)) return;
+        if (code == 4)
+        {
+            var sub = parts.Length > 1 && int.TryParse(parts[1], out var parsed) ? parsed : 1;
+            var underlineStyle = sub switch
+            {
+                0 => TerminalUnderlineStyle.None,
+                1 => TerminalUnderlineStyle.Single,
+                2 => TerminalUnderlineStyle.Double,
+                3 => TerminalUnderlineStyle.Curly,
+                4 => TerminalUnderlineStyle.Dotted,
+                5 => TerminalUnderlineStyle.Dashed,
+                _ => TerminalUnderlineStyle.Single
+            };
+            var attrs = underlineStyle == TerminalUnderlineStyle.None
+                ? this.style.Attributes & ~TerminalAttributes.Underline
+                : this.style.Attributes | TerminalAttributes.Underline;
+            this.style = this.style with { Attributes = attrs, UnderlineStyle = underlineStyle };
+            return;
+        }
+        if (code is 38 or 48 or 58 && parts.Length >= 3 && int.TryParse(parts[1], out var kind))
+        {
+            TerminalColor? color = null;
+            if (kind == 5 && int.TryParse(parts[2], out var idx) && idx is >= 0 and <= 255)
+            {
+                color = this.ResolveIndexedColor(idx);
+            }
+            else if (kind == 2)
+            {
+                // ITU T.416 allows either 38:2:CS:R:G:B (6+ parts) or 38:2:R:G:B (5 parts)
+                var offset = parts.Length >= 6 ? 3 : 2;
+                if (parts.Length >= offset + 3
+                    && int.TryParse(parts[offset], out var r) && r is >= 0 and <= 255
+                    && int.TryParse(parts[offset + 1], out var g) && g is >= 0 and <= 255
+                    && int.TryParse(parts[offset + 2], out var b) && b is >= 0 and <= 255)
+                {
+                    color = new((byte)r, (byte)g, (byte)b);
+                }
+            }
+            this.ApplyExtendedColor(code, color);
+        }
+    }
+
+    private void ApplyExtendedColor(int code, TerminalColor? color)
+    {
+        if (code == 38) this.style = this.style with { Foreground = color };
+        else if (code == 48) this.style = this.style with { Background = color };
+        else if (code == 58) this.style = this.style with { UnderlineColor = color };
+    }
+
+    private TerminalColor ResolveIndexedColor(int index)
+        => this.Protocols.PaletteOverrides.TryGetValue(index, out var overridden) ? overridden : TerminalColor.FromIndex(index);
+
+    private void ExecuteDcs()
+    {
+        if (this.dcs.Length == 0) return;
+        var payload = this.dcs.ToString();
+        if (payload.StartsWith("+q", StringComparison.Ordinal))
+        {
+            TerminalVtHelpers.HandleXtgettcap(payload[2..], value => this.Response?.Invoke(value));
+            return;
+        }
+        // Sixel image: DCS [P1;P2;P3] q ... ST
+        var qIndex = payload.IndexOf('q');
+        if (qIndex >= 0 && IsSixelHeader(payload.AsSpan(0, qIndex)))
+        {
+            if (TerminalSixelDecoder.TryDecode(payload, out var width, out var height, out var pixels))
+                this.Graphics.AddImagePlacement(width, height, pixels, this.x, this.y);
+        }
+    }
+
+    private static bool IsSixelHeader(ReadOnlySpan<char> header)
+    {
+        for (var i = 0; i < header.Length; i++)
+            if (header[i] is not (>= '0' and <= '9' or ';')) return false;
+        return true;
+    }
+
+    private void ExecuteOsc(string terminator = "\u001b\\")
     {
         var separator = 0;
         while (separator < this.osc.Length && this.osc[separator] != ';') separator++;
-        if (separator == 0 || separator == this.osc.Length) return;
+        if (separator == 0) return;
         var code = 0;
         var valid = true;
         for (var index = 0; index < separator; index++)
@@ -1167,8 +1916,22 @@ public sealed class TerminalBuffer
             if (value is < '0' or > '9' || code > int.MaxValue / 10) { valid = false; break; }
             code = code * 10 + value - '0';
         }
+        if (separator == this.osc.Length)
+        {
+            if (valid) this.Protocols.Handle(this.osc.ToString(), terminator);
+            return;
+        }
         if (valid && code is 0 or 2) this.Title = this.osc.ToString(separator + 1, this.osc.Length - separator - 1);
-        else this.Protocols.Handle(this.osc.ToString());
+        else if (valid && code == 1337)
+        {
+            var data = this.osc.ToString(separator + 1, this.osc.Length - separator - 1);
+            if (TerminalVtHelpers.TryParseITerm2Image(data, out var rawBytes, out var cols, out var rows)
+                && this.Graphics.TryDecodePng(rawBytes, out var width, out var height, out var pixels))
+            {
+                this.Graphics.AddImagePlacement(width, height, pixels, this.x, this.y, cols, rows);
+            }
+        }
+        else this.Protocols.Handle(this.osc.ToString(), terminator);
     }
 
     private CompactLine Line(int row)
@@ -1239,6 +2002,37 @@ public sealed class TerminalBuffer
 
     private void ScrollUp(int top, int bottom, bool record = true)
     {
+        if (this.leftRightMarginMode && (this.leftMargin > 0 || this.rightMargin < this.Columns - 1))
+        {
+            var left = this.leftMargin;
+            var width = this.rightMargin - left + 1;
+            var blank = CompactCell.Empty(in this.style, 1);
+            for (var row = top; row < bottom; row++)
+            {
+                var dest = this.Line(row);
+                var src = this.lines[row + 1];
+                if (src is not null)
+                {
+                    Array.Copy(src.Cells, left, dest.Cells, left, width);
+                    if (src.Hyperlinks is { } sl) { dest.Hyperlinks ??= new int[this.Columns]; Array.Copy(sl, left, dest.Hyperlinks, left, width); }
+                    else if (dest.Hyperlinks is not null) Array.Clear(dest.Hyperlinks, left, width);
+                    if (src.ExtendedStyles is { } se) { dest.ExtendedStyles ??= new CompactExtendedStyle[this.Columns]; Array.Copy(se, left, dest.ExtendedStyles, left, width); }
+                    else if (dest.ExtendedStyles is not null) Array.Clear(dest.ExtendedStyles, left, width);
+                }
+                else
+                {
+                    dest.Cells.AsSpan(left, width).Fill(blank);
+                    dest.FillHyperlink(left, width, 0);
+                    dest.FillExtendedStyle(left, width, default);
+                }
+            }
+            var last = this.Line(bottom);
+            last.Cells.AsSpan(left, width).Fill(blank);
+            last.FillHyperlink(left, width, 0);
+            last.FillExtendedStyle(left, width, default);
+            return;
+        }
+
         if (record && top == 0 && bottom == this.Rows - 1 && !this.alternateActive)
         {
             this.scrollbackSequence++;
@@ -1261,6 +2055,37 @@ public sealed class TerminalBuffer
 
     private void ScrollDown(int top, int bottom)
     {
+        if (this.leftRightMarginMode && (this.leftMargin > 0 || this.rightMargin < this.Columns - 1))
+        {
+            var left = this.leftMargin;
+            var width = this.rightMargin - left + 1;
+            var blank = CompactCell.Empty(in this.style, 1);
+            for (var row = bottom; row > top; row--)
+            {
+                var dest = this.Line(row);
+                var src = this.lines[row - 1];
+                if (src is not null)
+                {
+                    Array.Copy(src.Cells, left, dest.Cells, left, width);
+                    if (src.Hyperlinks is { } sl) { dest.Hyperlinks ??= new int[this.Columns]; Array.Copy(sl, left, dest.Hyperlinks, left, width); }
+                    else if (dest.Hyperlinks is not null) Array.Clear(dest.Hyperlinks, left, width);
+                    if (src.ExtendedStyles is { } se) { dest.ExtendedStyles ??= new CompactExtendedStyle[this.Columns]; Array.Copy(se, left, dest.ExtendedStyles, left, width); }
+                    else if (dest.ExtendedStyles is not null) Array.Clear(dest.ExtendedStyles, left, width);
+                }
+                else
+                {
+                    dest.Cells.AsSpan(left, width).Fill(blank);
+                    dest.FillHyperlink(left, width, 0);
+                    dest.FillExtendedStyle(left, width, default);
+                }
+            }
+            var first = this.Line(top);
+            first.Cells.AsSpan(left, width).Fill(blank);
+            first.FillHyperlink(left, width, 0);
+            first.FillExtendedStyle(left, width, default);
+            return;
+        }
+
         this.Recycle(this.lines[bottom]);
         for (var row = bottom; row > top; row--)
         {
@@ -1287,30 +2112,40 @@ public sealed class TerminalBuffer
 
     private void InsertCells(int count)
     {
+        var right = this.RightEdge + 1;
+        if (this.x < this.LeftEdge || this.x >= right) return;
         var line = this.Line(this.y);
         var cells = line.Cells;
-        count = Math.Min(count, this.Columns - this.x);
-        Array.Copy(cells, this.x, cells, this.x + count, this.Columns - this.x - count);
-        Array.Clear(cells, this.x, count);
-        if (line.Hyperlinks is { } links)
+        count = Math.Min(count, right - this.x);
+        var tail = right - this.x - count;
+        if (tail > 0)
         {
-            Array.Copy(links, this.x, links, this.x + count, this.Columns - this.x - count);
-            Array.Clear(links, this.x, count);
+            Array.Copy(cells, this.x, cells, this.x + count, tail);
+            if (line.Hyperlinks is { } links) Array.Copy(links, this.x, links, this.x + count, tail);
+            if (line.ExtendedStyles is { } exts) Array.Copy(exts, this.x, exts, this.x + count, tail);
         }
+        Array.Clear(cells, this.x, count);
+        if (line.Hyperlinks is { } cl) Array.Clear(cl, this.x, count);
+        if (line.ExtendedStyles is { } ce) Array.Clear(ce, this.x, count);
     }
 
     private void DeleteCells(int count)
     {
+        var right = this.RightEdge + 1;
+        if (this.x < this.LeftEdge || this.x >= right) return;
         var line = this.Line(this.y);
         var cells = line.Cells;
-        count = Math.Min(count, this.Columns - this.x);
-        Array.Copy(cells, this.x + count, cells, this.x, this.Columns - this.x - count);
-        Array.Clear(cells, this.Columns - count, count);
-        if (line.Hyperlinks is { } links)
+        count = Math.Min(count, right - this.x);
+        var tail = right - this.x - count;
+        if (tail > 0)
         {
-            Array.Copy(links, this.x + count, links, this.x, this.Columns - this.x - count);
-            Array.Clear(links, this.Columns - count, count);
+            Array.Copy(cells, this.x + count, cells, this.x, tail);
+            if (line.Hyperlinks is { } links) Array.Copy(links, this.x + count, links, this.x, tail);
+            if (line.ExtendedStyles is { } exts) Array.Copy(exts, this.x + count, exts, this.x, tail);
         }
+        Array.Clear(cells, right - count, count);
+        if (line.Hyperlinks is { } cl) Array.Clear(cl, right - count, count);
+        if (line.ExtendedStyles is { } ce) Array.Clear(ce, right - count, count);
     }
 
     private void EraseCells(int start, int count)
@@ -1318,9 +2153,11 @@ public sealed class TerminalBuffer
         var line = this.Line(this.y);
         var cells = line.Cells;
         var blank = CompactCell.Empty(in this.style, 1);
+        var extStyle = CompactExtendedStyle.FromStyle(in this.style);
         var end = Math.Min(this.Columns, start + count);
         for (var index = start; index < end; index++) cells[index] = blank;
         line.FillHyperlink(start, Math.Max(0, end - start), 0);
+        line.FillExtendedStyle(start, Math.Max(0, end - start), extStyle);
     }
 
     private void EraseLine(int mode)
@@ -1408,14 +2245,31 @@ public sealed class TerminalBuffer
         this.style = default;
         this.x = this.y = this.top = 0;
         this.bottom = this.Rows - 1;
+        this.leftRightMarginMode = false;
+        this.leftMargin = 0;
+        this.rightMargin = this.Columns - 1;
+        this.tabStops = CreateDefaultTabStops(this.Columns, this.tabSize);
+        this.charsetDesignate = '\0';
+        this.g0DecGraphics = this.g1DecGraphics = this.useG1 = false;
+        this.inDcs = this.dcsEscape = false;
+        this.dcs.Clear();
         this.autoWrap = true;
         this.origin = this.insert = this.wrapPending = this.alternateActive = false;
         this.cursorVisible = true;
+        this.cursorBlinking = true;
+        this.cursorStyle = TerminalCursorStyle.Default;
         this.joinNext = false;
         this.ApplicationCursor = this.ApplicationKeypad = this.BracketedPaste = false;
         Volatile.Write(ref this.mouseTracking, 0);
         Volatile.Write(ref this.sgrMouse, 0);
         Volatile.Write(ref this.urxvtMouse, 0);
+        Volatile.Write(ref this.focusReporting, 0);
+        Volatile.Write(ref this.synchronizedOutput, 0);
+        Volatile.Write(ref this.graphemeClusterMode, 0);
+        Volatile.Write(ref this.themeReporting, 0);
+        Volatile.Write(ref this.modifyOtherKeys, 0);
+        this.mainKittyKeyboardStack.Clear();
+        this.altKittyKeyboardStack.Clear();
         this.Protocols.Reset();
         this.Graphics.Clear(true);
     }
@@ -1442,10 +2296,16 @@ public sealed class TerminalBuffer
             resized.Hyperlinks = new int[columns];
             Array.Copy(links, resized.Hyperlinks, copy);
         }
+        if (line.ExtendedStyles is { } extStyles)
+        {
+            resized.ExtendedStyles = new CompactExtendedStyle[columns];
+            Array.Copy(extStyles, resized.ExtendedStyles, copy);
+        }
         if (columns < line.Cells.Length && resized.Cells[^1].Width == 2)
         {
             resized.Cells[^1] = default;
             if (resized.Hyperlinks is not null) resized.Hyperlinks[^1] = 0;
+            if (resized.ExtendedStyles is not null) resized.ExtendedStyles[^1] = default;
         }
         return resized;
     }

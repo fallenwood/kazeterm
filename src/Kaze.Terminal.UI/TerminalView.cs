@@ -196,7 +196,10 @@ public sealed class TerminalView : IDisposable
         if (rect.Width <= 0 || rect.Height <= 0) return;
         this.UseBuffer(buffer);
         var link = hyperlinkHover is { } hover ? TerminalLinks.Find(buffer, hover.Column, hover.Row) : null;
-        buffer.Graphics.SetCellSize(this.CellWidth, this.CellHeight);
+        buffer.SetCellMetrics(this.CellWidth, this.CellHeight);
+        if (buffer.Protocols.ForegroundColorOverride is { } fgOverride) palette = palette with { Foreground = new SKColor(fgOverride.R, fgOverride.G, fgOverride.B) };
+        if (buffer.Protocols.BackgroundColorOverride is { } bgOverride) palette = palette with { Background = new SKColor(bgOverride.R, bgOverride.G, bgOverride.B, palette.Background.Alpha) };
+        if (buffer.Protocols.CursorColorOverride is { } curOverride) palette = palette with { Cursor = new SKColor(curOverride.R, curOverride.G, curOverride.B) };
         this.sortedPlacements.Clear();
         var rawPlacements = buffer.Graphics.Placements;
         if (rawPlacements.Count > 0)
@@ -323,14 +326,22 @@ public sealed class TerminalView : IDisposable
         this.DrawGraphics(canvas, buffer, this.sortedPlacements, originX, originY, true);
         if (focused && caret && this.snapshot.CursorVisible && scrollOffset == 0 && this.snapshot.CursorX < columns && this.snapshot.CursorY < rows)
         {
-            this.paint.Color = palette.Cursor;
+            var cursorColor = this.snapshot.CursorColor is { } ov ? new SKColor(ov.R, ov.G, ov.B) : palette.Cursor;
+            this.paint.Color = cursorColor;
             var x = originX + this.snapshot.CursorX * this.CellWidth;
             var y = originY + this.snapshot.CursorY * this.CellHeight;
-            if (this.CursorShape == "underline") canvas.DrawRect(x, y + this.CellHeight - 2, this.CellWidth, 2, this.paint);
-            else if (this.CursorShape == "beam") canvas.DrawRect(x, y, 2, this.CellHeight, this.paint);
+            var effectiveShape = this.snapshot.CursorStyle switch
+            {
+                TerminalCursorStyle.BlinkingBlock or TerminalCursorStyle.SteadyBlock => "block",
+                TerminalCursorStyle.BlinkingUnderline or TerminalCursorStyle.SteadyUnderline => "underline",
+                TerminalCursorStyle.BlinkingBar or TerminalCursorStyle.SteadyBar => "beam",
+                _ => this.CursorShape
+            };
+            if (effectiveShape == "underline") canvas.DrawRect(x, y + this.CellHeight - 2, this.CellWidth, 2, this.paint);
+            else if (effectiveShape == "beam") canvas.DrawRect(x, y, 2, this.CellHeight, this.paint);
             else
             {
-                this.paint.Color = palette.Cursor.WithAlpha(150);
+                this.paint.Color = cursorColor.WithAlpha(150);
                 canvas.DrawRect(x, y, this.CellWidth, this.CellHeight, this.paint);
             }
         }
@@ -494,10 +505,15 @@ public sealed class TerminalView : IDisposable
         {
             var cell = this.snapshot.GetCompactCell(column, row);
             if (cell.Width == 0) continue;
-            var style = cell.Style;
-            var underline = (style.Attributes & TerminalAttributes.Underline) != 0 || range is { } span && column >= span.Start && column < span.End;
+            var style = this.snapshot.GetStyle(column, row);
+            var hoveredLink = range is { } span && column >= span.Start && column < span.End;
+            var underlineStyle = hoveredLink && style.UnderlineStyle == TerminalUnderlineStyle.None
+                ? TerminalUnderlineStyle.Single
+                : style.UnderlineStyle;
+            var underline = underlineStyle != TerminalUnderlineStyle.None || (style.Attributes & TerminalAttributes.Underline) != 0;
             var strike = (style.Attributes & TerminalAttributes.Strike) != 0;
-            if (cell.IsEmpty && !underline && !strike) continue;
+            var overline = (style.Attributes & TerminalAttributes.Overline) != 0;
+            if (cell.IsEmpty && !underline && !strike && !overline) continue;
             if ((style.Attributes & TerminalAttributes.Hidden) != 0) continue;
             var left = x + column * this.CellWidth;
             var foreground = style.Foreground is { } fg ? Color(fg, palette.Ansi) : palette.Foreground;
@@ -505,12 +521,14 @@ public sealed class TerminalView : IDisposable
             if ((style.Attributes & TerminalAttributes.Inverse) != 0) foreground = background;
             var attributes = style.Attributes;
             if ((attributes & TerminalAttributes.Bold) != 0 && style.Foreground is null) foreground = new SKColor((byte)Math.Min(255, foreground.Red + 35), (byte)Math.Min(255, foreground.Green + 35), (byte)Math.Min(255, foreground.Blue + 35));
+            if ((attributes & TerminalAttributes.Dim) != 0) foreground = foreground.WithAlpha((byte)(foreground.Alpha * 165 / 255));
             var font = (attributes & TerminalAttributes.Bold) != 0
                 ? (attributes & TerminalAttributes.Italic) != 0 ? this.boldItalic : this.bold
                 : (attributes & TerminalAttributes.Italic) != 0 ? this.italic : this.font;
             var baseline = y + this.CellHeight - (this.CellHeight - font.Size) / 2 - 1;
+            var hasDecorations = underline || strike || overline;
 
-            if (!cell.IsGrapheme && cell.Code is >= ' ' and <= '~' && !underline && !strike)
+            if (!cell.IsGrapheme && cell.Code is >= ' ' and <= '~' && !hasDecorations)
             {
                 if (cell.Code == ' ') continue;
                 if (runFont is not null && (!ReferenceEquals(runFont, font) || runColor != foreground)) this.FlushRun(canvas, ref runFont, ref runColor);
@@ -528,12 +546,10 @@ public sealed class TerminalView : IDisposable
                 runColor = foreground;
                 this.runGlyphs.Add(glyphId);
                 this.runPositions.Add(new(left, baseline));
-                if (underline || strike)
+                if (hasDecorations)
                 {
                     this.FlushRun(canvas, ref runFont, ref runColor);
-                    this.paint.Color = foreground;
-                    if (underline) canvas.DrawLine(left, y + this.CellHeight - 2, left + this.CellWidth * Math.Max(1, cell.Width), y + this.CellHeight - 2, this.paint);
-                    if (strike) canvas.DrawLine(left, y + this.CellHeight / 2, left + this.CellWidth * Math.Max(1, cell.Width), y + this.CellHeight / 2, this.paint);
+                    this.DrawDecorations(canvas, left, y, this.CellWidth * Math.Max(1, cell.Width), foreground, style.UnderlineColor, underline ? (underlineStyle == TerminalUnderlineStyle.None ? TerminalUnderlineStyle.Single : underlineStyle) : TerminalUnderlineStyle.None, strike, overline, palette.Ansi);
                 }
                 continue;
             }
@@ -544,7 +560,7 @@ public sealed class TerminalView : IDisposable
                 if (text.Length > 0)
                 {
                     var script = TerminalTextShaper.Script(text);
-                    if (script != 0 && !underline && !strike && this.anchor is null && matches is null)
+                    if (script != 0 && !hasDecorations && this.anchor is null && matches is null)
                     {
                         this.complexCells.Clear();
                         this.complexCells.Add((text, column));
@@ -553,7 +569,7 @@ public sealed class TerminalView : IDisposable
                         {
                             var next = this.snapshot.GetCompactCell(end, row);
                             if (next.Width == 0) { end++; continue; }
-                            if (next.IsEmpty || next.Style != style || range is { } link && end >= link.Start && end < link.End) break;
+                            if (next.IsEmpty || this.snapshot.GetStyle(end, row) != style || range is { } link && end >= link.Start && end < link.End) break;
                             var nextText = this.snapshot.ResolveText(next);
                             if (nextText.Length == 0 || TerminalTextShaper.Script(nextText) != script) break;
                             this.complexCells.Add((nextText, end));
@@ -587,21 +603,77 @@ public sealed class TerminalView : IDisposable
                     }
                 }
             }
-            if (underline || strike)
+            if (hasDecorations)
             {
                 this.FlushRun(canvas, ref runFont, ref runColor);
-                this.paint.Color = foreground;
-                if (underline)
-                {
-                    canvas.DrawLine(left, y + this.CellHeight - 2, left + this.CellWidth * Math.Max(1, cell.Width), y + this.CellHeight - 2, this.paint);
-                }
-                if (strike)
-                {
-                    canvas.DrawLine(left, y + this.CellHeight / 2, left + this.CellWidth * Math.Max(1, cell.Width), y + this.CellHeight / 2, this.paint);
-                }
+                this.DrawDecorations(canvas, left, y, this.CellWidth * Math.Max(1, cell.Width), foreground, style.UnderlineColor, underline ? (underlineStyle == TerminalUnderlineStyle.None ? TerminalUnderlineStyle.Single : underlineStyle) : TerminalUnderlineStyle.None, strike, overline, palette.Ansi);
             }
         }
         this.FlushRun(canvas, ref runFont, ref runColor);
+    }
+
+    private void DrawDecorations(SKCanvas canvas, float left, float y, float width, SKColor foreground, TerminalColor? underlineColor, TerminalUnderlineStyle underlineStyle, bool strike, bool overline, SKColor[]? ansi)
+    {
+        if (underlineStyle != TerminalUnderlineStyle.None)
+        {
+            var ulColor = underlineColor is { } c ? Color(c, ansi) : foreground;
+            var ulY = y + this.CellHeight - 2;
+            this.paint.Color = ulColor;
+            switch (underlineStyle)
+            {
+                case TerminalUnderlineStyle.Single:
+                    canvas.DrawLine(left, ulY, left + width, ulY, this.paint);
+                    break;
+                case TerminalUnderlineStyle.Double:
+                    canvas.DrawLine(left, ulY - 1.5f, left + width, ulY - 1.5f, this.paint);
+                    canvas.DrawLine(left, ulY + 0.5f, left + width, ulY + 0.5f, this.paint);
+                    break;
+                case TerminalUnderlineStyle.Curly:
+                    using (var builder = new SKPathBuilder())
+                    {
+                        var step = MathF.Max(2f, this.CellWidth / 3f);
+                        var amp = 1.4f;
+                        builder.MoveTo(left, ulY);
+                        var cur = left;
+                        var up = true;
+                        while (cur < left + width)
+                        {
+                            var next = MathF.Min(left + width, cur + step);
+                            var mid = (cur + next) * 0.5f;
+                            builder.QuadTo(mid, up ? ulY - amp : ulY + amp, next, ulY);
+                            cur = next;
+                            up = !up;
+                        }
+                        using var path = builder.Detach();
+                        var prevStyle = this.paint.Style;
+                        var prevWidth = this.paint.StrokeWidth;
+                        this.paint.Style = SKPaintStyle.Stroke;
+                        this.paint.StrokeWidth = 1.1f;
+                        canvas.DrawPath(path, this.paint);
+                        this.paint.Style = prevStyle;
+                        this.paint.StrokeWidth = prevWidth;
+                    }
+                    break;
+                case TerminalUnderlineStyle.Dotted:
+                    for (var dot = left; dot < left + width; dot += 3f)
+                        canvas.DrawRect(dot, ulY - 0.5f, 1.2f, 1.2f, this.paint);
+                    break;
+                case TerminalUnderlineStyle.Dashed:
+                    for (var dash = left; dash < left + width; dash += 5f)
+                        canvas.DrawLine(dash, ulY, MathF.Min(left + width, dash + 3f), ulY, this.paint);
+                    break;
+            }
+        }
+        if (strike)
+        {
+            this.paint.Color = foreground;
+            canvas.DrawLine(left, y + this.CellHeight / 2, left + width, y + this.CellHeight / 2, this.paint);
+        }
+        if (overline)
+        {
+            this.paint.Color = foreground;
+            canvas.DrawLine(left, y + 1, left + width, y + 1, this.paint);
+        }
     }
 
     private void DrawBackgroundRun(SKCanvas canvas, TerminalBuffer buffer, IReadOnlyList<TerminalImagePlacement> placements, float graphicsX, float graphicsY, float x, float y, int column, int width, SKColor background, bool middleGraphics)

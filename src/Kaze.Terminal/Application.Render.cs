@@ -108,6 +108,13 @@ internal sealed partial class Application
             TerminalClipboard.Write(this.keyboard, clipboard);
             this.lastClipboard = clipboard;
         }
+        if (this.config.Notifications && this.layout.ActiveSession?.Buffer.Protocols.Notification is { } oscNotification)
+        {
+            this.layout.ActiveSession.Buffer.Protocols.ClearNotification();
+            var titleText = string.IsNullOrWhiteSpace(oscNotification.Title) ? TerminalStrings.ApplicationName : oscNotification.Title;
+            var bodyText = string.IsNullOrWhiteSpace(oscNotification.Body) ? titleText : oscNotification.Body;
+            this.services.Notify(titleText, bodyText);
+        }
         if (this.config.Notifications && this.layout.ActiveSession?.Buffer.Protocols.Statuses.Values.FirstOrDefault(value => value.State is TerminalProgramState.Done or TerminalProgramState.Error or TerminalProgramState.Blocked) is { Id: not null } status)
         {
             var notificationKey = status.Id + ":" + status.State;
