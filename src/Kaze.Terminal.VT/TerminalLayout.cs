@@ -6,6 +6,8 @@ public sealed class TerminalLayout : IDisposable
     private readonly Action<string>? report;
     private readonly Func<string?>? clipboard;
     private int active;
+    private bool windowFocused;
+    private TerminalSession? focusedSession;
     private readonly Dictionary<TerminalTab, Action> listeners = [];
     private readonly Dictionary<TerminalPane, Action<byte[]>> outputListeners = [];
     private readonly Dictionary<TerminalPane, Action<int>> exitedListeners = [];
@@ -26,6 +28,22 @@ public sealed class TerminalLayout : IDisposable
     public event Action<TerminalTab, TerminalPane, int>? Exited;
     public event Action<TerminalPane>? PaneRemoved;
 
+    public void SetWindowFocus(bool focused)
+    {
+        this.windowFocused = focused;
+        this.SyncFocus();
+    }
+
+    private void SyncFocus()
+    {
+        var next = this.windowFocused ? this.ActiveSession : null;
+        if (ReferenceEquals(this.focusedSession, next)) return;
+        var previous = this.focusedSession;
+        this.focusedSession = next;
+        previous?.SetFocus(false);
+        next?.SetFocus(true);
+    }
+
     public TerminalTab Add(string? directory = null, string? shell = null, string[]? arguments = null, string? title = null, string? group = null, bool pinned = false, IReadOnlyDictionary<string, string>? environment = null, bool shellIntegration = true)
     {
         var tab = new TerminalTab { Group = group, Pinned = pinned };
@@ -41,6 +59,7 @@ public sealed class TerminalLayout : IDisposable
         this.tabs.Insert(insertAt, tab);
         this.active = insertAt;
         this.Watch(tab);
+        this.SyncFocus();
         this.Changed?.Invoke();
         return tab;
     }
@@ -59,6 +78,7 @@ public sealed class TerminalLayout : IDisposable
         tab.Active = next;
         this.WatchOutput(tab, next);
         this.WatchExited(tab, next);
+        this.SyncFocus();
         this.Changed?.Invoke();
         return next;
     }
@@ -66,8 +86,11 @@ public sealed class TerminalLayout : IDisposable
     public void Focus(TerminalTab tab, TerminalPane pane)
     {
         if (!tab.Panes().Contains(pane)) return;
-        if (tab.Zoomed is not null && !ReferenceEquals(tab.Zoomed, pane)) tab.Zoomed = null;
+        var changed = !ReferenceEquals(tab.Active, pane);
+        if (tab.Zoomed is not null && !ReferenceEquals(tab.Zoomed, pane)) { tab.Zoomed = null; changed = true; }
+        if (!changed) return;
         tab.Active = pane;
+        this.SyncFocus();
         this.Changed?.Invoke();
     }
 
@@ -150,6 +173,7 @@ public sealed class TerminalLayout : IDisposable
         this.PaneRemoved?.Invoke(pane);
         parent.First = parent.Second = null;
         this.PaneRemoved?.Invoke(parent);
+        this.SyncFocus();
         pane.Dispose();
         this.Changed?.Invoke();
         return true;
@@ -182,6 +206,7 @@ public sealed class TerminalLayout : IDisposable
     {
         if (index < 0 || index >= this.tabs.Count) return;
         this.active = index;
+        this.SyncFocus();
         this.Changed?.Invoke();
     }
 
@@ -361,9 +386,10 @@ public sealed class TerminalLayout : IDisposable
         this.tabs.RemoveAt(index);
         this.Unwatch(tab);
         if (tab.Root is { } root) this.PaneRemoved?.Invoke(root);
-        tab.Dispose();
         if (this.active > index || this.active == index && this.active >= this.tabs.Count) this.active--;
         if (this.tabs.Count == 0) this.active = -1;
+        this.SyncFocus();
+        tab.Dispose();
         this.Changed?.Invoke();
     }
 
@@ -378,6 +404,7 @@ public sealed class TerminalLayout : IDisposable
         this.tabs.RemoveAt(index);
         if (this.active > index || this.active == index && this.active >= this.tabs.Count) this.active--;
         if (this.tabs.Count == 0) this.active = -1;
+        this.SyncFocus();
         this.Changed?.Invoke();
         return true;
     }
@@ -394,6 +421,7 @@ public sealed class TerminalLayout : IDisposable
         this.tabs.Insert(insertAt, tab);
         this.active = insertAt;
         this.Watch(tab);
+        this.SyncFocus();
         this.Changed?.Invoke();
     }
 
@@ -419,6 +447,7 @@ public sealed class TerminalLayout : IDisposable
         {
             this.Watch(item);
         }
+        this.SyncFocus();
         this.Changed?.Invoke();
     }
 
@@ -458,6 +487,7 @@ public sealed class TerminalLayout : IDisposable
 
     public void Dispose()
     {
+        this.SetWindowFocus(false);
         foreach (var tab in this.tabs)
         {
             this.Unwatch(tab);

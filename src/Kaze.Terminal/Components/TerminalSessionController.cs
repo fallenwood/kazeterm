@@ -115,6 +115,7 @@ internal sealed class TerminalSessionController(Application app) : TerminalAppli
     internal void ApplyConfiguration()
     {
         this.State.SyncFonts();
+        this.app.inputController.Mouse.RefreshCursor();
         foreach (var tab in this.app.layout.Tabs)
         foreach (var pane in tab.Panes())
         {

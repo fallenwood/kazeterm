@@ -173,6 +173,7 @@ internal static class TerminalKazeConfiguration
         };
         config.CopyOnSelect = Boolean(effective, config.CopyOnSelect, "terminal", "copy_on_select");
         config.FocusOnHover = Boolean(effective, config.FocusOnHover, "terminal", "focus_terminal_on_hover");
+        config.HideMouseWhenTyping = Boolean(effective, Boolean(effective, config.HideMouseWhenTyping, "mouse", "hide_when_typing"), "terminal", "hide_mouse_when_typing");
         config.ShowMinimap = Boolean(effective, config.ShowMinimap, "terminal", "minimap_enabled");
         config.WorkingDirectory = String(effective, "terminal", "working_directory");
         config.DefaultProfile = String(effective, "terminal", "default_profile");
@@ -254,7 +255,7 @@ internal static class TerminalKazeConfiguration
             ["appearance.background_image"] = config.BackgroundImage, ["appearance.background_image_opacity"] = config.BackgroundImageOpacity,
             ["appearance.background_image_fit"] = config.BackgroundImageFit, ["appearance.custom_shader"] = config.CustomShader,
             ["tab.vertical"] = config.VerticalTabs, ["tab.close_on_last"] = config.CloseOnLastTab, ["terminal.scrollback_lines"] = config.Scrollback,
-            ["terminal.copy_on_select"] = config.CopyOnSelect, ["terminal.focus_terminal_on_hover"] = config.FocusOnHover, ["terminal.minimap_enabled"] = config.ShowMinimap,
+            ["terminal.copy_on_select"] = config.CopyOnSelect, ["terminal.focus_terminal_on_hover"] = config.FocusOnHover, ["terminal.hide_mouse_when_typing"] = config.HideMouseWhenTyping, ["terminal.minimap_enabled"] = config.ShowMinimap,
             ["terminal.shell_integration"] = config.ShellIntegration,
             ["selection.semantic_escape_chars"] = config.SemanticEscapeChars,
             ["hints.alphabet"] = config.HintAlphabet,
@@ -886,6 +887,7 @@ internal static class TerminalKazeConfiguration
         config.Scrollback = (int)snapshot["terminal.scrollback_lines"]!;
         config.CopyOnSelect = (bool)snapshot["terminal.copy_on_select"]!;
         config.FocusOnHover = (bool)snapshot["terminal.focus_terminal_on_hover"]!;
+        config.HideMouseWhenTyping = snapshot.TryGetValue("terminal.hide_mouse_when_typing", out var hideMouse) && hideMouse is true;
         config.ShowMinimap = (bool)snapshot["terminal.minimap_enabled"]!;
         config.WorkingDirectory = snapshot["terminal.working_directory"] as string;
         config.DefaultProfile = snapshot["terminal.default_profile"] as string;

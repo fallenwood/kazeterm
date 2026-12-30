@@ -94,6 +94,7 @@ public sealed class TerminalConfiguration
     public bool CopyOnSelect { get; set; }
     public bool ShowMinimap { get; set; }
     public bool FocusOnHover { get; set; }
+    public bool HideMouseWhenTyping { get; set; }
     public bool Notifications { get; set; }
     public bool Bell { get; set; } = true;
     public bool VisualBell { get; set; }

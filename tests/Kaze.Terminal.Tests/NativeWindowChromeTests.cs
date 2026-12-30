@@ -3,6 +3,8 @@ namespace Kaze.Terminal.Tests;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using Kaze.Rendering;
+using Kaze.Terminal.UI;
+using Kaze.Terminal.VT;
 using Silk.NET.GLFW;
 using Silk.NET.Maths;
 using Silk.NET.Windowing;
@@ -262,6 +264,105 @@ public sealed class NativeWindowChromeTests
         transparency.Apply(hwnd, false, false);
     }
 
+    [WindowsNativeFact]
+    public void WindowsDirect3DSelectionStaysVisibleAcrossRepeatedFrames()
+    {
+        Assert.True(GetSystemMetrics(80) > 0, "A Windows desktop is required for native presentation tests.");
+        GlfwWindowing.RegisterPlatform();
+        using var window = Window.Create(WindowOptions.Default with
+        {
+            Title = "Kazeterm selection presentation test", Size = new Vector2D<int>(320, 240), API = GraphicsAPI.None,
+            WindowBorder = WindowBorder.Resizable, IsVisible = false, TransparentFramebuffer = true
+        });
+        window.Initialize();
+        var hwnd = window.Native?.Win32.GetValueOrDefault().Hwnd ?? 0;
+        Assert.NotEqual(0, hwnd);
+        NativeWindowChrome.HideSystemCaption(hwnd);
+        var framebuffer = window.FramebufferSize;
+        using var renderer = new D3D12SurfaceRenderer(hwnd, framebuffer.X, framebuffer.Y);
+        Assert.True(renderer.SupportsDirectCanvas);
+        var buffer = new TerminalBuffer(40, 10);
+        buffer.Write("commit abcdef1234 message\r\nAuthor: fallenwood\r\nDate: today\r\n\r\n    visible output");
+        using var view = new TerminalView(15);
+        Assert.Equal("abcdef1234", view.WordAt(buffer, (9, 0)));
+        var palette = new TerminalPalette(SkiaSharp.SKColors.White, SkiaSharp.SKColors.Black, SkiaSharp.SKColors.Blue, SkiaSharp.SKColors.Black);
+        void Draw()
+        {
+            view.SetHints([], string.Empty);
+            view.SetMatches([], -1);
+            view.SetCustomShader(null);
+            Assert.True(renderer.Draw(framebuffer.X, framebuffer.Y, canvas =>
+            {
+                var save = canvas.Save();
+                canvas.Clear(SkiaSharp.SKColors.White);
+                canvas.Scale(framebuffer.X / 320f, framebuffer.Y / 240f);
+                // A nested component must not leave a scaled state on a reusable GPU surface.
+                canvas.Save();
+                view.Draw(canvas, buffer, new SkiaSharp.SKRect(12, 50, 308, 228), palette, true, false);
+                canvas.RestoreToCount(save);
+            }));
+        }
+        Draw();
+        window.IsVisible = true;
+        for (var frame = 0; frame < 4; frame++)
+        {
+            window.DoEvents();
+            Draw();
+            Thread.Sleep(100);
+        }
+        var first = CaptureWindow(hwnd);
+        Assert.True(first.Dark > 100, $"Expected terminal text in the native frame; got {first.Dark} dark pixels.");
+        Assert.True(first.Blue > 30, $"Expected selected text in the native frame; got {first.Blue} blue pixels.");
+        for (var frame = 0; frame < 8; frame++)
+        {
+            window.DoEvents();
+            Draw();
+            Thread.Sleep(65);
+            var current = CaptureWindow(hwnd);
+            Assert.Equal(first.Dark, current.Dark);
+            Assert.Equal(first.Blue, current.Blue);
+            Assert.Equal(first.Pixels, current.Pixels);
+        }
+    }
+
+    private static (int Dark, int Blue, byte[] Pixels) CaptureWindow(nint hwnd)
+    {
+        Assert.True(GetWindowRect(hwnd, out var bounds));
+        var width = bounds.Right - bounds.Left;
+        var height = bounds.Bottom - bounds.Top;
+        var dc = GetDC(hwnd);
+        Assert.NotEqual(0, dc);
+        var memory = CreateCompatibleDC(dc);
+        var bitmap = CreateCompatibleBitmap(dc, width, height);
+        var previous = SelectObject(memory, bitmap);
+        try
+        {
+            Assert.True(PrintWindow(hwnd, memory, 2));
+            var pixels = new byte[width * height * 4];
+            var header = new BitmapInfo { Size = 40, Width = width, Height = -height, Planes = 1, BitCount = 32 };
+            Assert.Equal(height, GetDIBits(memory, bitmap, 0, (uint)height, pixels, ref header, 0));
+            var dark = 0;
+            var blue = 0;
+            var region = new List<byte>();
+            for (var y = 45; y < height - 10; y++)
+            for (var x = 10; x < width - 10; x++)
+            {
+                var index = (y * width + x) * 4;
+                if (pixels[index] < 100 && pixels[index + 1] < 100 && pixels[index + 2] < 100) dark++;
+                if (pixels[index] > 150 && pixels[index + 1] < 180 && pixels[index + 2] < 180) blue++;
+                region.AddRange(pixels.AsSpan(index, 4));
+            }
+            return (dark, blue, region.ToArray());
+        }
+        finally
+        {
+            SelectObject(memory, previous);
+            DeleteObject(bitmap);
+            DeleteDC(memory);
+            ReleaseDC(hwnd, dc);
+        }
+    }
+
     [WindowsNativeFact(wgpu: true)]
     public void WindowsWgpuUsesDirectCompositionWhenItCannotPresentAlpha()
     {
@@ -318,6 +419,17 @@ public sealed class NativeWindowChromeTests
     }
 
     [StructLayout(LayoutKind.Sequential)]
+    private struct BitmapInfo
+    {
+        public uint Size;
+        public int Width, Height;
+        public ushort Planes, BitCount;
+        public uint Compression, ImageSize;
+        public int XPixelsPerMeter, YPixelsPerMeter;
+        public uint ColorsUsed, ColorsImportant;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
     private struct MonitorInfo
     {
         public int Size;
@@ -348,6 +460,33 @@ public sealed class NativeWindowChromeTests
 
     [DllImport("user32.dll")]
     private static extern bool GetWindowRect(nint hwnd, out NativeWindowChrome.NativeRect rect);
+
+    [DllImport("user32.dll")]
+    private static extern nint GetDC(nint hwnd);
+
+    [DllImport("user32.dll")]
+    private static extern int ReleaseDC(nint hwnd, nint dc);
+
+    [DllImport("user32.dll")]
+    private static extern bool PrintWindow(nint hwnd, nint dc, uint flags);
+
+    [DllImport("gdi32.dll")]
+    private static extern nint CreateCompatibleDC(nint dc);
+
+    [DllImport("gdi32.dll")]
+    private static extern nint CreateCompatibleBitmap(nint dc, int width, int height);
+
+    [DllImport("gdi32.dll")]
+    private static extern nint SelectObject(nint dc, nint value);
+
+    [DllImport("gdi32.dll")]
+    private static extern bool DeleteObject(nint value);
+
+    [DllImport("gdi32.dll")]
+    private static extern bool DeleteDC(nint dc);
+
+    [DllImport("gdi32.dll")]
+    private static extern int GetDIBits(nint dc, nint bitmap, uint start, uint lines, [Out] byte[] pixels, ref BitmapInfo info, uint usage);
 
     [DllImport("user32.dll")]
     private static extern int GetSystemMetrics(int index);

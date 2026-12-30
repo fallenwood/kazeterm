@@ -100,7 +100,7 @@ internal sealed partial class Application : IDisposable
         this.window.FocusChanged += focused =>
         {
             this.inputController.Keyboard.StopRepeat();
-            this.layout.ActiveSession?.SetFocus(focused);
+            this.layout.SetWindowFocus(focused);
         };
         this.window.Closing += this.Close;
         this.manager.Add(this);

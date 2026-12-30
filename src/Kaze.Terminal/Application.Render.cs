@@ -30,22 +30,28 @@ internal sealed partial class Application
 
         void DrawFrame(SKCanvas canvas)
         {
-            canvas.Save();
-            canvas.Clear(transparent ? SKColors.Transparent : palette.Background.WithAlpha(255));
-            canvas.Scale(scale.X, scale.Y);
-            if (fadeLayer)
+            var save = canvas.Save();
+            try
             {
-                using var paint = new SKPaint { Color = SKColors.White.WithAlpha((byte)Math.Round(255 * fade)) };
-                canvas.SaveLayer(paint);
+                canvas.Clear(transparent ? SKColors.Transparent : palette.Background.WithAlpha(255));
+                canvas.Scale(scale.X, scale.Y);
+                if (fadeLayer)
+                {
+                    using var paint = new SKPaint { Color = SKColors.White.WithAlpha((byte)Math.Round(255 * fade)) };
+                    canvas.SaveLayer(paint);
+                }
+                this.ui.Render(canvas, new UiRect(0, 0, width, height), now);
+                if (fadeLayer) canvas.Restore();
+                if (!this.nativeOpacity && fade < 1 && !transparent)
+                {
+                    using var paint = new SKPaint { Color = palette.Background.WithAlpha((byte)Math.Round(255 * (1 - fade))) };
+                    canvas.DrawRect(0, 0, width, height, paint);
+                }
             }
-            this.ui.Render(canvas, new UiRect(0, 0, width, height), now);
-            if (fadeLayer) canvas.Restore();
-            if (!this.nativeOpacity && fade < 1 && !transparent)
+            finally
             {
-                using var paint = new SKPaint { Color = palette.Background.WithAlpha((byte)Math.Round(255 * (1 - fade))) };
-                canvas.DrawRect(0, 0, width, height, paint);
+                canvas.RestoreToCount(save);
             }
-            canvas.Restore();
         }
 
         if (!renderer.SupportsDirectCanvas || !renderer.Draw(size.X, size.Y, DrawFrame))

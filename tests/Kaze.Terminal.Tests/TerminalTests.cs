@@ -142,7 +142,7 @@ public sealed class TerminalTests
     }
 
     [Fact]
-    public void ScrollbackResizesWrappedRowsAndClipsWideCells()
+    public void ScrollbackReflowsWideCellsWithoutClipping()
     {
         var buffer = new TerminalBuffer(4, 2, 3);
         buffer.Write("AB界\r\nC\r\nD\r\nE\r\nF");
@@ -151,14 +151,13 @@ public sealed class TerminalTests
         Assert.Equal(0, buffer.GetCellAt(3, -3).Width);
 
         buffer.Resize(3, 3);
-        Assert.Equal("A", buffer.GetCellAt(0, -3).Text);
-        Assert.Equal("B", buffer.GetCellAt(1, -3).Text);
-        Assert.Equal(new TerminalCell(string.Empty, default, 1), buffer.GetCellAt(2, -3));
+        Assert.Equal("界", buffer.GetCellAt(0, -3).Text);
+        Assert.Equal(0, buffer.GetCellAt(1, -3).Width);
         Assert.Equal("C", buffer.GetCellAt(0, -2).Text);
         Assert.Equal("D", buffer.GetCellAt(0, -1).Text);
 
         buffer.Resize(6, 4);
-        Assert.Equal(new TerminalCell(string.Empty, default, 1), buffer.GetCellAt(2, -3));
+        Assert.Equal("界", buffer.GetCellAt(0, -3).Text);
         Assert.Equal(new TerminalCell(string.Empty, default, 1), buffer.GetCellAt(5, -3));
         buffer.Write("\u001b[4;1H\r\nG");
         Assert.Equal("C", buffer.GetCellAt(0, -3).Text);
@@ -166,9 +165,10 @@ public sealed class TerminalTests
         Assert.Equal("E", buffer.GetCellAt(0, -1).Text);
 
         buffer.Resize(3, 2);
-        Assert.Equal("C", buffer.GetCellAt(0, -3).Text);
-        Assert.Equal("D", buffer.GetCellAt(0, -2).Text);
-        Assert.Equal("E", buffer.GetCellAt(0, -1).Text);
+        Assert.Equal("E", buffer.GetCellAt(0, -3).Text);
+        Assert.Equal("F", buffer.GetCellAt(0, -2).Text);
+        Assert.Equal(string.Empty, buffer.GetCellAt(0, -1).Text);
+        Assert.Equal("G", buffer.GetCell(0, 1).Text);
     }
 
     [Theory]

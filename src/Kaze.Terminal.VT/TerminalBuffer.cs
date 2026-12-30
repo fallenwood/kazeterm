@@ -629,20 +629,21 @@ public sealed class TerminalBuffer
             var oldRows = this.Rows;
             var oldBottom = this.bottom;
 
-            if (!this.alternateActive && oldColumns != columns && this.HasWrappedActiveLines())
+            if (this.alternateActive)
             {
-                this.ReflowActiveScreen(oldColumns, columns, rows);
-                this.savedLines = ResizeLines(this.savedLines, this.savedLines.Length, rows, oldColumns, columns);
-                this.savedLineWraps = ResizeWraps(this.savedLineWraps, rows, true);
-                this.scrollback.Resize(columns);
-            }
-            else
-            {
+                this.wrapPending = false;
                 this.lines = ResizeLines(this.lines, oldRows, rows, oldColumns, columns);
                 this.lineWraps = ResizeWraps(this.lineWraps, rows, oldColumns != columns);
-                this.savedLines = ResizeLines(this.savedLines, this.savedLines.Length, rows, oldColumns, columns);
-                this.savedLineWraps = ResizeWraps(this.savedLineWraps, rows, oldColumns != columns);
-                if (oldColumns != columns) this.scrollback.Resize(columns);
+                if (oldColumns != columns || oldRows != rows)
+                {
+                    this.ReflowScreen(this.savedLines, this.savedLineWraps, oldColumns, columns, rows, this.savedX, this.savedY, false, this.savedScrollback,
+                        out this.savedLines, out this.savedLineWraps, out this.savedX, out this.savedY, out _, out this.savedScrollback);
+                }
+            }
+            else if (oldColumns != columns || oldRows != rows)
+            {
+                this.ReflowScreen(this.lines, this.lineWraps, oldColumns, columns, rows, this.x, this.y, this.wrapPending, this.scrollOffset,
+                    out this.lines, out this.lineWraps, out this.x, out this.y, out this.wrapPending, out this.scrollOffset);
             }
 
             this.lineVersions = new int[rows];
@@ -658,151 +659,240 @@ public sealed class TerminalBuffer
             this.top = Math.Min(this.top, rows - 1);
             this.bottom = oldBottom == oldRows - 1 ? rows - 1 : Math.Min(oldBottom, rows - 1);
             this.scrollOffset = Math.Min(this.scrollOffset, this.scrollback.Count);
-            this.wrapPending = false;
         }
     }
 
-    private bool HasWrappedActiveLines()
+    private void ReflowScreen(CompactLine?[] screen, TerminalLineWrap[] wraps, int oldColumns, int columns, int rows,
+        int cursorX, int cursorY, bool pending, int offset, out CompactLine?[] nextScreen, out TerminalLineWrap[] nextWraps,
+        out int nextX, out int nextY, out bool nextPending, out int nextOffset)
     {
-        for (var row = 0; row < this.lineWraps.Length; row++)
-            if ((this.lineWraps[row] & TerminalLineWrap.Wrapped) != 0) return true;
-        return false;
-    }
-
-    private void ReflowActiveScreen(int oldColumns, int newColumns, int newRows)
-    {
-        // Determine last non-empty row (at least cursor row)
-        var lastRow = this.y;
-        for (var row = this.lines.Length - 1; row > lastRow; row--)
+        var history = this.scrollback.Count;
+        var oldRows = screen.Length;
+        var end = Math.Min(oldRows - 1, cursorY);
+        foreach (var placement in this.Graphics.Placements)
+            if (placement.Row >= 0) end = Math.Max(end, Math.Min(oldRows - 1, placement.Row + placement.Rows - 1));
+        for (var row = oldRows - 1; row > end; row--)
+            if (screen[row] is { } line && ReflowContentEnd(line, oldColumns) > 0) { end = row; break; }
+        if (end < 0 && oldRows > 0) end = 0;
+        var total = history + (oldRows == 0 ? 0 : end + 1);
+        var rowPositions = new (int Row, int Column)[total];
+        var output = new List<CompactLine?>(total);
+        var outputWraps = new List<TerminalLineWrap>(total);
+        var cursorPosition = (Row: 0, Column: 0);
+        var cursorAfter = false;
+        var requests = new Dictionary<int, List<int>>();
+        var offsets = new Dictionary<(int Row, int Column), int>();
+        var mapped = new Dictionary<(int Row, int Column), (int Row, int Column)>();
+        var origin = this.scrollbackSequence - history;
+        void Request(long? absolute, int column)
         {
-            if (this.lines[row] is { } line && ContentEnd(line.Cells, oldColumns) > 0) { lastRow = row; break; }
+            if (absolute is not { } value || value < origin || value >= origin + total) return;
+            var row = (int)(value - origin);
+            if (!requests.TryGetValue(row, out var columns)) requests[row] = columns = [];
+            if (!columns.Contains(column)) columns.Add(column);
+        }
+        foreach (var block in this.Protocols.ShellIntegration.Blocks)
+        {
+            Request(block.PromptRow, block.PromptColumn);
+            Request(block.InputStartRow, block.InputStartColumn);
+            Request(block.OutputStartRow, block.OutputStartColumn);
+            Request(block.OutputEndRow, block.OutputEndColumn);
         }
 
-        var reflowedLines = new List<CompactLine?>(lastRow + 1);
-        var reflowedWraps = new List<TerminalLineWrap>(lastRow + 1);
-        var newCursorX = this.x;
-        var newCursorY = this.y;
-        var cursorMapped = false;
+        CompactLine? Source(int index) => index < history ? this.scrollback.GetLine(index) : screen[index - history];
+        TerminalLineWrap Wrap(int index) => index < history ? this.scrollback.GetWrap(index) : wraps[index - history];
 
-        var rowIndex = 0;
-        while (rowIndex <= lastRow)
+        for (var first = 0; first < total;)
         {
-            var groupStart = rowIndex;
-            while (rowIndex < lastRow && (this.lineWraps[rowIndex] & TerminalLineWrap.Wrapped) != 0)
-                rowIndex++;
-            var groupEnd = rowIndex;
-            rowIndex++;
-
-            var cursorInGroup = this.y >= groupStart && this.y <= groupEnd;
-            var cursorLogicalOffset = -1;
-
-            // Flatten logical line cells
-            var flatCells = new List<(CompactCell Cell, int Link, CompactExtendedStyle Ext)>();
-            for (var r = groupStart; r <= groupEnd; r++)
+            var last = first;
+            while (last + 1 < total && (Wrap(last) & TerminalLineWrap.Wrapped) != 0) last++;
+            var flat = new List<(CompactCell Cell, int Link, CompactExtendedStyle Extended)>();
+            var starts = new int[last - first + 1];
+            var groupCursor = -1;
+            var firstLine = Source(first);
+            var styledBlank = last == first && firstLine is { } blankLine && IsStyledBlank(blankLine, oldColumns);
+            for (var physical = first; physical <= last; physical++)
             {
-                var line = this.lines[r];
-                var wrap = this.lineWraps[r];
-                var isWrapped = r < groupEnd;
-                int limit;
-                if (line is null) limit = 0;
-                else if (isWrapped)
+                var local = physical - first;
+                starts[local] = flat.Count;
+                var line = physical == first ? firstLine : Source(physical);
+                var wrapped = physical < last;
+                var physicalLimit = line is null ? 0 : wrapped ? (Wrap(physical) & TerminalLineWrap.Padding) != 0 ? oldColumns - 1 : oldColumns : ReflowContentEnd(line, oldColumns);
+                var cursor = physical == history + cursorY && oldRows > 0;
+                if (cursor && cursorX > physicalLimit && !styledBlank) physicalLimit = Math.Min(oldColumns, cursorX);
+                if (requests.TryGetValue(physical, out var requested))
+                    foreach (var column in requested) offsets[(physical, column)] = flat.Count;
+                for (var column = 0; column < physicalLimit; column++)
                 {
-                    limit = (wrap & TerminalLineWrap.Padding) != 0 ? oldColumns - 1 : oldColumns;
+                    var cell = line is null ? CompactCell.Blank : NormalizeCell(line.Cells, column);
+                    if (cell.Width == 0)
+                    {
+                        if (requests.TryGetValue(physical, out var trailingColumns) && trailingColumns.Contains(column) && flat.Count > 0) offsets[(physical, column)] = flat.Count - 1;
+                        continue;
+                    }
+                    if (requests.TryGetValue(physical, out var requestedColumns) && requestedColumns.Contains(column)) offsets[(physical, column)] = flat.Count;
+                    if (cursor && column == cursorX) groupCursor = flat.Count;
+                    flat.Add((cell, cell.HasLink ? line!.GetHyperlink(column) : 0, cell.HasExtendedStyle ? line!.GetExtendedStyle(column) : default));
                 }
-                else
+                if (requests.TryGetValue(physical, out var remaining))
+                    foreach (var column in remaining)
+                        if (column >= physicalLimit) offsets[(physical, column)] = flat.Count;
+                if (cursor && groupCursor < 0) groupCursor = flat.Count;
+                if (cursor && pending && cursorX == oldColumns - 1)
                 {
-                    limit = ContentEnd(line.Cells, oldColumns);
-                    if (cursorInGroup && r == this.y && this.x > limit) limit = Math.Min(oldColumns, this.x);
+                    groupCursor = flat.Count;
+                    cursorAfter = true;
                 }
-
-                for (var c = 0; c < limit; c++)
-                {
-                    if (cursorInGroup && r == this.y && c == this.x) cursorLogicalOffset = flatCells.Count;
-                    var cell = line is not null ? NormalizeCell(line.Cells, c) : CompactCell.Blank;
-                    if (cell.Width == 0) continue; // trailing half of wide char
-                    var link = line is not null && cell.HasLink ? line.GetHyperlink(c) : 0;
-                    var ext = line is not null && cell.HasExtendedStyle ? line.GetExtendedStyle(c) : default;
-                    flatCells.Add((cell, link, ext));
-                }
-                if (cursorInGroup && r == this.y && cursorLogicalOffset < 0) cursorLogicalOffset = flatCells.Count;
             }
 
-            if (flatCells.Count == 0)
-            {
-                if (cursorInGroup) { newCursorX = 0; newCursorY = reflowedLines.Count; cursorMapped = true; }
-                reflowedLines.Add(null);
-                reflowedWraps.Add(TerminalLineWrap.None);
-                continue;
-            }
-
-            var currentLine = new CompactLine(newColumns, this.nextRowId++);
+            var outputStart = output.Count;
+            var outputPositions = new List<int> { 0 };
+            CompactLine? current = null;
             var col = 0;
-            for (var i = 0; i < flatCells.Count; i++)
+            if (styledBlank)
             {
-                var (cell, link, ext) = flatCells[i];
-                var width = Math.Max(1, cell.Width);
-                if (width == 2 && col == newColumns - 1)
+                var source = firstLine!;
+                current = new CompactLine(columns, source.Id != 0 ? source.Id : this.nextRowId++);
+                for (var column = 0; column < Math.Min(oldColumns, columns); column++)
                 {
-                    reflowedLines.Add(currentLine);
-                    reflowedWraps.Add(TerminalLineWrap.Wrapped | TerminalLineWrap.Padding);
-                    currentLine = new CompactLine(newColumns, this.nextRowId++);
-                    col = 0;
+                    current.Cells[column] = source.Cells[column];
+                    if (source.Cells[column].HasLink) current.SetHyperlink(column, source.GetHyperlink(column));
+                    if (source.Cells[column].HasExtendedStyle) current.SetExtendedStyle(column, source.GetExtendedStyle(column));
                 }
-                if (cursorInGroup && i == cursorLogicalOffset)
+                if (columns > oldColumns && ReflowContentEnd(source, oldColumns) == oldColumns)
                 {
-                    newCursorX = col;
-                    newCursorY = reflowedLines.Count;
-                    cursorMapped = true;
-                }
-                currentLine.Cells[col] = cell;
-                if (link != 0) currentLine.SetHyperlink(col, link);
-                if (!ext.IsDefault) currentLine.SetExtendedStyle(col, ext);
-                if (width == 2 && col + 1 < newColumns)
-                {
-                    var trailingStyle = cell.Style;
-                    currentLine.Cells[col + 1] = CompactCell.Empty(in trailingStyle, 0);
-                }
-                col += width;
-                if (col >= newColumns && i + 1 < flatCells.Count)
-                {
-                    reflowedLines.Add(currentLine);
-                    reflowedWraps.Add(TerminalLineWrap.Wrapped);
-                    currentLine = new CompactLine(newColumns, this.nextRowId++);
-                    col = 0;
+                    var cell = source.Cells[oldColumns - 1];
+                    for (var column = oldColumns; column < columns; column++)
+                    {
+                        current.Cells[column] = cell;
+                        if (cell.HasLink) current.SetHyperlink(column, source.GetHyperlink(oldColumns - 1));
+                        if (cell.HasExtendedStyle) current.SetExtendedStyle(column, source.GetExtendedStyle(oldColumns - 1));
+                    }
                 }
             }
-            if (cursorInGroup && !cursorMapped)
+            else
             {
-                newCursorX = Math.Min(col, newColumns - 1);
-                newCursorY = reflowedLines.Count;
-                cursorMapped = true;
+                var firstId = firstLine?.Id ?? 0;
+                for (var index = 0; index < flat.Count; index++)
+                {
+                    var entry = flat[index];
+                    var width = Math.Max(1, entry.Cell.Width);
+                    if (width == 2 && col == columns - 1 || col == columns)
+                    {
+                        output.Add(current);
+                        outputWraps.Add(TerminalLineWrap.Wrapped | (width == 2 && col == columns - 1 ? TerminalLineWrap.Padding : TerminalLineWrap.None));
+                        outputPositions.Add(index);
+                        current = null;
+                        col = 0;
+                    }
+                    if (current is null) current = new CompactLine(columns, firstId != 0 ? firstId : this.nextRowId++);
+                    firstId = 0;
+                    current.Cells[col] = entry.Cell;
+                    if (entry.Link != 0) current.SetHyperlink(col, entry.Link);
+                    if (!entry.Extended.IsDefault) current.SetExtendedStyle(col, entry.Extended);
+                    if (width == 2)
+                    {
+                        var style = entry.Cell.GetStyle(entry.Extended.UnderlineColor, entry.Extended.UnderlineStyle, entry.Extended.ExtendedAttributes);
+                        current.Cells[col + 1] = CompactCell.Empty(in style, 0);
+                        if (entry.Cell.HasExtendedStyle) current.SetExtendedStyle(col + 1, entry.Extended);
+                    }
+                    col += width;
+                }
             }
-            reflowedLines.Add(currentLine);
-            reflowedWraps.Add(TerminalLineWrap.None);
+            if (current is not null || flat.Count == 0 || styledBlank)
+            {
+                output.Add(current);
+                outputWraps.Add(TerminalLineWrap.None);
+            }
+
+            (int Row, int Column) Position(int index)
+            {
+                var low = 0;
+                var high = outputPositions.Count - 1;
+                while (low < high)
+                {
+                    var middle = (low + high + 1) / 2;
+                    if (outputPositions[middle] <= index) low = middle;
+                    else high = middle - 1;
+                }
+                var position = low;
+                var start = outputPositions[position];
+                var column = 0;
+                for (var value = start; value < index; value++) column += Math.Max(1, flat[value].Cell.Width);
+                return (outputStart + position, column);
+            }
+            for (var physical = first; physical <= last; physical++)
+            {
+                rowPositions[physical] = Position(starts[physical - first]);
+                if (requests.TryGetValue(physical, out var requested))
+                    foreach (var column in requested)
+                    {
+                        if (styledBlank) mapped[(physical, column)] = (outputStart, Math.Min(column, columns - 1));
+                        else mapped[(physical, column)] = Position(offsets[(physical, column)]);
+                    }
+            }
+            if (groupCursor >= 0) cursorPosition = Position(groupCursor);
+            if (styledBlank && groupCursor >= 0) cursorPosition = (outputStart, cursorX);
+            first = last + 1;
         }
 
-        // Push excess top lines into scrollback if reflowed lines exceed newRows
-        var overflow = Math.Max(0, reflowedLines.Count - newRows);
-        for (var i = 0; i < overflow; i++)
+        var anchor = offset > 0 && history > 0 ? Math.Clamp(history - offset, 0, total - 1) : history;
+        var split = history < total ? rowPositions[history].Row : output.Count;
+        if (oldRows > 0 && cursorY < oldRows && cursorPosition.Row >= split + rows) split = cursorPosition.Row - rows + 1;
+        split = Math.Clamp(split, 0, output.Count);
+        nextScreen = new CompactLine?[rows];
+        nextWraps = new TerminalLineWrap[rows];
+        var available = Math.Min(rows, output.Count - split);
+        for (var row = 0; row < available; row++)
         {
-            this.scrollbackSequence++;
-            this.Recycle(this.scrollback.Add(reflowedLines[i], reflowedWraps[i]));
+            nextScreen[row] = output[split + row];
+            nextWraps[row] = outputWraps[split + row];
         }
-        var nextLines = new CompactLine?[newRows];
-        var nextWraps = new TerminalLineWrap[newRows];
-        var remaining = Math.Min(newRows, reflowedLines.Count - overflow);
-        for (var i = 0; i < remaining; i++)
+        var replacement = CreateScrollback(this.CurrentMode, this.scrollback.Limit, columns);
+        var limit = replacement.Limit < 0 && this.CurrentMode == TerminalScrollbackMode.RingBuffer ? 0 : replacement.Limit;
+        var retained = limit < 0 ? split : Math.Min(split, limit);
+        for (var row = split - retained; row < split; row++) replacement.Add(output[row], outputWraps[row]);
+        if (oldColumns != columns) this.linePool.Clear();
+        this.scrollback = replacement;
+        nextX = Math.Clamp(cursorPosition.Column, 0, columns - 1);
+        nextY = Math.Clamp(cursorPosition.Row - split, 0, rows - 1);
+        nextPending = (pending && cursorAfter || cursorPosition.Column == columns) && this.autoWrap;
+        if (offset > 0 && history > 0 && anchor < rowPositions.Length)
+            nextOffset = Math.Clamp(split - rowPositions[anchor].Row, 0, retained);
+        else nextOffset = 0;
+        var shifted = split - history;
+        this.Graphics.Reflow(row => row >= -history && row < total - history ? rowPositions[history + row].Row - split : row - shifted);
+        this.Protocols.ShellIntegration.Reflow((absolute, column) =>
         {
-            nextLines[i] = reflowedLines[overflow + i];
-            nextWraps[i] = reflowedWraps[overflow + i];
-        }
-        this.lines = nextLines;
-        this.lineWraps = nextWraps;
-        if (cursorMapped)
+            if (absolute < origin || absolute >= origin + total) return (absolute + shifted, column);
+            var physical = (int)(absolute - origin);
+            var position = mapped.GetValueOrDefault((physical, column), rowPositions[physical]);
+            return (origin + position.Row, position.Column);
+        });
+        this.scrollbackSequence += shifted;
+        this.Protocols.ShellIntegration.Prune(this.scrollbackSequence - replacement.Count);
+    }
+
+    private static bool IsStyledBlank(CompactLine line, int columns)
+    {
+        var styled = false;
+        for (var column = 0; column < columns; column++)
         {
-            this.x = Math.Clamp(newCursorX, 0, newColumns - 1);
-            this.y = Math.Clamp(newCursorY - overflow, 0, newRows - 1);
+            var cell = line.Cells[column];
+            if (cell.Code != 0) return false;
+            styled |= (cell.Flags & ~CompactCell.WidthMask) != 0 || cell.Attributes != 0 || !line.GetExtendedStyle(column).IsDefault || line.GetHyperlink(column) != 0;
         }
+        return styled;
+    }
+
+    private static int ReflowContentEnd(CompactLine line, int columns)
+    {
+        for (var column = columns - 1; column >= 0; column--)
+        {
+            var cell = line.Cells[column];
+            if (cell.Code != 0 || (cell.Flags & ~CompactCell.WidthMask) != 0 || cell.Attributes != 0 || line.GetHyperlink(column) != 0 || !line.GetExtendedStyle(column).IsDefault) return column + 1;
+        }
+        return 0;
     }
 
     public void Write(ReadOnlySpan<byte> bytes) => this.WriteCore(bytes, false);
@@ -1290,7 +1380,7 @@ public sealed class TerminalBuffer
                     var codepoint = char.ConvertToUtf32(text[^1], value);
                     var wide = codepoint is >= 0x1f300 and <= 0x1faff or >= 0x20000 and <= 0x3fffd;
                     var original = cells[index];
-                    var originalStyle = original.Style;
+                    var originalStyle = line.GetStyle(index);
                     var originalLink = original.HasLink ? line.GetHyperlink(index) : 0;
                     if (text.Length > 1 && text[^2] == '\u200d')
                     {
@@ -1345,7 +1435,7 @@ public sealed class TerminalBuffer
                 if (index >= 0 && !cells[index].IsEmpty)
                 {
                     var original = cells[index];
-                    var originalStyle = original.Style;
+                    var originalStyle = line.GetStyle(index);
                     var combined = this.ResolveText(original) + value;
                     var widthNow = original.Width;
                     if (value == '\ufe0f' && widthNow == 1 && index + 1 < this.Columns && combined.Length > 1)
@@ -1382,7 +1472,7 @@ public sealed class TerminalBuffer
                     if (existing.Length > 0 && existing[^1] == '\u200d')
                     {
                         var original = cells[index];
-                        var originalStyle = original.Style;
+                        var originalStyle = line.GetStyle(index);
                         cells[index] = CompactCell.FromGrapheme(this.graphemes.Intern(existing + value), in originalStyle, original.Width, original.HasLink);
                         return;
                     }

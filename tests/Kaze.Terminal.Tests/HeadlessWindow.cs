@@ -32,6 +32,9 @@ public class HeadlessWindowStub : DispatchProxy
     public bool IsVisible { get; set; }
     public bool TransparentFramebuffer { get; set; }
     public bool IsClosing { get; set; }
+    private event Action<bool>? focusChanged;
+
+    public void RaiseFocus(bool focused) => this.focusChanged?.Invoke(focused);
 
     protected override object? Invoke(MethodInfo? targetMethod, object?[]? args)
     {
@@ -39,6 +42,8 @@ public class HeadlessWindowStub : DispatchProxy
         {
             return null;
         }
+        if (targetMethod.Name == "add_FocusChanged") { this.focusChanged += (Action<bool>)args![0]!; return null; }
+        if (targetMethod.Name == "remove_FocusChanged") { this.focusChanged -= (Action<bool>)args![0]!; return null; }
 
         if (targetMethod.Name.StartsWith("add_", StringComparison.Ordinal) || targetMethod.Name.StartsWith("remove_", StringComparison.Ordinal))
         {

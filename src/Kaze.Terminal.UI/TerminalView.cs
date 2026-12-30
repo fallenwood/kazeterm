@@ -88,8 +88,11 @@ public sealed class TerminalView : IDisposable
 
     public void SetHints(IReadOnlyList<TerminalHint> hints, string typedPrefix = "")
     {
-        this.activeHints = hints ?? [];
-        this.hintPrefix = typedPrefix ?? string.Empty;
+        var next = hints ?? [];
+        var prefix = typedPrefix ?? string.Empty;
+        if (this.hintPrefix == prefix && (ReferenceEquals(this.activeHints, next) || this.activeHints.Count == 0 && next.Count == 0)) return;
+        this.activeHints = next;
+        this.hintPrefix = prefix;
         this.InvalidateRows();
     }
 
@@ -189,8 +192,9 @@ public sealed class TerminalView : IDisposable
 
     public bool SetCustomShader(string? pathOrSource)
     {
+        var revision = this.postShader.Revision;
         var ok = this.postShader.Configure(pathOrSource);
-        this.InvalidateRows();
+        if (revision != this.postShader.Revision) this.InvalidateRows();
         return ok;
     }
 
@@ -218,7 +222,6 @@ public sealed class TerminalView : IDisposable
         this.UseBuffer(buffer);
         this.anchor = start;
         this.end = end;
-        this.InvalidateRows();
     }
 
     public void SetFontSize(float size)
@@ -252,7 +255,6 @@ public sealed class TerminalView : IDisposable
             this.blockSelection = true;
         }
         this.end = position;
-        this.InvalidateRows();
     }
 
     public void Select(TerminalBuffer buffer, (int Column, int Row) position, bool extend = false, bool block = false)
@@ -269,14 +271,13 @@ public sealed class TerminalView : IDisposable
             this.blockSelection = true;
         }
         this.end = (position.Column, position.Row + origin);
-        this.InvalidateRows();
     }
 
-    public void ClearSelection() { this.anchor = this.end = null; this.blockSelection = false; this.InvalidateRows(); }
+    public void ClearSelection() { this.anchor = this.end = null; this.blockSelection = false; }
 
     public void SetMatches(IReadOnlyList<TerminalMatch> values, int selected)
     {
-        if (ReferenceEquals(this.matches, values) && this.matchIndex == selected) return;
+        if (this.matchIndex == selected && (ReferenceEquals(this.matches, values) || this.matches.Count == 0 && values.Count == 0)) return;
         this.matches = values;
         this.matchIndex = selected;
         this.matchesByRow.Clear();
@@ -309,9 +310,17 @@ public sealed class TerminalView : IDisposable
         var end = point.Column + 1;
         while (start > 0 && !this.IsSemanticSeparator(text[start - 1])) start--;
         while (end < text.Length && !this.IsSemanticSeparator(text[end])) end++;
-        this.Select(buffer, (start, point.Row), extend: false, block: false);
-        this.Select(buffer, (end, point.Row), extend: true, block: false);
+        var origin = SelectionOrigin(buffer);
+        this.blockSelection = false;
+        this.anchor = (start, point.Row + origin);
+        this.end = (end, point.Row + origin);
         return text[start..end];
+    }
+
+    public bool SelectionContains(TerminalBuffer buffer, (int Column, int Row) point)
+    {
+        var (start, end) = this.SelectionRange(point.Row, SelectionOrigin(buffer), buffer.Columns);
+        return point.Column >= start && point.Column < end;
     }
 
     public string LineAt(TerminalBuffer buffer, int row)
@@ -329,7 +338,6 @@ public sealed class TerminalView : IDisposable
         this.blockSelection = false;
         this.anchor = (0, first + origin);
         this.end = (endCol, last + origin);
-        this.InvalidateRows();
         return this.SelectedText(buffer);
     }
 
@@ -468,7 +476,7 @@ public sealed class TerminalView : IDisposable
         if (useBitmapCache || usePictureCache)
         {
             if (this.cacheWidth != rect.Width || this.cacheScale != scale || this.cacheOffset != offset || !SamePalette(this.cachePalette, palette) || this.cacheHover != hyperlinkHover
-                || ((this.anchor is not null || this.matchesByRow.Count > 0) && this.lastSelectionOrigin != selectionOrigin))
+                || (this.matchesByRow.Count > 0 && this.lastSelectionOrigin != selectionOrigin))
             {
                 this.cacheWidth = rect.Width;
                 this.cacheScale = scale;
@@ -498,7 +506,7 @@ public sealed class TerminalView : IDisposable
                     this.rowPictureVersions = new long[rows];
                     Array.Fill(this.rowPictureVersions, long.MinValue);
                 }
-                this.RemapCachedPictures(rows);
+                this.RemapCachedPictures(rows, selectionOrigin);
             }
         }
         this.DrawGraphics(canvas, buffer, this.sortedPlacements, originX, originY, false);
@@ -814,9 +822,9 @@ public sealed class TerminalView : IDisposable
         return false;
     }
 
-    private void RemapCachedPictures(int rows)
+    private void RemapCachedPictures(int rows, long selectionOrigin)
     {
-        if (this.anchor is not null || this.matchesByRow.Count > 0 || this.cacheHover is not null) return;
+        if (this.matchesByRow.Count > 0 || this.cacheHover is not null) return;
         this.reusableRowPictures.Clear();
         for (var row = 0; row < rows; row++)
         {
@@ -828,7 +836,7 @@ public sealed class TerminalView : IDisposable
         }
         for (var row = 0; row < rows; row++)
         {
-            var targetVersion = this.snapshot.RowVersion(row);
+            var targetVersion = this.RowCacheKey(row, selectionOrigin, null);
             if (this.reusableRowPictures.Remove(targetVersion, out var reused))
             {
                 this.rowPictures[row] = reused;
@@ -848,13 +856,15 @@ public sealed class TerminalView : IDisposable
     {
         var key = this.snapshot.RowVersion(row);
         if (range is { } span) key = HashCode.Combine(key, span.Start, span.End);
-        if (this.anchor is not null || this.matchesByRow.Count > 0) key = HashCode.Combine(key, selectionOrigin, row);
+        var selection = this.SelectionRange(row, selectionOrigin);
+        if (selection.Start < selection.End) key = HashCode.Combine(key, selection.Start, selection.End);
+        if (this.matchesByRow.Count > 0) key = HashCode.Combine(key, selectionOrigin, row);
         return key;
     }
 
     private void RemapCachedRows(int rows, long selectionOrigin)
     {
-        if (this.anchor is not null || this.matchesByRow.Count > 0 || this.cacheHover is not null) return;
+        if (this.matchesByRow.Count > 0 || this.cacheHover is not null) return;
         this.reusableRowBitmaps.Clear();
         this.freeRowBitmaps.Clear();
         for (var row = 0; row < rows; row++)
@@ -868,7 +878,7 @@ public sealed class TerminalView : IDisposable
         var freeIndex = 0;
         for (var row = 0; row < rows; row++)
         {
-            var targetVersion = this.snapshot.RowVersion(row);
+            var targetVersion = this.RowCacheKey(row, selectionOrigin, null);
             if (this.reusableRowBitmaps.Remove(targetVersion, out var reused))
             {
                 this.rowBitmaps[row] = reused;
@@ -892,6 +902,7 @@ public sealed class TerminalView : IDisposable
     private void DrawRow(SKCanvas canvas, TerminalBuffer buffer, IReadOnlyList<TerminalImagePlacement> placements, float graphicsX, float graphicsY, int row, int columns, float x, float y, long selectionOrigin, TerminalPalette palette, TerminalLinkRange? range, bool middleGraphics)
     {
         var matches = this.matchesByRow.GetValueOrDefault(row - this.snapshot.ScrollOffset);
+        var selection = this.SelectionRange(row, selectionOrigin);
         // Pass 1: coalesce contiguous cells sharing the same non-default background into a single rect.
         var bgStart = -1;
         var bgEnd = 0;
@@ -904,7 +915,7 @@ public sealed class TerminalView : IDisposable
             var foreground = style.Foreground is { } fg ? Color(fg, palette.Ansi) : palette.Foreground;
             var background = style.Background is { } bg ? Color(bg, palette.Ansi) : palette.Background;
             if ((style.Attributes & TerminalAttributes.Inverse) != 0) background = foreground;
-            if (this.IsSelected(column, row, selectionOrigin)) background = palette.Selection;
+            if (column >= selection.Start && column < selection.End) background = palette.Selection;
             if (matches is not null)
             {
                 foreach (var (match, index) in matches)
@@ -1318,24 +1329,25 @@ public sealed class TerminalView : IDisposable
         return sequence - offset;
     }
 
-    private bool IsSelected(int column, int row, long origin)
+    private (int Start, int End) SelectionRange(int row, long origin, int? columns = null)
     {
-        if (this.anchor is not { } start || this.end is not { } end) return false;
+        if (this.anchor is not { } start || this.end is not { } end) return default;
         var stableRow = row + origin;
+        columns ??= this.snapshot.Columns;
+        var width = columns.Value;
         if (this.blockSelection)
         {
-            var topRow = Math.Min(start.Row, end.Row);
-            var bottomRow = Math.Max(start.Row, end.Row);
-            var leftCol = Math.Min(start.Column, end.Column);
-            var rightCol = Math.Max(start.Column, end.Column);
-            if (leftCol == rightCol) rightCol = leftCol + 1;
-            return stableRow >= topRow && stableRow <= bottomRow && column >= leftCol && column < rightCol;
+            if (stableRow < Math.Min(start.Row, end.Row) || stableRow > Math.Max(start.Row, end.Row)) return default;
+            var left = Math.Clamp(Math.Min(start.Column, end.Column), 0, width);
+            var right = Math.Clamp(Math.Max(start.Column, end.Column), 0, width);
+            if (left == right) right = Math.Min(width, left + 1);
+            return (left, right);
         }
         if (end.Row < start.Row || end.Row == start.Row && end.Column < start.Column) (start, end) = (end, start);
-        return stableRow > start.Row && stableRow < end.Row
-            || stableRow == start.Row && stableRow == end.Row && column >= start.Column && column < end.Column
-            || stableRow == start.Row && stableRow < end.Row && column >= start.Column
-            || stableRow == end.Row && stableRow > start.Row && column < end.Column;
+        if (stableRow < start.Row || stableRow > end.Row) return default;
+        var first = stableRow == start.Row ? Math.Clamp(start.Column, 0, width) : 0;
+        var last = stableRow == end.Row ? Math.Clamp(end.Column, 0, width) : width;
+        return (first, last);
     }
 
     private static SKColor Color(TerminalColor color, SKColor[]? ansi)

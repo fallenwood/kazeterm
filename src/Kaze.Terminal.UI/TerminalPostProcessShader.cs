@@ -16,6 +16,7 @@ public sealed class TerminalPostProcessShader : IDisposable
 
     public bool IsActive => this.effect is not null;
     public string? LastError => this.lastError;
+    internal int Revision { get; private set; }
 
     /// <summary>
     /// Configures the shader from either a file path or inline SkSL source code (if it contains "main(").
@@ -35,20 +36,22 @@ public sealed class TerminalPostProcessShader : IDisposable
         {
             if (!File.Exists(trimmed))
             {
+                if (string.Equals(this.sourcePathOrCode, trimmed, StringComparison.Ordinal) && this.lastError is not null) return false;
                 this.Clear();
                 this.sourcePathOrCode = trimmed;
                 this.lastError = $"Shader file not found: {trimmed}";
+                this.Revision++;
                 return false;
             }
             var writeTime = File.GetLastWriteTimeUtc(trimmed);
-            if (string.Equals(this.sourcePathOrCode, trimmed, StringComparison.Ordinal) && this.lastWriteUtc == writeTime && this.effect is not null)
-                return true;
+            if (string.Equals(this.sourcePathOrCode, trimmed, StringComparison.Ordinal) && this.lastWriteUtc == writeTime && (this.effect is not null || this.lastError is not null))
+                return this.effect is not null;
             this.lastWriteUtc = writeTime;
             return this.Compile(trimmed, File.ReadAllText(trimmed));
         }
 
-        if (string.Equals(this.sourcePathOrCode, trimmed, StringComparison.Ordinal) && this.effect is not null)
-            return true;
+        if (string.Equals(this.sourcePathOrCode, trimmed, StringComparison.Ordinal) && (this.effect is not null || this.lastError is not null))
+            return this.effect is not null;
         return this.Compile(trimmed, trimmed);
     }
 
@@ -56,6 +59,7 @@ public sealed class TerminalPostProcessShader : IDisposable
     {
         this.Clear();
         this.sourcePathOrCode = key;
+        this.Revision++;
         var compiled = SKRuntimeEffect.CreateShader(source, out var error);
         if (compiled is null)
         {
@@ -99,6 +103,8 @@ public sealed class TerminalPostProcessShader : IDisposable
 
     public void Clear()
     {
+        if (this.effect is null && this.sourcePathOrCode is null && this.lastError is null) return;
+        this.Revision++;
         this.effect?.Dispose();
         this.effect = null;
         this.sourcePathOrCode = null;

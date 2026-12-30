@@ -189,17 +189,21 @@ public sealed class TerminalPageScrollbackTests
         }
 
         buffer.Resize(2, 3);
-        Assert.Equal("界", buffer.GetCellAt(0, -130).Text);
-        Assert.Equal(0, buffer.GetCellAt(1, -130).Width);
+        Assert.Equal(130, buffer.ScrollbackCount);
+        Assert.Equal("e\u0301", buffer.GetCellAt(0, -130).Text);
+        Assert.Equal("https://example.test/1", buffer.GetCellAt(0, -130).Hyperlink);
+        Assert.Equal("界", buffer.GetCellAt(0, -129).Text);
+        Assert.Equal(0, buffer.GetCellAt(1, -129).Width);
         buffer.Resize(8, 3);
-        Assert.Equal(new TerminalCell(string.Empty, default, 1), buffer.GetCellAt(2, -130));
-        Assert.Equal("https://example.test/2", buffer.GetCellAt(0, -130).Hyperlink);
+        Assert.Equal(65, buffer.ScrollbackCount);
+        Assert.Equal("e\u0301", buffer.GetCellAt(0, -65).Text);
+        Assert.Equal("https://example.test/2", buffer.GetCellAt(0, -1).Hyperlink);
         buffer.Resize(8, 2);
-        Assert.Equal("界", buffer.GetCellAt(0, -130).Text);
+        Assert.Equal("界", buffer.GetCellAt(0, -1).Text);
     }
 
     [Fact]
-    public void PageScrollbackClipsWideCellsAndPreservesStyledBlankRows()
+    public void PageScrollbackReflowsWideCellsAndPreservesStyledBlankRows()
     {
         var buffer = new TerminalBuffer(4, 2, 130, TerminalScrollbackMode.PageBuffer);
         buffer.Write("A界\r\n\u001b[41m\u001b[K\r\n\u001b[0mB\r\nC");
@@ -207,11 +211,12 @@ public sealed class TerminalPageScrollbackTests
         Assert.Equal(0, buffer.GetCellAt(2, -2).Width);
         Assert.Equal(TerminalColor.Ansi[1], buffer.GetCellAt(3, -1).Style.Background);
         buffer.Resize(2, 2);
-        Assert.Equal("A", buffer.GetCellAt(0, -2).Text);
-        Assert.Equal(new TerminalCell(string.Empty, default, 1), buffer.GetCellAt(1, -2));
+        Assert.Equal("A", buffer.GetCellAt(0, -3).Text);
+        Assert.Equal("界", buffer.GetCellAt(0, -2).Text);
+        Assert.Equal(0, buffer.GetCellAt(1, -2).Width);
         Assert.Equal(new TerminalCell(string.Empty, new(Background: TerminalColor.Ansi[1]), 1), buffer.GetCellAt(1, -1));
         buffer.Resize(4, 2);
-        Assert.Equal(new TerminalCell(string.Empty, default, 1), buffer.GetCellAt(1, -2));
+        Assert.Equal("界", buffer.GetCellAt(1, -2).Text);
         Assert.Equal(TerminalColor.Ansi[1], buffer.GetCellAt(1, -1).Style.Background);
     }
 
