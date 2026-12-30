@@ -114,8 +114,13 @@ public sealed class TerminalConfiguration
     public string? CustomShader { get; set; }
     public bool ShellIntegration { get; set; } = true;
     public string Cursor { get; set; } = "block";
+    public const string DefaultSemanticEscapeChars = ",│`|:\"' ()[]{}<>\t";
+
     public string? WorkingDirectory { get; set; }
     public string? DefaultProfile { get; set; }
+    public string SemanticEscapeChars { get; set; } = DefaultSemanticEscapeChars;
+    public string HintAlphabet { get; set; } = TerminalHints.DefaultAlphabet;
+    public List<TerminalHintRule> HintRules { get; set; } = [];
     public List<TerminalProfile> Profiles { get; set; } = [];
     public Dictionary<string, string> Environment { get; set; } = new(StringComparer.Ordinal);
     public Dictionary<string, string> KeyBindings { get; set; } = new(StringComparer.Ordinal);
@@ -150,6 +155,9 @@ public sealed class TerminalConfiguration
         this.BackgroundImage = string.IsNullOrWhiteSpace(this.BackgroundImage) ? null : this.BackgroundImage.Trim();
         this.BackgroundImageFit = this.BackgroundImageFit is "contain" or "stretch" or "center" ? this.BackgroundImageFit : "cover";
         this.CustomShader = string.IsNullOrWhiteSpace(this.CustomShader) ? null : this.CustomShader.Trim();
+        this.SemanticEscapeChars ??= DefaultSemanticEscapeChars;
+        this.HintAlphabet = string.IsNullOrWhiteSpace(this.HintAlphabet) ? TerminalHints.DefaultAlphabet : this.HintAlphabet.Trim();
+        this.HintRules ??= [];
         this.Profiles ??= [];
         this.Environment ??= new(StringComparer.Ordinal);
         this.KeyBindings ??= new(StringComparer.Ordinal);

@@ -50,8 +50,13 @@ public sealed class TerminalView : IDisposable
     private TerminalBuffer? selectionBuffer;
     private (int Column, long Row)? anchor;
     private (int Column, long Row)? end;
+    private bool blockSelection;
     private IReadOnlyList<TerminalMatch> matches = [];
     private int matchIndex = -1;
+    private IReadOnlyList<TerminalHint> activeHints = [];
+    private string hintPrefix = string.Empty;
+    private IReadOnlyList<TerminalHintRule> hintRules = [];
+    private string semanticEscapeChars = TerminalConfiguration.DefaultSemanticEscapeChars;
     private string? fontFamily;
     private string? boldFontFamily;
     private string? italicFontFamily;
@@ -74,6 +79,16 @@ public sealed class TerminalView : IDisposable
     public float BaselineOffset { get => this.baselineOffset; set { var clamped = float.IsFinite(value) ? Math.Clamp(value, -20f, 20f) : 0f; if (this.baselineOffset != clamped) { this.baselineOffset = clamped; this.InvalidateRows(); } } }
     public bool HasActiveCustomShader => this.postShader.IsActive;
     public string? CustomShaderError => this.postShader.LastError;
+    public bool IsBlockSelection => this.blockSelection;
+    public string SemanticEscapeChars { get => this.semanticEscapeChars; set => this.semanticEscapeChars = value ?? TerminalConfiguration.DefaultSemanticEscapeChars; }
+    public IReadOnlyList<TerminalHintRule> HintRules { get => this.hintRules; set => this.hintRules = value ?? []; }
+
+    public void SetHints(IReadOnlyList<TerminalHint> hints, string typedPrefix = "")
+    {
+        this.activeHints = hints ?? [];
+        this.hintPrefix = typedPrefix ?? string.Empty;
+        this.InvalidateRows();
+    }
 
     public TerminalView(float size = 15, string? fontFamily = null)
     {
@@ -171,6 +186,8 @@ public sealed class TerminalView : IDisposable
         this.BaselineOffset = config.BaselineOffset;
         this.MinimumContrast = config.MinimumContrast;
         this.CursorShape = config.Cursor;
+        this.SemanticEscapeChars = config.SemanticEscapeChars;
+        this.HintRules = config.HintRules;
         this.SetBackgroundImage(config.BackgroundImage, config.BackgroundImageOpacity, config.BackgroundImageFit);
         this.SetCustomShader(config.CustomShader);
     }
@@ -201,24 +218,40 @@ public sealed class TerminalView : IDisposable
         return (Math.Clamp((int)((x - originX - 10) / this.CellWidth), 0, buffer.Columns - 1), Math.Clamp((int)((y - originY - 6) / this.CellHeight), 0, buffer.Rows - 1));
     }
 
-    public void Select((int Column, int Row) position, bool extend = false)
+    public void Select((int Column, int Row) position, bool extend = false, bool block = false)
     {
-        if (this.selectionBuffer is { } buffer) { this.Select(buffer, position, extend); return; }
-        if (!extend || this.anchor is null) this.anchor = position;
+        if (this.selectionBuffer is { } buffer) { this.Select(buffer, position, extend, block); return; }
+        if (!extend || this.anchor is null)
+        {
+            this.anchor = position;
+            this.blockSelection = block;
+        }
+        else if (block)
+        {
+            this.blockSelection = true;
+        }
         this.end = position;
         this.InvalidateRows();
     }
 
-    public void Select(TerminalBuffer buffer, (int Column, int Row) position, bool extend = false)
+    public void Select(TerminalBuffer buffer, (int Column, int Row) position, bool extend = false, bool block = false)
     {
         this.UseBuffer(buffer);
         var origin = SelectionOrigin(buffer);
-        if (!extend || this.anchor is null) this.anchor = (position.Column, position.Row + origin);
+        if (!extend || this.anchor is null)
+        {
+            this.anchor = (position.Column, position.Row + origin);
+            this.blockSelection = block;
+        }
+        else if (block)
+        {
+            this.blockSelection = true;
+        }
         this.end = (position.Column, position.Row + origin);
         this.InvalidateRows();
     }
 
-    public void ClearSelection() { this.anchor = this.end = null; this.InvalidateRows(); }
+    public void ClearSelection() { this.anchor = this.end = null; this.blockSelection = false; this.InvalidateRows(); }
 
     public void SetMatches(IReadOnlyList<TerminalMatch> values, int selected)
     {
@@ -241,7 +274,8 @@ public sealed class TerminalView : IDisposable
         this.Select(buffer, (buffer.Columns, buffer.Rows - 1), true);
     }
 
-    public string? HyperlinkAt(TerminalBuffer buffer, (int Column, int Row) point) => TerminalLinks.Find(buffer, point.Column, point.Row)?.Target;
+    public string? HyperlinkAt(TerminalBuffer buffer, (int Column, int Row) point)
+        => TerminalLinks.Find(buffer, point.Column, point.Row, this.hintRules)?.Target;
 
     public string WordAt(TerminalBuffer buffer, (int Column, int Row) point)
     {
@@ -249,20 +283,67 @@ public sealed class TerminalView : IDisposable
         var line = new System.Text.StringBuilder();
         for (var column = 0; column < buffer.Columns; column++) line.Append(buffer.GetCell(column, point.Row).Text ?? " ");
         var text = line.ToString();
-        if (point.Column >= text.Length || !char.IsLetterOrDigit(text[point.Column]) && text[point.Column] != '_') return string.Empty;
+        if (point.Column >= text.Length || this.IsSemanticSeparator(text[point.Column])) return string.Empty;
         var start = point.Column;
         var end = point.Column + 1;
-        while (start > 0 && (char.IsLetterOrDigit(text[start - 1]) || text[start - 1] == '_')) start--;
-        while (end < text.Length && (char.IsLetterOrDigit(text[end]) || text[end] == '_')) end++;
-        this.Select(buffer, (start, point.Row));
-        this.Select(buffer, (end, point.Row), true);
+        while (start > 0 && !this.IsSemanticSeparator(text[start - 1])) start--;
+        while (end < text.Length && !this.IsSemanticSeparator(text[end])) end++;
+        this.Select(buffer, (start, point.Row), extend: false, block: false);
+        this.Select(buffer, (end, point.Row), extend: true, block: false);
         return text[start..end];
     }
+
+    public string LineAt(TerminalBuffer buffer, int row)
+    {
+        this.UseBuffer(buffer);
+        row = Math.Clamp(row, 0, buffer.Rows - 1);
+        var origin = SelectionOrigin(buffer);
+        var first = row;
+        var last = row;
+        while (first > 0 && buffer.GetLineWrap(first - 1 - buffer.ScrollOffset).Wrapped) first--;
+        while (last + 1 < buffer.Rows && buffer.GetLineWrap(last - buffer.ScrollOffset).Wrapped) last++;
+        var endCol = buffer.Columns;
+        while (endCol > 0 && buffer.GetCell(endCol - 1, last).Text is not { Length: > 0 } t || (endCol > 0 && string.IsNullOrWhiteSpace(buffer.GetCell(endCol - 1, last).Text)))
+            endCol--;
+        this.blockSelection = false;
+        this.anchor = (0, first + origin);
+        this.end = (endCol, last + origin);
+        this.InvalidateRows();
+        return this.SelectedText(buffer);
+    }
+
+    private bool IsSemanticSeparator(char ch)
+        => char.IsWhiteSpace(ch) || this.semanticEscapeChars.Contains(ch);
 
     public string SelectedText(TerminalBuffer buffer)
     {
         this.UseBuffer(buffer);
         if (this.anchor is not { } start || this.end is not { } end) return string.Empty;
+        if (this.blockSelection)
+        {
+            var topRow = Math.Min(start.Row, end.Row);
+            var bottomRow = Math.Max(start.Row, end.Row);
+            var leftCol = Math.Min(start.Column, end.Column);
+            var rightCol = Math.Max(start.Column, end.Column);
+            if (leftCol == rightCol) rightCol = Math.Min(buffer.Columns, leftCol + 1);
+            var (seq, _, cnt) = buffer.ScrollbackPosition;
+            var firstBlock = Math.Max(topRow, seq - cnt);
+            var lastBlock = Math.Min(bottomRow, seq + buffer.Rows - 1);
+            var blockSb = new System.Text.StringBuilder();
+            for (var row = firstBlock; row <= lastBlock; row++)
+            {
+                if (row != firstBlock) blockSb.Append('\n');
+                var rowSb = new System.Text.StringBuilder();
+                for (var column = leftCol; column < Math.Min(rightCol, buffer.Columns); column++)
+                {
+                    var cell = buffer.GetCellAt(column, (int)(row - seq));
+                    if (cell.Text is { Length: > 0 }) rowSb.Append(cell.Text);
+                    else if (cell.Width != 0) rowSb.Append(' ');
+                }
+                blockSb.Append(rowSb.ToString().TrimEnd());
+            }
+            return blockSb.ToString();
+        }
         if (end.Row < start.Row || end.Row == start.Row && end.Column < start.Column) (start, end) = (end, start);
         if (start == end) return string.Empty;
         var (sequence, _, count) = buffer.ScrollbackPosition;
@@ -326,7 +407,7 @@ public sealed class TerminalView : IDisposable
     private void DrawCore(SKCanvas canvas, TerminalBuffer buffer, SKRect rect, TerminalPalette palette, bool focused, bool caret, (int Column, int Row)? hyperlinkHover)
     {
         this.UseBuffer(buffer);
-        var link = hyperlinkHover is { } hover ? TerminalLinks.Find(buffer, hover.Column, hover.Row) : null;
+        var link = hyperlinkHover is { } hover ? TerminalLinks.Find(buffer, hover.Column, hover.Row, this.hintRules) : null;
         buffer.SetCellMetrics(this.CellWidth, this.CellHeight);
         if (buffer.Protocols.ForegroundColorOverride is { } fgOverride) palette = palette with { Foreground = new SKColor(fgOverride.R, fgOverride.G, fgOverride.B) };
         if (buffer.Protocols.BackgroundColorOverride is { } bgOverride) palette = palette with { Background = new SKColor(bgOverride.R, bgOverride.G, bgOverride.B, palette.Background.Alpha) };
@@ -534,7 +615,48 @@ public sealed class TerminalView : IDisposable
             }
         }
 
+        this.DrawHintsOverlay(canvas, originX, originY, columns, rows);
         canvas.Restore();
+    }
+
+    private void DrawHintsOverlay(SKCanvas canvas, float originX, float originY, int columns, int rows)
+    {
+        if (this.activeHints.Count == 0) return;
+        for (var i = 0; i < this.activeHints.Count; i++)
+        {
+            var hint = this.activeHints[i];
+            if (this.hintPrefix.Length > 0 && !hint.Label.StartsWith(this.hintPrefix, StringComparison.OrdinalIgnoreCase))
+                continue;
+            // Highlight matched ranges
+            foreach (var range in hint.Ranges)
+            {
+                if (range.Row < 0 || range.Row >= rows) continue;
+                var startCol = Math.Clamp(range.Start, 0, columns);
+                var endCol = Math.Clamp(range.End, startCol, columns);
+                if (endCol <= startCol) continue;
+                var hlRect = new SKRect(
+                    originX + startCol * this.CellWidth,
+                    originY + range.Row * this.CellHeight,
+                    originX + endCol * this.CellWidth,
+                    originY + (range.Row + 1) * this.CellHeight);
+                this.paint.Color = new SKColor(255, 200, 40, 55);
+                canvas.DrawRect(hlRect, this.paint);
+            }
+            // Draw badge at the start of the first visible range
+            if (hint.Ranges.Count == 0) continue;
+            var first = hint.Ranges[0];
+            if (first.Row < 0 || first.Row >= rows || first.Start >= columns) continue;
+            var labelText = hint.Label.ToUpperInvariant();
+            var bx = originX + first.Start * this.CellWidth;
+            var by = originY + first.Row * this.CellHeight;
+            var bw = MathF.Max(this.CellWidth * labelText.Length + 6f, this.CellWidth * 1.4f);
+            var badgeRect = new SKRect(bx, by, bx + bw, by + this.CellHeight);
+            this.paint.Color = new SKColor(250, 200, 40, 245);
+            canvas.DrawRoundRect(badgeRect, 3f, 3f, this.paint);
+            this.paint.Color = new SKColor(20, 20, 24, 255);
+            var baseline = this.BaselineFor(by, this.bold);
+            canvas.DrawText(labelText, bx + 3f, baseline, SKTextAlign.Left, this.bold, this.paint);
+        }
     }
 
     private void DrawBackgroundImage(SKCanvas canvas, SKImage image, SKRect rect, float opacity, string fit)
@@ -1091,8 +1213,17 @@ public sealed class TerminalView : IDisposable
     private bool IsSelected(int column, int row, long origin)
     {
         if (this.anchor is not { } start || this.end is not { } end) return false;
-        if (end.Row < start.Row || end.Row == start.Row && end.Column < start.Column) (start, end) = (end, start);
         var stableRow = row + origin;
+        if (this.blockSelection)
+        {
+            var topRow = Math.Min(start.Row, end.Row);
+            var bottomRow = Math.Max(start.Row, end.Row);
+            var leftCol = Math.Min(start.Column, end.Column);
+            var rightCol = Math.Max(start.Column, end.Column);
+            if (leftCol == rightCol) rightCol = leftCol + 1;
+            return stableRow >= topRow && stableRow <= bottomRow && column >= leftCol && column < rightCol;
+        }
+        if (end.Row < start.Row || end.Row == start.Row && end.Column < start.Column) (start, end) = (end, start);
         return stableRow > start.Row && stableRow < end.Row
             || stableRow == start.Row && stableRow == end.Row && column >= start.Column && column < end.Column
             || stableRow == start.Row && stableRow < end.Row && column >= start.Column

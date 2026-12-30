@@ -15,6 +15,12 @@ internal sealed class TerminalKeyboardController(Application app) : TerminalAppl
     {
         if (this.State.overlay == TerminalIds.CloseWindow) return;
         if (char.IsControl(value) || keyboard.IsKeyPressed(Key.ControlLeft) || keyboard.IsKeyPressed(Key.ControlRight)) return;
+        if (this.State.hintsActive)
+        {
+            var copyMode = keyboard.IsKeyPressed(Key.ShiftLeft) || keyboard.IsKeyPressed(Key.ShiftRight);
+            this.HandleHintChar(value, copyMode);
+            return;
+        }
         if (this.app.ui.Overlay.Input() is not null) { this.app.ui.Overlay.Type(value.ToString()); return; }
         if (this.State.settingsVisible && this.State.settingsDropdown is not null) { this.app.ui.Settings.DropdownType(value); return; }
         if (this.State.settingsSearch) { this.State.settingsQuery += value; this.State.settingsScroll = 0; this.State.settingsSearchIndex = 0; this.app.Invalidate(); return; }
@@ -49,11 +55,12 @@ internal sealed class TerminalKeyboardController(Application app) : TerminalAppl
     {
         if (key is Key.ControlLeft or Key.ControlRight) this.app.inputController.Mouse.ControlChanged(keyboard);
         if (this.repeat is { } current && current.Key == key && ReferenceEquals(current.Keyboard, keyboard)) return;
-        if (key is not (Key.ControlLeft or Key.ControlRight or Key.ShiftLeft or Key.ShiftRight or Key.AltLeft or Key.AltRight)) this.StopRepeat();
+        if (key is not (Key.ControlLeft or Key.ControlRight or Key.ShiftLeft or Key.ShiftRight or Key.AltLeft or Key.AltRight or Key.SuperLeft or Key.SuperRight)) this.StopRepeat();
         var control = keyboard.IsKeyPressed(Key.ControlLeft) || keyboard.IsKeyPressed(Key.ControlRight);
         var shift = keyboard.IsKeyPressed(Key.ShiftLeft) || keyboard.IsKeyPressed(Key.ShiftRight);
         var alt = keyboard.IsKeyPressed(Key.AltLeft) || keyboard.IsKeyPressed(Key.AltRight);
-        if (this.ShouldRepeat(key, control, shift, alt))
+        var super = keyboard.IsKeyPressed(Key.SuperLeft) || keyboard.IsKeyPressed(Key.SuperRight);
+        if (this.ShouldRepeat(key, control, shift, alt, super))
         {
             this.repeat = (keyboard, key, TerminalUiState.Now + InitialRepeatDelay);
         }
@@ -88,17 +95,18 @@ internal sealed class TerminalKeyboardController(Application app) : TerminalAppl
         var control = current.Keyboard.IsKeyPressed(Key.ControlLeft) || current.Keyboard.IsKeyPressed(Key.ControlRight);
         var shift = current.Keyboard.IsKeyPressed(Key.ShiftLeft) || current.Keyboard.IsKeyPressed(Key.ShiftRight);
         var alt = current.Keyboard.IsKeyPressed(Key.AltLeft) || current.Keyboard.IsKeyPressed(Key.AltRight);
-        if (!this.ShouldRepeat(current.Key, control, shift, alt)) { this.StopRepeat(); return; }
+        var super = current.Keyboard.IsKeyPressed(Key.SuperLeft) || current.Keyboard.IsKeyPressed(Key.SuperRight);
+        if (!this.ShouldRepeat(current.Key, control, shift, alt, super)) { this.StopRepeat(); return; }
         this.repeat = (current.Keyboard, current.Key, now + RepeatInterval);
         this.ProcessKeyDown(current.Keyboard, current.Key, 0, TerminalKeyEventType.Repeat);
     }
 
-    private bool ShouldRepeat(Key key, bool control, bool shift, bool alt)
+    private bool ShouldRepeat(Key key, bool control, bool shift, bool alt, bool super = false)
     {
-        if (this.State.overlay == TerminalIds.CloseWindow) return false;
+        if (this.State.overlay == TerminalIds.CloseWindow || this.State.hintsActive) return false;
         if (this.State.keyCapture is not null) return false;
         if (this.State.settingsVisible && this.State.settingsDropdown is not null && key is Key.Up or Key.Down or Key.Home or Key.End) return true;
-        if (TerminalKeyBindings.Resolve(this.app.config.KeyBindings, TerminalKeyBindings.Key(key.ToString(), control, shift, alt)) is not null) return false;
+        if (TerminalKeyBindings.Resolve(this.app.config.KeyBindings, TerminalKeyBindings.Key(key.ToString(), control, shift, alt, super)) is not null) return false;
         if (key is Key.Left or Key.Right or Key.Up or Key.Down or Key.Home or Key.End or Key.PageUp or Key.PageDown)
         {
             return this.State.menu is not null || !this.State.settingsVisible || this.State.settingsSearch || this.State.settingField is not null || key is Key.PageUp or Key.PageDown or Key.Home or Key.End;
@@ -126,7 +134,26 @@ internal sealed class TerminalKeyboardController(Application app) : TerminalAppl
         var shift = keyboard.IsKeyPressed(Key.ShiftLeft) || keyboard.IsKeyPressed(Key.ShiftRight);
         var alt = keyboard.IsKeyPressed(Key.AltLeft) || keyboard.IsKeyPressed(Key.AltRight);
         var super = keyboard.IsKeyPressed(Key.SuperLeft) || keyboard.IsKeyPressed(Key.SuperRight);
-        if (this.app.config.KeyDebug) { this.State.debugKey = (control ? "Ctrl+" : "") + (shift ? "Shift+" : "") + (alt ? "Alt+" : "") + key; this.app.Invalidate(); }
+        if (this.app.config.KeyDebug) { this.State.debugKey = (control ? "Ctrl+" : "") + (shift ? "Shift+" : "") + (alt ? "Alt+" : "") + (super ? "Super+" : "") + key; this.app.Invalidate(); }
+        if (this.State.hintsActive)
+        {
+            if (key == Key.Escape) { this.CloseHints(); return; }
+            if (key == Key.Backspace)
+            {
+                if (this.State.hintInput.Length > 0) this.State.hintInput = this.State.hintInput[..^1];
+                else this.CloseHints();
+                this.app.Invalidate();
+                return;
+            }
+            if (key is Key.ControlLeft or Key.ControlRight or Key.ShiftLeft or Key.ShiftRight or Key.AltLeft or Key.AltRight or Key.SuperLeft or Key.SuperRight) return;
+            if (!control && !alt && !super && key is >= Key.A and <= Key.Z)
+            {
+                this.HandleHintChar((char)('a' + (key - Key.A)), shift);
+                return;
+            }
+            this.CloseHints();
+            return;
+        }
         if (this.State.overlay == TerminalIds.CloseWindow)
         {
             this.app.ui.Overlay.HandleKey(keyboard, key, control, shift);
@@ -150,14 +177,14 @@ internal sealed class TerminalKeyboardController(Application app) : TerminalAppl
         }
         if (this.State.keyCapture is { } capture)
         {
-            if (key is Key.ControlLeft or Key.ControlRight or Key.ShiftLeft or Key.ShiftRight or Key.AltLeft or Key.AltRight) return;
+            if (key is Key.ControlLeft or Key.ControlRight or Key.ShiftLeft or Key.ShiftRight or Key.AltLeft or Key.AltRight or Key.SuperLeft or Key.SuperRight) return;
             if (key == Key.Escape) { this.State.keyCapture = null; this.app.Invalidate(); return; }
-            var shortcut = TerminalKeyBindings.Key(key.ToString(), control, shift, alt);
+            var shortcut = TerminalKeyBindings.Key(key.ToString(), control, shift, alt, super);
             if (TerminalKeyBindings.TrySet(this.app.config.KeyBindings, capture, shortcut, out var keyError)) { this.State.keyCapture = null; this.State.error = null; this.app.ui.Settings.SaveSettings(); }
             else this.State.error = keyError;
             this.app.Invalidate(); return;
         }
-        if (key is Key.ControlLeft or Key.ControlRight or Key.ShiftLeft or Key.ShiftRight or Key.AltLeft or Key.AltRight) return;
+        if (key is Key.ControlLeft or Key.ControlRight or Key.ShiftLeft or Key.ShiftRight or Key.AltLeft or Key.AltRight or Key.SuperLeft or Key.SuperRight) return;
         if (key == Key.Escape)
         {
             if (this.State.overlay is not null)
@@ -202,7 +229,7 @@ internal sealed class TerminalKeyboardController(Application app) : TerminalAppl
             this.State.settingsScroll = key == Key.Home ? 0 : key == Key.End ? int.MaxValue : Math.Max(0, this.State.settingsScroll + (key == Key.PageDown ? this.State.settingsVisibleRows : -this.State.settingsVisibleRows));
             this.app.Invalidate(); return;
         }
-        var action = TerminalKeyBindings.Resolve(this.app.config.KeyBindings, TerminalKeyBindings.Key(key.ToString(), control, shift, alt));
+        var action = TerminalKeyBindings.Resolve(this.app.config.KeyBindings, TerminalKeyBindings.Key(key.ToString(), control, shift, alt, super));
         if (this.State.settingsVisible && action is TerminalIds.Copy or TerminalIds.Paste) return;
         if (action is not null && this.ExecuteAction(action)) return;
         if (control && !shift && key >= Key.Number1 && key <= Key.Number9) { this.app.layout.Activate(Math.Min(this.app.layout.Tabs.Count - 1, key - Key.Number1)); return; }
@@ -246,11 +273,73 @@ internal sealed class TerminalKeyboardController(Application app) : TerminalAppl
             case TerminalIds.NextPrompt: this.app.sessions.JumpToPrompt(previous: false); break;
             case TerminalIds.SelectLastOutput: this.app.sessions.SelectLastCommandOutput(copy: false); break;
             case TerminalIds.CopyLastOutput: this.app.sessions.SelectLastCommandOutput(copy: true); break;
+            case TerminalIds.Hints: this.ToggleHints(); break;
+            case TerminalIds.ZoomPane: if (this.app.layout.Active is { } zoomTab) this.app.layout.ToggleZoom(zoomTab); break;
+            case TerminalIds.EqualizePanes: if (this.app.layout.Active is { } eqTab) this.app.layout.Equalize(eqTab); break;
+            case TerminalIds.ResizePaneLeft: if (this.app.layout.Active is { } rlTab) this.app.layout.ResizePane(rlTab, vertical: true, delta: -0.05f); break;
+            case TerminalIds.ResizePaneRight: if (this.app.layout.Active is { } rrTab) this.app.layout.ResizePane(rrTab, vertical: true, delta: 0.05f); break;
+            case TerminalIds.ResizePaneUp: if (this.app.layout.Active is { } ruTab) this.app.layout.ResizePane(ruTab, vertical: false, delta: -0.05f); break;
+            case TerminalIds.ResizePaneDown: if (this.app.layout.Active is { } rdTab) this.app.layout.ResizePane(rdTab, vertical: false, delta: 0.05f); break;
+            case TerminalIds.CommandPalette:
+                if (this.State.overlay == TerminalIds.CommandPalette) this.app.ui.Overlay.Cancel();
+                else this.app.ui.Overlay.OpenCommandPalette();
+                break;
             case TerminalIds.IncreaseFont: this.app.config.FontSize = Math.Min(40, this.app.config.FontSize + 1); this.app.MarkSettingsDirty(); break;
             case TerminalIds.DecreaseFont: this.app.config.FontSize = Math.Max(8, this.app.config.FontSize - 1); this.app.MarkSettingsDirty(); break;
             case TerminalIds.ResetFont: this.app.config.FontSize = 18; this.app.MarkSettingsDirty(); break;
             default: return false;
         }
         return true;
+    }
+
+    internal void ToggleHints()
+    {
+        if (this.State.hintsActive) { this.CloseHints(); return; }
+        if (this.app.layout.Active?.Active?.Session is not { } session) return;
+        var hints = TerminalHints.Scan(session.Buffer, this.app.config.HintRules, this.app.config.HintAlphabet);
+        if (hints.Count == 0) return;
+        this.State.hintsActive = true;
+        this.State.activeHints = hints;
+        this.State.hintInput = string.Empty;
+        this.app.Invalidate();
+    }
+
+    internal void CloseHints()
+    {
+        this.State.hintsActive = false;
+        this.State.activeHints = [];
+        this.State.hintInput = string.Empty;
+        this.app.Invalidate();
+    }
+
+    private void HandleHintChar(char value, bool forceCopy)
+    {
+        if (!this.State.hintsActive) return;
+        var ch = char.ToLowerInvariant(value);
+        var next = this.State.hintInput + ch;
+        var exact = default(TerminalHint?);
+        var prefixCount = 0;
+        foreach (var hint in this.State.activeHints)
+        {
+            if (hint.Label.Equals(next, StringComparison.OrdinalIgnoreCase)) exact = hint;
+            if (hint.Label.StartsWith(next, StringComparison.OrdinalIgnoreCase)) prefixCount++;
+        }
+        if (exact is { } matched && prefixCount == 1)
+        {
+            var workingDir = this.app.layout.Active?.Active?.Session?.WorkingDirectory;
+            this.CloseHints();
+            if (forceCopy || string.Equals(matched.Action, "copy", StringComparison.OrdinalIgnoreCase))
+                TerminalClipboard.Write(this.app.keyboard, matched.Target);
+            else
+                this.app.inputController.Mouse.OpenTarget(matched.Target, workingDir);
+            return;
+        }
+        if (prefixCount == 0)
+        {
+            this.CloseHints();
+            return;
+        }
+        this.State.hintInput = next;
+        this.app.Invalidate();
     }
 }

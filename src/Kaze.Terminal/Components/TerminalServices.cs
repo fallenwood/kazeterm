@@ -36,6 +36,8 @@ internal sealed class TerminalServices(Application app) : TerminalApplicationPar
         var selected = target is null ? this.app.layout.Active : this.app.manager.Applications.SelectMany(app => app.layout.Tabs).FirstOrDefault(tab => tab.Id == target || tab.DisplayTitle == target);
         if (command == "new") { this.app.sessions.NewTab(); return this.app.layout.Active?.Id ?? ""; }
         if (command == "new-window") { this.app.NewWindow(); return this.app.manager.Count.ToString(); }
+        if (command == "zoom") { if (selected is not null) this.app.layout.ToggleZoom(selected); return TerminalIds.RemoteOk; }
+        if (command == "equalize") { if (selected is not null) this.app.layout.Equalize(selected); return TerminalIds.RemoteOk; }
         if (command == "focus" && selected is not null) { var owner = this.app.manager.Applications.First(app => app.layout.Tabs.Contains(selected)); owner.layout.Activate(owner.layout.Tabs.ToList().IndexOf(selected)); owner.Focus(); return TerminalIds.RemoteOk; }
         if (selected is null) return TerminalStrings.NoMatchingTab;
         if (command == "move" && int.TryParse(text, out var windowIndex) && windowIndex >= 0 && windowIndex < this.app.manager.Count)

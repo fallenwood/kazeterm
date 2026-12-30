@@ -24,6 +24,9 @@ internal static class TerminalKazeConfiguration
         (TerminalIds.NextPane, "focus_next_pane"), (TerminalIds.PreviousPane, "focus_previous_pane"), (TerminalIds.NextTab, "next_tab"), (TerminalIds.PreviousTab, "previous_tab"),
         (TerminalIds.FocusLeft, "focus_pane_left"), (TerminalIds.FocusRight, "focus_pane_right"), (TerminalIds.FocusUp, "focus_pane_up"), (TerminalIds.FocusDown, "focus_pane_down"),
         (TerminalIds.PreviousPrompt, "jump_to_previous_prompt"), (TerminalIds.NextPrompt, "jump_to_next_prompt"), (TerminalIds.CopyLastOutput, "copy_last_output"),
+        (TerminalIds.Hints, "toggle_hints"), (TerminalIds.ZoomPane, "toggle_split_zoom"), (TerminalIds.EqualizePanes, "equalize_splits"),
+        (TerminalIds.ResizePaneLeft, "resize_split_left"), (TerminalIds.ResizePaneRight, "resize_split_right"), (TerminalIds.ResizePaneUp, "resize_split_up"), (TerminalIds.ResizePaneDown, "resize_split_down"),
+        (TerminalIds.CommandPalette, "toggle_command_palette"),
         (TerminalIds.IncreaseFont, "zoom_in"), (TerminalIds.DecreaseFont, "zoom_out"), (TerminalIds.ResetFont, "zoom_reset")
     ];
 
@@ -125,6 +128,23 @@ internal static class TerminalKazeConfiguration
         config.BackgroundImageFit = String(effective, "appearance", "background_image_fit") ?? config.BackgroundImageFit;
         config.CustomShader = String(effective, "appearance", "custom_shader");
         config.ShellIntegration = Boolean(effective, config.ShellIntegration, "terminal", "shell_integration");
+        if (String(effective, "selection", "semantic_escape_chars") is { } escapeChars)
+            config.SemanticEscapeChars = escapeChars;
+        if (String(effective, "hints", "alphabet") is { Length: > 0 } hintAlpha)
+            config.HintAlphabet = hintAlpha;
+        if (Get(effective, "hints", "rules") is IEnumerable hintRules && hintRules is not string)
+        {
+            config.HintRules = [];
+            foreach (var item in hintRules.OfType<TomlTable>())
+            {
+                if (String(item, "pattern") is not { Length: > 0 } pattern) continue;
+                config.HintRules.Add(new TerminalHintRule(
+                    String(item, "name") ?? "custom",
+                    pattern,
+                    String(item, "action") ?? "open",
+                    String(item, "prefix")));
+            }
+        }
         config.VerticalTabs = Boolean(effective, config.VerticalTabs, "tab", "vertical");
         config.CloseOnLastTab = Boolean(effective, config.CloseOnLastTab, "tab", "close_on_last");
         config.Scrollback = Get(effective, "terminal", "scrollback_lines") switch
@@ -217,6 +237,8 @@ internal static class TerminalKazeConfiguration
             ["tab.vertical"] = config.VerticalTabs, ["tab.close_on_last"] = config.CloseOnLastTab, ["terminal.scrollback_lines"] = config.Scrollback,
             ["terminal.copy_on_select"] = config.CopyOnSelect, ["terminal.focus_terminal_on_hover"] = config.FocusOnHover, ["terminal.minimap_enabled"] = config.ShowMinimap,
             ["terminal.shell_integration"] = config.ShellIntegration,
+            ["selection.semantic_escape_chars"] = config.SemanticEscapeChars,
+            ["hints.alphabet"] = config.HintAlphabet,
             ["terminal.working_directory"] = config.WorkingDirectory, ["terminal.default_profile"] = config.DefaultProfile, ["terminal.env"] = Copy(config.Environment),
             ["cursor.shape"] = config.Cursor, ["cursor.blink"] = config.BlinkingCursor, ["notification.enabled"] = config.Notifications,
             ["kaze.tab_bar_visible"] = config.TabBarVisible, ["kaze.transitions"] = config.Transitions, ["kaze.bell"] = config.Bell, ["kaze.remote_control"] = config.RemoteControl,
@@ -668,7 +690,10 @@ internal static class TerminalKazeConfiguration
             if (key.StartsWith("ctrl-", StringComparison.Ordinal) || key.StartsWith("control-", StringComparison.Ordinal))
             { modifiers.Add("Ctrl"); key = key[(key.IndexOf('-') + 1)..]; }
             else if (key.StartsWith("shift-", StringComparison.Ordinal)) { modifiers.Add("Shift"); key = key[6..]; }
-            else if (key.StartsWith("alt-", StringComparison.Ordinal)) { modifiers.Add("Alt"); key = key[4..]; }
+            else if (key.StartsWith("alt-", StringComparison.Ordinal) || key.StartsWith("opt-", StringComparison.Ordinal) || key.StartsWith("option-", StringComparison.Ordinal))
+            { modifiers.Add("Alt"); key = key[(key.IndexOf('-') + 1)..]; }
+            else if (key.StartsWith("cmd-", StringComparison.Ordinal) || key.StartsWith("super-", StringComparison.Ordinal) || key.StartsWith("command-", StringComparison.Ordinal) || key.StartsWith("meta-", StringComparison.Ordinal))
+            { modifiers.Add("Super"); key = key[(key.IndexOf('-') + 1)..]; }
             else break;
         }
         if (key.Contains('-') && key != "-") return null;
@@ -835,6 +860,8 @@ internal static class TerminalKazeConfiguration
         config.BackgroundImageFit = snapshot.TryGetValue("appearance.background_image_fit", out var bgFit) && bgFit is string fitStr ? fitStr : "cover";
         config.CustomShader = snapshot.TryGetValue("appearance.custom_shader", out var shader) ? shader as string : null;
         config.ShellIntegration = !snapshot.TryGetValue("terminal.shell_integration", out var si) || si is not false;
+        config.SemanticEscapeChars = snapshot.TryGetValue("selection.semantic_escape_chars", out var sec) && sec is string secStr ? secStr : TerminalConfiguration.DefaultSemanticEscapeChars;
+        config.HintAlphabet = snapshot.TryGetValue("hints.alphabet", out var ha) && ha is string haStr ? haStr : TerminalHints.DefaultAlphabet;
         config.VerticalTabs = (bool)snapshot["tab.vertical"]!;
         config.CloseOnLastTab = (bool)snapshot["tab.close_on_last"]!;
         config.Scrollback = (int)snapshot["terminal.scrollback_lines"]!;

@@ -184,6 +184,24 @@ internal sealed class TerminalSessionController(Application app) : TerminalAppli
         if (selection.Length > 0) TerminalClipboard.Write(this.app.keyboard, selection);
     }
 
+    internal void SyncPrimarySelection(TerminalPane? pane = null)
+    {
+        pane ??= this.app.layout.Active?.Active;
+        if (pane?.Session is not { } session) return;
+        var selection = this.View(pane).SelectedText(session.Buffer);
+        if (selection.Length > 0) TerminalClipboard.WritePrimary(selection);
+    }
+
+    internal void PastePrimary(TerminalPane? pane = null)
+    {
+        pane ??= this.app.layout.Active?.Active;
+        if (pane?.Session is not { } session) return;
+        var text = OperatingSystem.IsLinux()
+            ? TerminalClipboard.ReadPrimary(this.app.keyboard, this.app.window.Handle)
+            : this.app.ClipboardText;
+        session.Paste(text);
+    }
+
     internal bool SelectLastCommandOutput(TerminalPane? pane = null, bool copy = false)
     {
         pane ??= this.app.layout.Active?.Active;
