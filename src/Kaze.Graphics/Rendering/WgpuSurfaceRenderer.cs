@@ -62,6 +62,7 @@ public sealed unsafe class WgpuSurfaceRenderer : ISurfaceRenderer
     private TextureView* frameTextureView;
     private BindGroup* frameBindGroup;
     private byte[] uploadPixels = [];
+    private readonly SurfaceDamage damage = new();
     private uint surfaceWidth;
     private uint surfaceHeight;
     private uint frameWidth;
@@ -117,6 +118,7 @@ public sealed unsafe class WgpuSurfaceRenderer : ISurfaceRenderer
             }
         }
         this.EnsureFrameTexture((uint)Math.Max(1, bitmap.Width), (uint)Math.Max(1, bitmap.Height));
+        this.damage.Update(bitmap);
         this.UploadBitmap(bitmap);
 
         SurfaceTexture surfaceTexture = default;
@@ -592,30 +594,21 @@ public sealed unsafe class WgpuSurfaceRenderer : ISurfaceRenderer
         }
 
         var pixels = bitmap.GetPixelSpan();
-        for (var y = 0; y < bitmap.Height; y++)
+        foreach (var (top, bottom) in this.damage.Bands)
         {
-            pixels.Slice(y * bitmap.RowBytes, bitmap.RowBytes).CopyTo(this.uploadPixels.AsSpan(y * rowPitch, bitmap.RowBytes));
+            for (var y = top; y < bottom; y++) pixels.Slice(y * bitmap.RowBytes, bitmap.RowBytes).CopyTo(this.uploadPixels.AsSpan(y * rowPitch, bitmap.RowBytes));
         }
 
-        var destination = new ImageCopyTexture
-        {
-            Texture = this.frameTexture,
-            Aspect = TextureAspect.All
-        };
-        var layout = new TextureDataLayout
-        {
-            BytesPerRow = (uint)rowPitch,
-            RowsPerImage = (uint)bitmap.Height
-        };
-        var size = new Extent3D
-        {
-            Width = (uint)bitmap.Width,
-            Height = (uint)bitmap.Height,
-            DepthOrArrayLayers = 1
-        };
         fixed (byte* data = this.uploadPixels)
         {
-            this.webGpu.QueueWriteTexture(this.queue, ref destination, data, (nuint)requiredLength, ref layout, ref size);
+            foreach (var (top, bottom) in this.damage.Bands)
+            {
+                var height = bottom - top;
+                var destination = new ImageCopyTexture { Texture = this.frameTexture, Aspect = TextureAspect.All, Origin = new Origin3D { Y = (uint)top } };
+                var layout = new TextureDataLayout { BytesPerRow = (uint)rowPitch, RowsPerImage = (uint)height };
+                var size = new Extent3D { Width = (uint)bitmap.Width, Height = (uint)height, DepthOrArrayLayers = 1 };
+                this.webGpu.QueueWriteTexture(this.queue, ref destination, data + top * rowPitch, (nuint)(rowPitch * (height - 1) + bitmap.RowBytes), ref layout, ref size);
+            }
         }
     }
 

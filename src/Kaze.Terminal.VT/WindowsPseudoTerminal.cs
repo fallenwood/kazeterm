@@ -8,6 +8,7 @@ internal sealed partial class WindowsPseudoTerminal(string shell, string[] argum
 {
     // ConPTY clears the screen during teardown; retain the final shell output in the host.
     private static readonly byte[] Teardown = "\u001b[?9001l\u001b[?1004l\u001b[2J\u001b[m\u001b[H"u8.ToArray();
+    internal const int TeardownCapacity = 32;
     private static readonly Lazy<ConPtyApi> Api = new(ConPtyApi.Load);
     private SafeFileHandle? inputRead;
     private SafeFileHandle? inputWrite;
@@ -23,7 +24,7 @@ internal sealed partial class WindowsPseudoTerminal(string shell, string[] argum
     private bool teardownSeen;
 
     public bool IsRunning => Volatile.Read(ref this.running) != 0;
-    public event Action<byte[]>? Output;
+    public event Action<byte[], int>? Output;
     public event Action<int>? Exited;
     public event Action<string>? Error;
 
@@ -128,8 +129,15 @@ internal sealed partial class WindowsPseudoTerminal(string shell, string[] argum
 
     public byte[] FilterOutput(byte[] data)
     {
-        if (this.teardownSeen) return [];
-        var filtered = new List<byte>(data.Length);
+        var destination = new byte[data.Length + TeardownCapacity];
+        var count = this.FilterOutput(data, destination);
+        return destination[..count];
+    }
+
+    internal int FilterOutput(ReadOnlySpan<byte> data, Span<byte> destination)
+    {
+        if (this.teardownSeen) return 0;
+        var count = 0;
         foreach (var value in data)
         {
             if (value == Teardown[this.teardownLength])
@@ -145,16 +153,15 @@ internal sealed partial class WindowsPseudoTerminal(string shell, string[] argum
             {
                 if (this.teardownLength > 0)
                 {
-                    filtered.AddRange(Teardown.AsSpan(0, this.teardownLength));
+                    Teardown.AsSpan(0, this.teardownLength).CopyTo(destination[count..]);
+                    count += this.teardownLength;
                     this.teardownLength = 0;
                 }
-
                 if (value == Teardown[0]) this.teardownLength = 1;
-                else filtered.Add(value);
+                else destination[count++] = value;
             }
         }
-
-        return filtered.ToArray();
+        return count;
     }
 
     private unsafe void ReadLoop()
@@ -174,7 +181,7 @@ internal sealed partial class WindowsPseudoTerminal(string shell, string[] argum
                         break;
                     }
                     if (read == 0) break;
-                    this.Output?.Invoke(data[..(int)read]);
+                    this.Output?.Invoke(data, (int)read);
                 }
             }
         }

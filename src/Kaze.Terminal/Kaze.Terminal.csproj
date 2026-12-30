@@ -35,6 +35,7 @@
     <PackageReference Include="Silk.NET.Input" />
     <PackageReference Include="Silk.NET.Windowing" />
     <PackageReference Include="SkiaSharp.NativeAssets.Linux.NoDependencies" />
+    <PackageReference Include="HarfBuzzSharp.NativeAssets.Linux" />
   </ItemGroup>
   <Import Project="MacOSCross.targets" Condition="$(RuntimeIdentifier.StartsWith('osx-')) And !$([MSBuild]::IsOSPlatform('OSX'))" />
 </Project>

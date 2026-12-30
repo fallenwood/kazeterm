@@ -53,7 +53,7 @@ public sealed class TerminalGraphics : IDisposable
 
     private void PruneHistory()
     {
-        if (this.historyLimit >= 0)
+        if (this.historyLimit >= 0 && this.placements.Count > 0)
         {
             this.placements.RemoveAll(value => value.Row < -this.historyLimit);
             this.PruneAnonymousImages();
@@ -62,6 +62,7 @@ public sealed class TerminalGraphics : IDisposable
 
     private void PruneAnonymousImages()
     {
+        if (this.images.Count == 0) return;
         // Anonymous IDs are negative and cannot be addressed again by the protocol.
         var ids = this.images.Keys.Where(id => id < 0).Except(this.placements.Select(value => value.Id)).ToArray();
         foreach (var id in ids)
@@ -440,7 +441,7 @@ public sealed class TerminalGraphics : IDisposable
     {
         lock (this.placements)
         {
-            if (rows == 0) return;
+            if (rows == 0 || this.placements.Count == 0) return;
             for (var index = 0; index < this.placements.Count; index++)
             {
                 var placement = this.placements[index];

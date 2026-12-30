@@ -5,18 +5,18 @@ using Kaze.Terminal.VT;
 public sealed class TerminalFrameSchedulerTests
 {
     [Fact]
-    public void DirtyFramesAreCoalescedAndCappedAtThirtyFramesPerSecond()
+    public void DirtyFramesAreCoalescedAndAllowHighRefreshDisplays()
     {
         var scheduler = new TerminalFrameScheduler();
         Assert.Equal(0, scheduler.Delay(1000, true, false, false));
         scheduler.Rendered(1000, false);
         Assert.Equal(TerminalFrameScheduler.IdleWait, scheduler.Delay(1000, false, false, false));
         Assert.Equal(TerminalFrameScheduler.FrameInterval, scheduler.Delay(1000, true, false, false));
-        Assert.Equal(20, scheduler.Delay(1014, true, false, false));
-        Assert.Equal(1, scheduler.Delay(1033, true, false, false));
-        Assert.Equal(0, scheduler.Delay(1034, true, false, false));
-        Assert.True(1000.0 / TerminalFrameScheduler.FrameInterval <= 30);
-        scheduler.Rendered(1034, false);
+        Assert.Equal(3, scheduler.Delay(1001, true, false, false));
+        Assert.Equal(1, scheduler.Delay(1003, true, false, false));
+        Assert.Equal(0, scheduler.Delay(1004, true, false, false));
+        Assert.True(1000.0 / TerminalFrameScheduler.FrameInterval >= 240);
+        scheduler.Rendered(1004, false);
         Assert.Equal(0, scheduler.Delay(1100, true, false, false));
         scheduler.Rendered(1100, false);
         Assert.Equal(TerminalFrameScheduler.IdleWait, scheduler.Delay(1100, false, false, false));
@@ -52,11 +52,11 @@ public sealed class TerminalFrameSchedulerTests
         var scheduler = new TerminalFrameScheduler();
         scheduler.Rendered(1000, false);
         Assert.Equal(TerminalFrameScheduler.IdleWait, scheduler.Delay(1000, true, true, true, false));
-        Assert.Equal(34, scheduler.Delay(1000, false, true, false));
-        Assert.Equal(0, scheduler.Delay(1034, false, true, false));
-        scheduler.Rendered(1034, false);
-        Assert.Equal(34, scheduler.Delay(1034, false, true, false));
-        Assert.Equal(TerminalFrameScheduler.IdleWait, scheduler.Delay(1034, false, false, false));
+        Assert.Equal(TerminalFrameScheduler.FrameInterval, scheduler.Delay(1000, false, true, false));
+        Assert.Equal(0, scheduler.Delay(1004, false, true, false));
+        scheduler.Rendered(1004, false);
+        Assert.Equal(TerminalFrameScheduler.FrameInterval, scheduler.Delay(1004, false, true, false));
+        Assert.Equal(TerminalFrameScheduler.IdleWait, scheduler.Delay(1004, false, false, false));
     }
 
     [Fact]

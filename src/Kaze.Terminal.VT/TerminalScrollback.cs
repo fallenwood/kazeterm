@@ -30,7 +30,7 @@ internal interface ITerminalScrollback
     TerminalCell GetCell(int index, int column);
     TerminalCell[]? GetLine(int index);
     TerminalLineWrap GetWrap(int index);
-    void Add(TerminalCell[]? line, TerminalLineWrap wrap = TerminalLineWrap.None);
+    TerminalCell[]? Add(TerminalCell[]? line, TerminalLineWrap wrap = TerminalLineWrap.None);
     void SetLimit(int limit);
     void Resize(int columns);
     void Clear();
@@ -60,15 +60,16 @@ internal sealed class TerminalRingScrollback(int limit) : ITerminalScrollback
 
     public TerminalLineWrap GetWrap(int index) => this.wraps[this.Slot(index)];
 
-    public void Add(TerminalCell[]? line, TerminalLineWrap wrap = TerminalLineWrap.None)
+    public TerminalCell[]? Add(TerminalCell[]? line, TerminalLineWrap wrap = TerminalLineWrap.None)
     {
-        if (this.limit <= 0) return;
+        if (this.limit <= 0) return line;
         if (this.count == this.limit)
         {
+            var previous = this.lines[this.head];
             this.lines[this.head] = line;
             this.wraps[this.head] = wrap;
             this.head = (this.head + 1) % this.lines.Length;
-            return;
+            return previous;
         }
 
         if (this.count == this.lines.Length)
@@ -85,6 +86,7 @@ internal sealed class TerminalRingScrollback(int limit) : ITerminalScrollback
         this.lines[this.Slot(this.count)] = line;
         this.wraps[this.Slot(this.count)] = wrap;
         this.count++;
+        return null;
     }
 
     public void SetLimit(int limit)

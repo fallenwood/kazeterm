@@ -22,6 +22,7 @@ public sealed unsafe class D3D12SurfaceRenderer : ISurfaceRenderer
     private readonly void*[] mappedUploads = new void*[FrameCount];
     private readonly PlacedSubresourceFootprint[] footprints = new PlacedSubresourceFootprint[FrameCount];
     private readonly ulong[] fenceValues = new ulong[FrameCount];
+    private readonly SurfaceDamage[] damage = [new(), new()];
     private ComPtr<ID3D12Fence> fence;
     private nint fenceEvent;
     private ComPtr<IDXGIFactory2> factory;
@@ -36,6 +37,7 @@ public sealed unsafe class D3D12SurfaceRenderer : ISurfaceRenderer
     private bool disposed;
 
     public bool SupportsTransparency => this.composition is not null;
+    public SKColorType BitmapColorType => SKColorType.Bgra8888;
 
     public D3D12SurfaceRenderer(nint windowHandle, int width, int height)
     {
@@ -63,7 +65,9 @@ public sealed unsafe class D3D12SurfaceRenderer : ISurfaceRenderer
 
         var frameIndex = (int)this.swapChain.Get().GetCurrentBackBufferIndex();
         this.WaitForFrame(frameIndex);
-        this.CopyBitmap(bitmap, frameIndex);
+        this.damage[frameIndex].Update(bitmap);
+        var bands = this.damage[frameIndex].Bands;
+        this.CopyBitmap(bitmap, frameIndex, bands);
 
         ThrowIfFailed(this.commandAllocators[frameIndex].Get().Reset());
         ThrowIfFailed(this.commandLists[frameIndex].Get().Reset(this.commandAllocators[frameIndex], default(ComPtr<ID3D12PipelineState>)));
@@ -85,7 +89,11 @@ public sealed unsafe class D3D12SurfaceRenderer : ISurfaceRenderer
             source.PResource = *this.uploadBuffers[frameIndex].GetAddressOf();
             source.Type = TextureCopyType.PlacedFootprint;
             source.Anonymous.PlacedFootprint = this.footprints[frameIndex];
-            this.commandLists[frameIndex].Get().CopyTextureRegion(&destination, 0, 0, 0, &source, (Silk.NET.Direct3D12.Box*)null);
+            foreach (var (top, bottom) in bands)
+            {
+                var box = new Silk.NET.Direct3D12.Box { Top = (uint)top, Bottom = (uint)bottom, Right = (uint)bitmap.Width, Back = 1 };
+                this.commandLists[frameIndex].Get().CopyTextureRegion(&destination, 0, (uint)top, 0, &source, &box);
+            }
             this.commandLists[frameIndex].Get().ResourceBarrier(1, &after);
             ThrowIfFailed(this.commandLists[frameIndex].Get().Close());
 
@@ -227,6 +235,7 @@ public sealed unsafe class D3D12SurfaceRenderer : ISurfaceRenderer
             0));
         this.framebufferWidth = width;
         this.framebufferHeight = height;
+        foreach (var tracker in this.damage) tracker.Reset();
     }
 
     private void EnsureUploadBuffers(uint width, uint height)
@@ -296,16 +305,19 @@ public sealed unsafe class D3D12SurfaceRenderer : ISurfaceRenderer
         this.uploadHeight = height;
     }
 
-    private void CopyBitmap(SKBitmap bitmap, int frameIndex)
+    private void CopyBitmap(SKBitmap bitmap, int frameIndex, IReadOnlyList<(int Top, int Bottom)> bands)
     {
         var pixels = bitmap.GetPixelSpan();
         var rowPitch = checked((int)this.footprints[frameIndex].Footprint.RowPitch);
         var rowBytes = Math.Min(bitmap.RowBytes, pixels.Length / bitmap.Height);
-        for (var y = 0; y < bitmap.Height; y++)
+        foreach (var (top, bottom) in bands)
         {
-            var source = pixels.Slice(y * bitmap.RowBytes, rowBytes);
-            var destination = new Span<byte>((byte*)this.mappedUploads[frameIndex] + y * rowPitch, rowBytes);
-            CopyBitmapRow(source, destination, bitmap.ColorType);
+            for (var y = top; y < bottom; y++)
+            {
+                var source = pixels.Slice(y * bitmap.RowBytes, rowBytes);
+                var destination = new Span<byte>((byte*)this.mappedUploads[frameIndex] + y * rowPitch, rowBytes);
+                CopyBitmapRow(source, destination, bitmap.ColorType);
+            }
         }
     }
 

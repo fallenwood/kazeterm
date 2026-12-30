@@ -17,7 +17,7 @@ internal sealed partial class UnixPseudoTerminal(string shell, string[] argument
     private static int resolverRegistered;
 
     public bool IsRunning => Volatile.Read(ref this.running) != 0;
-    public event Action<byte[]>? Output;
+    public event Action<byte[], int>? Output;
     public event Action<int>? Exited;
     public event Action<string>? Error;
 
@@ -208,7 +208,7 @@ internal sealed partial class UnixPseudoTerminal(string shell, string[] argument
                         var count = Native.Read(this.master, pointer, (nuint)data.Length);
                         if (count > 0)
                         {
-                            this.Output?.Invoke(data[..(int)count]);
+                            this.Output?.Invoke(data, (int)count);
                             continue;
                         }
 

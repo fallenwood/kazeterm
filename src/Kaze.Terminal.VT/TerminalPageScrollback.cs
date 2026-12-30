@@ -35,15 +35,16 @@ internal sealed class TerminalPageScrollback(int limit, int columns) : ITerminal
         return page.GetWrap(row);
     }
 
-    public void Add(TerminalCell[]? line, TerminalLineWrap wrap = TerminalLineWrap.None)
+    public TerminalCell[]? Add(TerminalCell[]? line, TerminalLineWrap wrap = TerminalLineWrap.None)
     {
-        if (this.limit == 0) return;
+        if (this.limit == 0) return line;
         if (this.limit > 0 && this.count == this.limit) this.RemoveOldest(1);
         var position = this.firstRow + this.count;
         if (position == this.pageCount * PageRows) this.AppendPage();
         var page = this.pages.Last!.Value;
         page.Set(position % PageRows, line, wrap, this.columns);
         this.count++;
+        return line;
     }
 
     public void SetLimit(int limit)

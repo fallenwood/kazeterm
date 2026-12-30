@@ -11,5 +11,6 @@
     <ProjectReference Include="..\Kaze.UI.Framework\Kaze.UI.Framework.csproj" />
     <ProjectReference Include="..\Kaze.Workbench.UI\Kaze.Workbench.UI.csproj" />
     <PackageReference Include="SkiaSharp" />
+    <PackageReference Include="SkiaSharp.HarfBuzz" />
   </ItemGroup>
 </Project>

@@ -18,10 +18,10 @@ internal sealed partial class Application
         var now = TerminalUiState.Now;
         Interlocked.Exchange(ref this.dirty, 0);
         renderer = this.EnsureTransparencyRenderer(renderer, this.config.BackgroundOpacity < 1, size.X, size.Y);
-        if (this.bitmap.Width != size.X || this.bitmap.Height != size.Y)
+        if (this.bitmap.Width != size.X || this.bitmap.Height != size.Y || this.bitmap.ColorType != renderer.BitmapColorType)
         {
             this.bitmap.Dispose();
-            this.bitmap = new SKBitmap(new SKImageInfo(size.X, size.Y, SKColorType.Rgba8888, SKAlphaType.Premul));
+            this.bitmap = new SKBitmap(new SKImageInfo(size.X, size.Y, renderer.BitmapColorType, SKAlphaType.Premul));
         }
         var width = this.LayoutWidth;
         var height = this.LayoutHeight;
