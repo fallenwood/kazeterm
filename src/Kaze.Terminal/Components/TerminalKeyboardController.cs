@@ -242,6 +242,10 @@ internal sealed class TerminalKeyboardController(Application app) : TerminalAppl
             case TerminalIds.RenameTab: if (this.app.layout.Active is { } rename) this.app.ui.Overlay.RenameTab(rename); break;
             case TerminalIds.NextMatch: this.app.ui.Search.SearchNext(); break;
             case TerminalIds.PreviousMatch: this.app.ui.Search.SearchNext(true); break;
+            case TerminalIds.PreviousPrompt: this.app.sessions.JumpToPrompt(previous: true); break;
+            case TerminalIds.NextPrompt: this.app.sessions.JumpToPrompt(previous: false); break;
+            case TerminalIds.SelectLastOutput: this.app.sessions.SelectLastCommandOutput(copy: false); break;
+            case TerminalIds.CopyLastOutput: this.app.sessions.SelectLastCommandOutput(copy: true); break;
             case TerminalIds.IncreaseFont: this.app.config.FontSize = Math.Min(40, this.app.config.FontSize + 1); this.app.MarkSettingsDirty(); break;
             case TerminalIds.DecreaseFont: this.app.config.FontSize = Math.Max(8, this.app.config.FontSize - 1); this.app.MarkSettingsDirty(); break;
             case TerminalIds.ResetFont: this.app.config.FontSize = 18; this.app.MarkSettingsDirty(); break;

@@ -25,9 +25,32 @@ internal sealed class TerminalMenuComponent(Application app) : TerminalUiCompone
         "group" => [(TerminalIds.RenameGroup, TerminalIcon.Pencil, ""), (TerminalIds.DissolveGroup, TerminalIcon.Close, "")],
         "groups" => new[] { (TerminalIds.NoGroup, this.State.contextTab?.Group is null ? TerminalIcon.Check : TerminalIcon.None, "") }
             .Concat(this.app.layout.Groups.Select(group => (TerminalIds.GroupPrefix + group, string.Equals(this.State.contextTab?.Group, group, StringComparison.OrdinalIgnoreCase) ? TerminalIcon.Check : TerminalIcon.None, ""))).ToArray(),
-        "pane" => new[] { (TerminalIds.Copy, TerminalIcon.Copy, "Ctrl+Shift+C"), (TerminalIds.Paste, TerminalIcon.Paste, "Ctrl+Shift+V"), (TerminalIds.SelectAll, TerminalIcon.Check, ""), (TerminalIds.Search, TerminalIcon.Search, "Ctrl+Shift+F"), (TerminalIds.SplitRight, TerminalIcon.SplitRight, ""), (TerminalIds.SplitDown, TerminalIcon.SplitDown, ""), (TerminalIds.SwapPanes, TerminalIcon.Swap, ""), (TerminalIds.HidePane, TerminalIcon.Hide, ""), (TerminalIds.ShowHiddenPanes, TerminalIcon.ShowHidden, ""), (TerminalIds.ClosePane, TerminalIcon.Close, "") },
+        "pane" => this.PaneItems(),
         _ => new[] { (TerminalIds.NewTab, TerminalIcon.Plus, "Ctrl+Shift+T"), (TerminalIds.NewWindow, TerminalIcon.Window, ""), (TerminalIds.SplitRight, TerminalIcon.SplitRight, ""), (TerminalIds.SplitDown, TerminalIcon.SplitDown, ""), (TerminalIds.Search, TerminalIcon.Search, "Ctrl+Shift+F"), (TerminalIds.Settings, TerminalIcon.Settings, ""), (TerminalIds.ToggleTabBar, TerminalIcon.Panel, ""), (TerminalIds.VerticalTabs, TerminalIcon.Panel, ""), (TerminalIds.Quit, TerminalIcon.Close, "") }
     };
+
+    private (string Label, TerminalIcon Icon, string Hint)[] PaneItems()
+    {
+        var baseItems = new List<(string Label, TerminalIcon Icon, string Hint)>
+        {
+            (TerminalIds.Copy, TerminalIcon.Copy, "Ctrl+Shift+C"),
+            (TerminalIds.Paste, TerminalIcon.Paste, "Ctrl+Shift+V"),
+            (TerminalIds.SelectAll, TerminalIcon.Check, ""),
+            (TerminalIds.Search, TerminalIcon.Search, "Ctrl+Shift+F"),
+            (TerminalIds.SplitRight, TerminalIcon.SplitRight, ""),
+            (TerminalIds.SplitDown, TerminalIcon.SplitDown, ""),
+            (TerminalIds.SwapPanes, TerminalIcon.Swap, ""),
+            (TerminalIds.HidePane, TerminalIcon.Hide, ""),
+            (TerminalIds.ShowHiddenPanes, TerminalIcon.ShowHidden, ""),
+            (TerminalIds.ClosePane, TerminalIcon.Close, "")
+        };
+        if (this.app.layout.ActiveSession?.Buffer.Protocols.ShellIntegration.FindLastOutputBlock() is not null)
+        {
+            baseItems.Insert(3, (TerminalIds.CopyLastOutput, TerminalIcon.Copy, "Ctrl+Shift+O"));
+            baseItems.Insert(4, (TerminalIds.SelectLastOutput, TerminalIcon.Check, ""));
+        }
+        return baseItems.ToArray();
+    }
 
     private (string Label, TerminalIcon Icon, string Hint)[] ProfileItems()
     {
@@ -239,6 +262,8 @@ internal sealed class TerminalMenuComponent(Application app) : TerminalUiCompone
             case TerminalIds.Copy: this.app.sessions.Copy(); break;
             case TerminalIds.Paste: this.app.sessions.Paste(); break;
             case TerminalIds.SelectAll: if (tab?.Active is { } all && all.Session is { } session) this.app.sessions.View(all).SelectAll(session.Buffer); break;
+            case TerminalIds.SelectLastOutput: this.app.sessions.SelectLastCommandOutput(tab?.Active, copy: false); break;
+            case TerminalIds.CopyLastOutput: this.app.sessions.SelectLastCommandOutput(tab?.Active, copy: true); break;
             case TerminalIds.Search: this.State.searchVisible = true; this.State.searchFocused = true; break;
             case TerminalIds.Settings: this.app.ui.Settings.ToggleSettings(); break;
             case TerminalIds.ToggleTabBar: this.app.config.TabBarVisible = !this.app.config.TabBarVisible; this.app.MarkSettingsDirty(); break;

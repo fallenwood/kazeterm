@@ -11,7 +11,9 @@ public sealed class TerminalKeyBindings
         [TerminalIds.SwapPanes] = "Ctrl+Shift+X", [TerminalIds.NewWindow] = "Ctrl+Shift+N", [TerminalIds.Settings] = "Ctrl+,", [TerminalIds.Fullscreen] = "F11",
         [TerminalIds.NextPane] = "Ctrl+Shift+]", [TerminalIds.PreviousPane] = "Ctrl+Shift+[", [TerminalIds.NextTab] = "Ctrl+Tab", [TerminalIds.PreviousTab] = "Ctrl+Shift+Tab",
         [TerminalIds.FocusLeft] = "Alt+Left", [TerminalIds.FocusRight] = "Alt+Right", [TerminalIds.FocusUp] = "Alt+Up", [TerminalIds.FocusDown] = "Alt+Down",
-        [TerminalIds.RenameTab] = "F2", [TerminalIds.NextMatch] = "F3", [TerminalIds.PreviousMatch] = "Shift+F3", [TerminalIds.IncreaseFont] = "Ctrl+=", [TerminalIds.DecreaseFont] = "Ctrl+-", [TerminalIds.ResetFont] = "Ctrl+0"
+        [TerminalIds.RenameTab] = "F2", [TerminalIds.NextMatch] = "F3", [TerminalIds.PreviousMatch] = "Shift+F3",
+        [TerminalIds.PreviousPrompt] = "Ctrl+Shift+Up", [TerminalIds.NextPrompt] = "Ctrl+Shift+Down", [TerminalIds.CopyLastOutput] = "Ctrl+Shift+O",
+        [TerminalIds.IncreaseFont] = "Ctrl+=", [TerminalIds.DecreaseFont] = "Ctrl+-", [TerminalIds.ResetFont] = "Ctrl+0"
     };
 
     public static string Key(string key, bool control, bool shift, bool alt)

@@ -36,6 +36,12 @@ public sealed class TerminalView : IDisposable
     private readonly List<SKPoint> runPositions = [];
     private readonly List<(string Text, int Column)> complexCells = [];
     private readonly List<TerminalImagePlacement> sortedPlacements = [];
+    private readonly TerminalPostProcessShader postShader = new();
+    private SKSurface? shaderSurface;
+    private SKImage? backgroundImage;
+    private string? backgroundImagePath;
+    private float backgroundImageOpacity = 1f;
+    private string backgroundImageFit = "cover";
     private bool useRowBitmapCache = true;
     private int lastRowsRedrawn;
     internal int LastRowsRedrawn => this.lastRowsRedrawn;
@@ -47,7 +53,27 @@ public sealed class TerminalView : IDisposable
     private IReadOnlyList<TerminalMatch> matches = [];
     private int matchIndex = -1;
     private string? fontFamily;
+    private string? boldFontFamily;
+    private string? italicFontFamily;
+    private string? boldItalicFontFamily;
+    private float lineHeight = 1.45f;
+    private float cellWidthScale = 1f;
+    private float baselineOffset;
+    private float minimumContrast = 1f;
+    private bool ligaturesEnabled = true;
+    private bool customBoxDrawing;
+    private string[] fallbackFamilies = [];
+    private string[] fontFeatures = [];
+    private readonly long startTick = Environment.TickCount64;
     public string CursorShape { get; set; } = "block";
+    public bool CustomBoxDrawing { get => this.customBoxDrawing; set { if (this.customBoxDrawing != value) { this.customBoxDrawing = value; this.InvalidateRows(); } } }
+    public bool FontLigatures { get => this.ligaturesEnabled; set { if (this.ligaturesEnabled != value) { this.ligaturesEnabled = value; this.shaper.SetFeatures(value, this.fontFeatures); this.InvalidateRows(); } } }
+    public float MinimumContrast { get => this.minimumContrast; set { var clamped = float.IsFinite(value) ? Math.Clamp(value, 1f, 21f) : 1f; if (this.minimumContrast != clamped) { this.minimumContrast = clamped; this.InvalidateRows(); } } }
+    public float LineHeight { get => this.lineHeight; set { var clamped = float.IsFinite(value) ? Math.Clamp(value, 0.8f, 3f) : 1.45f; if (this.lineHeight != clamped) { this.lineHeight = clamped; this.InvalidateRows(); } } }
+    public float CellWidthScale { get => this.cellWidthScale; set { var clamped = float.IsFinite(value) ? Math.Clamp(value, 0.5f, 2f) : 1f; if (this.cellWidthScale != clamped) { this.cellWidthScale = clamped; this.InvalidateRows(); } } }
+    public float BaselineOffset { get => this.baselineOffset; set { var clamped = float.IsFinite(value) ? Math.Clamp(value, -20f, 20f) : 0f; if (this.baselineOffset != clamped) { this.baselineOffset = clamped; this.InvalidateRows(); } } }
+    public bool HasActiveCustomShader => this.postShader.IsActive;
+    public string? CustomShaderError => this.postShader.LastError;
 
     public TerminalView(float size = 15, string? fontFamily = null)
     {
@@ -58,21 +84,102 @@ public sealed class TerminalView : IDisposable
         this.boldItalic = Font(fontFamily, size, SKFontStyle.BoldItalic);
     }
 
-    public float CellWidth => this.font.MeasureText("W");
-    public float CellHeight => MathF.Ceiling(this.font.Size * 1.45f);
+    public float CellWidth => MathF.Max(1f, this.font.MeasureText("W") * this.cellWidthScale);
+    public float CellHeight => MathF.Ceiling(this.font.Size * this.lineHeight);
 
     public void SetFontFamily(string? family)
+        => this.SetFontFamilies(family, this.boldFontFamily, this.italicFontFamily, this.boldItalicFontFamily);
+
+    public void SetFontFamilies(string? regular, string? bold = null, string? italic = null, string? boldItalic = null)
     {
-        if (this.fontFamily == family) return;
+        if (this.fontFamily == regular && this.boldFontFamily == bold && this.italicFontFamily == italic && this.boldItalicFontFamily == boldItalic) return;
         var size = this.font.Size;
         this.shaper.Clear();
         this.font.Dispose(); this.bold.Dispose(); this.italic.Dispose(); this.boldItalic.Dispose();
         this.glyphs.Clear();
-        this.fontFamily = family;
-        this.font = Font(family, size, SKFontStyle.Normal);
-        this.bold = Font(family, size, SKFontStyle.Bold);
-        this.italic = Font(family, size, SKFontStyle.Italic);
-        this.boldItalic = Font(family, size, SKFontStyle.BoldItalic);
+        this.fontFamily = regular;
+        this.boldFontFamily = bold;
+        this.italicFontFamily = italic;
+        this.boldItalicFontFamily = boldItalic;
+        this.font = Font(regular, size, SKFontStyle.Normal);
+        this.bold = Font(bold ?? regular, size, SKFontStyle.Bold);
+        this.italic = Font(italic ?? regular, size, SKFontStyle.Italic);
+        this.boldItalic = Font(boldItalic ?? bold ?? italic ?? regular, size, SKFontStyle.BoldItalic);
+        this.InvalidateRows();
+    }
+
+    public void SetFallbackFontFamilies(IReadOnlyList<string>? families)
+    {
+        var next = families is { Count: > 0 } ? families.ToArray() : [];
+        if (this.fallbackFamilies.AsSpan().SequenceEqual(next)) return;
+        this.fallbackFamilies = next;
+        this.shaper.SetFallbackFamilies(next);
+        this.InvalidateRows();
+    }
+
+    public void SetFontFeatures(bool ligatures, IReadOnlyList<string>? features)
+    {
+        var next = features is { Count: > 0 } ? features.ToArray() : [];
+        if (this.ligaturesEnabled == ligatures && this.fontFeatures.AsSpan().SequenceEqual(next)) return;
+        this.ligaturesEnabled = ligatures;
+        this.fontFeatures = next;
+        this.shaper.SetFeatures(ligatures, next);
+        this.InvalidateRows();
+    }
+
+    public void SetBackgroundImage(string? path, float opacity = 1f, string fit = "cover")
+    {
+        opacity = float.IsFinite(opacity) ? Math.Clamp(opacity, 0f, 1f) : 1f;
+        fit = fit is "contain" or "stretch" or "center" ? fit : "cover";
+        var normalized = string.IsNullOrWhiteSpace(path) ? null : path.Trim();
+        if (string.Equals(this.backgroundImagePath, normalized, StringComparison.Ordinal)
+            && this.backgroundImageOpacity == opacity
+            && this.backgroundImageFit == fit)
+            return;
+        this.backgroundImageOpacity = opacity;
+        this.backgroundImageFit = fit;
+        if (!string.Equals(this.backgroundImagePath, normalized, StringComparison.Ordinal))
+        {
+            this.backgroundImage?.Dispose();
+            this.backgroundImage = null;
+            this.backgroundImagePath = normalized;
+            if (normalized is not null && File.Exists(normalized))
+            {
+                try { this.backgroundImage = SKImage.FromEncodedData(normalized); }
+                catch (Exception exception) when (exception is IOException or UnauthorizedAccessException) { }
+            }
+        }
+        this.InvalidateRows();
+    }
+
+    public bool SetCustomShader(string? pathOrSource)
+    {
+        var ok = this.postShader.Configure(pathOrSource);
+        this.InvalidateRows();
+        return ok;
+    }
+
+    public void ApplyConfiguration(TerminalConfiguration config)
+    {
+        this.SetFontFamilies(config.FontFamily, config.BoldFontFamily, config.ItalicFontFamily, config.BoldItalicFontFamily);
+        this.SetFontSize(config.FontSize);
+        this.SetFallbackFontFamilies(config.FallbackFontFamilies);
+        this.SetFontFeatures(config.FontLigatures, config.FontFeatures);
+        this.CustomBoxDrawing = config.CustomBoxDrawing;
+        this.LineHeight = config.LineHeight;
+        this.CellWidthScale = config.CellWidthScale;
+        this.BaselineOffset = config.BaselineOffset;
+        this.MinimumContrast = config.MinimumContrast;
+        this.CursorShape = config.Cursor;
+        this.SetBackgroundImage(config.BackgroundImage, config.BackgroundImageOpacity, config.BackgroundImageFit);
+        this.SetCustomShader(config.CustomShader);
+    }
+
+    public void SelectAbsoluteRange(TerminalBuffer buffer, (int Column, long Row) start, (int Column, long Row) end)
+    {
+        this.UseBuffer(buffer);
+        this.anchor = start;
+        this.end = end;
         this.InvalidateRows();
     }
 
@@ -194,6 +301,30 @@ public sealed class TerminalView : IDisposable
     public void Draw(SKCanvas canvas, TerminalBuffer buffer, SKRect rect, TerminalPalette palette, bool focused, bool caret, (int Column, int Row)? hyperlinkHover)
     {
         if (rect.Width <= 0 || rect.Height <= 0) return;
+        if (this.postShader.IsActive)
+        {
+            var pixelW = Math.Max(1, (int)MathF.Ceiling(rect.Width));
+            var pixelH = Math.Max(1, (int)MathF.Ceiling(rect.Height));
+            if (this.shaderSurface is null || this.shaderSurface.Canvas.DeviceClipBounds.Width != pixelW || this.shaderSurface.Canvas.DeviceClipBounds.Height != pixelH)
+            {
+                this.shaderSurface?.Dispose();
+                this.shaderSurface = SKSurface.Create(new SKImageInfo(pixelW, pixelH, SKColorType.Rgba8888, SKAlphaType.Premul));
+            }
+            if (this.shaderSurface is not null)
+            {
+                var offCanvas = this.shaderSurface.Canvas;
+                offCanvas.Clear(SKColors.Transparent);
+                this.DrawCore(offCanvas, buffer, new SKRect(0, 0, rect.Width, rect.Height), palette, focused, caret, hyperlinkHover);
+                using var frameImage = this.shaderSurface.Snapshot();
+                if (frameImage is not null && this.postShader.Draw(canvas, frameImage, rect, (Environment.TickCount64 - this.startTick) / 1000f))
+                    return;
+            }
+        }
+        this.DrawCore(canvas, buffer, rect, palette, focused, caret, hyperlinkHover);
+    }
+
+    private void DrawCore(SKCanvas canvas, TerminalBuffer buffer, SKRect rect, TerminalPalette palette, bool focused, bool caret, (int Column, int Row)? hyperlinkHover)
+    {
         this.UseBuffer(buffer);
         var link = hyperlinkHover is { } hover ? TerminalLinks.Find(buffer, hover.Column, hover.Row) : null;
         buffer.SetCellMetrics(this.CellWidth, this.CellHeight);
@@ -212,6 +343,10 @@ public sealed class TerminalView : IDisposable
         canvas.ClipRect(rect);
         this.cellPaint.Color = palette.Background;
         canvas.DrawRect(rect, this.cellPaint);
+        if (this.backgroundImage is { } bgImg && this.backgroundImageOpacity > 0f)
+        {
+            this.DrawBackgroundImage(canvas, bgImg, rect, this.backgroundImageOpacity, this.backgroundImageFit);
+        }
         var originX = rect.Left + 10;
         var originY = rect.Top + 6;
         var columns = Math.Clamp((int)((rect.Width - 10) / this.CellWidth), 0, buffer.Columns);
@@ -324,12 +459,14 @@ public sealed class TerminalView : IDisposable
         }
 
         this.DrawGraphics(canvas, buffer, this.sortedPlacements, originX, originY, true);
-        if (focused && caret && this.snapshot.CursorVisible && scrollOffset == 0 && this.snapshot.CursorX < columns && this.snapshot.CursorY < rows)
+        if (this.snapshot.CursorVisible && scrollOffset == 0 && this.snapshot.CursorX < columns && this.snapshot.CursorY < rows)
         {
             var cursorColor = this.snapshot.CursorColor is { } ov ? new SKColor(ov.R, ov.G, ov.B) : palette.Cursor;
-            this.paint.Color = cursorColor;
-            var x = originX + this.snapshot.CursorX * this.CellWidth;
-            var y = originY + this.snapshot.CursorY * this.CellHeight;
+            var cx = originX + this.snapshot.CursorX * this.CellWidth;
+            var cy = originY + this.snapshot.CursorY * this.CellHeight;
+            var cursorCell = this.snapshot.GetCompactCell(this.snapshot.CursorX, this.snapshot.CursorY);
+            var cellSpan = Math.Max(1, cursorCell.Width);
+            var cursorWidth = this.CellWidth * cellSpan;
             var effectiveShape = this.snapshot.CursorStyle switch
             {
                 TerminalCursorStyle.BlinkingBlock or TerminalCursorStyle.SteadyBlock => "block",
@@ -337,17 +474,102 @@ public sealed class TerminalView : IDisposable
                 TerminalCursorStyle.BlinkingBar or TerminalCursorStyle.SteadyBar => "beam",
                 _ => this.CursorShape
             };
-            if (effectiveShape == "underline") canvas.DrawRect(x, y + this.CellHeight - 2, this.CellWidth, 2, this.paint);
-            else if (effectiveShape == "beam") canvas.DrawRect(x, y, 2, this.CellHeight, this.paint);
-            else
+
+            if (!focused)
             {
-                this.paint.Color = cursorColor.WithAlpha(150);
-                canvas.DrawRect(x, y, this.CellWidth, this.CellHeight, this.paint);
+                if (caret)
+                {
+                    // Hollow block cursor when unfocused (Alacritty / Ghostty standard).
+                    var prevStyle = this.paint.Style;
+                    var prevStroke = this.paint.StrokeWidth;
+                    this.paint.Color = cursorColor;
+                    this.paint.Style = SKPaintStyle.Stroke;
+                    this.paint.StrokeWidth = 1.5f;
+                    canvas.DrawRect(cx + 0.75f, cy + 0.75f, MathF.Max(1f, cursorWidth - 1.5f), MathF.Max(1f, this.CellHeight - 1.5f), this.paint);
+                    this.paint.Style = prevStyle;
+                    this.paint.StrokeWidth = prevStroke;
+                }
+            }
+            else if (caret)
+            {
+                this.paint.Color = cursorColor;
+                if (effectiveShape == "underline") canvas.DrawRect(cx, cy + this.CellHeight - 2, cursorWidth, 2, this.paint);
+                else if (effectiveShape == "beam") canvas.DrawRect(cx, cy, 2, this.CellHeight, this.paint);
+                else
+                {
+                    // Solid block cursor with inverted-color text rendered cleanly on top.
+                    this.cellPaint.Color = cursorColor;
+                    canvas.DrawRect(cx, cy, cursorWidth, this.CellHeight, this.cellPaint);
+                    if (!cursorCell.IsEmpty)
+                    {
+                        var textColor = TerminalColorContrast.RelativeLuminance(cursorColor) > 0.45f
+                            ? SKColors.Black
+                            : palette.Background.WithAlpha(255);
+                        if (TerminalColorContrast.ContrastRatio(textColor, cursorColor) < 3.5f)
+                            textColor = TerminalColorContrast.RelativeLuminance(cursorColor) > 0.5f ? SKColors.Black : SKColors.White;
+                        var cellStyle = this.snapshot.GetStyle(this.snapshot.CursorX, this.snapshot.CursorY);
+                        var attrs = cellStyle.Attributes;
+                        if ((attrs & TerminalAttributes.Hidden) == 0)
+                        {
+                            var cursorFont = (attrs & TerminalAttributes.Bold) != 0
+                                ? (attrs & TerminalAttributes.Italic) != 0 ? this.boldItalic : this.bold
+                                : (attrs & TerminalAttributes.Italic) != 0 ? this.italic : this.font;
+                            var baseline = this.BaselineFor(cy, cursorFont);
+                            if (this.customBoxDrawing && !cursorCell.IsGrapheme && TerminalBoxDrawing.IsCustomGlyph((int)cursorCell.Code))
+                            {
+                                TerminalBoxDrawing.TryDraw(canvas, (int)cursorCell.Code, cx, cy, cursorWidth, this.CellHeight, textColor, this.paint);
+                            }
+                            else
+                            {
+                                var text = this.snapshot.ResolveText(cursorCell);
+                                if (text.Length > 0 && text != " ")
+                                {
+                                    this.paint.Color = textColor;
+                                    this.shaper.Draw(canvas, cursorFont, text, cx, baseline, this.paint);
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
 
         canvas.Restore();
     }
+
+    private void DrawBackgroundImage(SKCanvas canvas, SKImage image, SKRect rect, float opacity, string fit)
+    {
+        var iw = (float)image.Width;
+        var ih = (float)image.Height;
+        if (iw <= 0 || ih <= 0) return;
+        SKRect dest;
+        if (fit == "stretch")
+        {
+            dest = rect;
+        }
+        else if (fit == "center")
+        {
+            var left = rect.Left + (rect.Width - iw) * 0.5f;
+            var top = rect.Top + (rect.Height - ih) * 0.5f;
+            dest = new SKRect(left, top, left + iw, top + ih);
+        }
+        else
+        {
+            var scale = fit == "contain"
+                ? MathF.Min(rect.Width / iw, rect.Height / ih)
+                : MathF.Max(rect.Width / iw, rect.Height / ih);
+            var w = iw * scale;
+            var h = ih * scale;
+            var left = rect.Left + (rect.Width - w) * 0.5f;
+            var top = rect.Top + (rect.Height - h) * 0.5f;
+            dest = new SKRect(left, top, left + w, top + h);
+        }
+        using var imgPaint = new SKPaint { Color = SKColors.White.WithAlpha((byte)Math.Clamp(MathF.Round(opacity * 255f), 0, 255)) };
+        canvas.DrawImage(image, dest, new SKSamplingOptions(SKFilterMode.Linear, SKMipmapMode.Linear), imgPaint);
+    }
+
+    private float BaselineFor(float rowTop, SKFont activeFont)
+        => rowTop + this.CellHeight - (this.CellHeight - activeFont.Size) / 2 - 1 + this.baselineOffset;
 
     private bool RowHasMiddleGraphics(TerminalBuffer buffer, List<TerminalImagePlacement> placements, float originY, float rowTop)
     {
@@ -501,6 +723,7 @@ public sealed class TerminalView : IDisposable
         SKColor runColor = default;
         this.runGlyphs.Clear();
         this.runPositions.Clear();
+        Span<char> asciiBuffer = stackalloc char[256];
         for (var column = 0; column < columns; column++)
         {
             var cell = this.snapshot.GetCompactCell(column, row);
@@ -518,19 +741,79 @@ public sealed class TerminalView : IDisposable
             var left = x + column * this.CellWidth;
             var foreground = style.Foreground is { } fg ? Color(fg, palette.Ansi) : palette.Foreground;
             var background = style.Background is { } bg ? Color(bg, palette.Ansi) : palette.Background;
-            if ((style.Attributes & TerminalAttributes.Inverse) != 0) foreground = background;
+            if ((style.Attributes & TerminalAttributes.Inverse) != 0)
+            {
+                (foreground, background) = (background, foreground);
+            }
             var attributes = style.Attributes;
             if ((attributes & TerminalAttributes.Bold) != 0 && style.Foreground is null) foreground = new SKColor((byte)Math.Min(255, foreground.Red + 35), (byte)Math.Min(255, foreground.Green + 35), (byte)Math.Min(255, foreground.Blue + 35));
+            if (this.minimumContrast > 1.01f) foreground = TerminalColorContrast.Enforce(foreground, background, this.minimumContrast);
             if ((attributes & TerminalAttributes.Dim) != 0) foreground = foreground.WithAlpha((byte)(foreground.Alpha * 165 / 255));
             var font = (attributes & TerminalAttributes.Bold) != 0
                 ? (attributes & TerminalAttributes.Italic) != 0 ? this.boldItalic : this.bold
                 : (attributes & TerminalAttributes.Italic) != 0 ? this.italic : this.font;
-            var baseline = y + this.CellHeight - (this.CellHeight - font.Size) / 2 - 1;
+            var baseline = this.BaselineFor(y, font);
             var hasDecorations = underline || strike || overline;
 
+            // Procedural vector box drawing, block elements, braille, and Powerline glyphs.
+            if (this.customBoxDrawing && !cell.IsGrapheme && !cell.IsEmpty && TerminalBoxDrawing.IsCustomGlyph((int)cell.Code))
+            {
+                this.FlushRun(canvas, ref runFont, ref runColor);
+                TerminalBoxDrawing.TryDraw(canvas, (int)cell.Code, left, y, this.CellWidth * Math.Max(1, cell.Width), this.CellHeight, foreground, this.paint);
+                if (hasDecorations)
+                {
+                    this.DrawDecorations(canvas, left, y, this.CellWidth * Math.Max(1, cell.Width), foreground, style.UnderlineColor, underline ? (underlineStyle == TerminalUnderlineStyle.None ? TerminalUnderlineStyle.Single : underlineStyle) : TerminalUnderlineStyle.None, strike, overline, palette.Ansi);
+                }
+                continue;
+            }
+
+            // ASCII run with optional HarfBuzz ligatures / OpenType features.
             if (!cell.IsGrapheme && cell.Code is >= ' ' and <= '~' && !hasDecorations)
             {
                 if (cell.Code == ' ') continue;
+                var needHarfBuzz = this.fontFeatures.Length > 0;
+                if (!needHarfBuzz && this.ligaturesEnabled && TerminalTextShaper.IsLigatureTrigger((char)cell.Code))
+                {
+                    // Look ahead one cell for another ligature operator so plain ASCII keeps the zero-overhead fast path.
+                    if (column + 1 < columns)
+                    {
+                        var nextCell = this.snapshot.GetCompactCell(column + 1, row);
+                        if (!nextCell.IsGrapheme && nextCell.Width == 1 && nextCell.Code is >= '!' and <= '~'
+                            && TerminalTextShaper.IsLigatureTrigger((char)nextCell.Code))
+                            needHarfBuzz = true;
+                    }
+                }
+                if (needHarfBuzz)
+                {
+                    var runStart = column;
+                    var runEnd = column + 1;
+                    while (runEnd < columns)
+                    {
+                        var next = this.snapshot.GetCompactCell(runEnd, row);
+                        if (next.IsGrapheme || next.Width != 1 || next.Code is < ' ' or > '~') break;
+                        var nextStyle = this.snapshot.GetStyle(runEnd, row);
+                        if (nextStyle != style) break;
+                        var nextHover = range is { } lnk && runEnd >= lnk.Start && runEnd < lnk.End;
+                        if (nextHover != hoveredLink) break;
+                        if (this.fontFeatures.Length == 0 && !TerminalTextShaper.IsLigatureTrigger((char)next.Code)) break;
+                        runEnd++;
+                    }
+                    var len = runEnd - runStart;
+                    if (len > 1 || this.fontFeatures.Length > 0)
+                    {
+                        var asciiSpan = len <= asciiBuffer.Length ? asciiBuffer[..len] : new char[len];
+                        for (var k = 0; k < len; k++) asciiSpan[k] = (char)this.snapshot.GetCompactCell(runStart + k, row).Code;
+                        if (runFont is not null && (!ReferenceEquals(runFont, font) || runColor != foreground))
+                            this.FlushRun(canvas, ref runFont, ref runColor);
+                        runFont = font;
+                        runColor = foreground;
+                        if (this.shaper.TryShapeAsciiRun(font, asciiSpan, left, baseline, this.CellWidth, this.runGlyphs, this.runPositions))
+                        {
+                            column = runEnd - 1;
+                            continue;
+                        }
+                    }
+                }
                 if (runFont is not null && (!ReferenceEquals(runFont, font) || runColor != foreground)) this.FlushRun(canvas, ref runFont, ref runColor);
                 runFont = font;
                 runColor = foreground;
@@ -836,6 +1119,11 @@ public sealed class TerminalView : IDisposable
 
     public void Dispose()
     {
+        this.postShader.Dispose();
+        this.shaderSurface?.Dispose();
+        this.shaderSurface = null;
+        this.backgroundImage?.Dispose();
+        this.backgroundImage = null;
         this.shaper.Dispose();
         this.paint.Dispose();
         this.cellPaint.Dispose();

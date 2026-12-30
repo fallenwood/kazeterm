@@ -46,6 +46,7 @@ public sealed class TerminalSession : IDisposable
     public string? WorkingDirectory => this.workingDirectory;
     public string? Shell { get; private set; }
     public string[] Arguments { get; private set; } = [];
+    public bool ShellIntegration { get; set; } = true;
     public event Action? Changed;
     public event Action<byte[]>? Output;
     public event Action<int>? Exited;
@@ -61,8 +62,9 @@ public sealed class TerminalSession : IDisposable
         this.workingDirectory = directory;
         var args = arguments ?? DefaultArguments(selected);
         this.Arguments = args;
-        if (OperatingSystem.IsWindows()) this.terminal = new WindowsPseudoTerminal(selected, args, directory, this.Buffer.Columns, this.Buffer.Rows, this.environment);
-        else if (OperatingSystem.IsLinux() || OperatingSystem.IsMacOS()) this.terminal = new UnixPseudoTerminal(selected, args, directory, this.Buffer.Columns, this.Buffer.Rows, this.environment);
+        var (launchArgs, launchEnv) = TerminalShellIntegration.PrepareLaunch(selected, args, this.environment, this.ShellIntegration);
+        if (OperatingSystem.IsWindows()) this.terminal = new WindowsPseudoTerminal(selected, launchArgs, directory, this.Buffer.Columns, this.Buffer.Rows, launchEnv);
+        else if (OperatingSystem.IsLinux() || OperatingSystem.IsMacOS()) this.terminal = new UnixPseudoTerminal(selected, launchArgs, directory, this.Buffer.Columns, this.Buffer.Rows, launchEnv);
         else throw new PlatformNotSupportedException();
         this.Connect();
         this.terminal.Start();
@@ -184,6 +186,20 @@ public sealed class TerminalSession : IDisposable
     public void SetFocus(bool focused) => this.Buffer.ReportFocus(focused);
 
     public void SetTheme(bool dark) => this.Buffer.ReportTheme(dark);
+
+    /// <summary>Moves the shell prompt cursor to the clicked viewport cell using Left/Right arrow keys when OSC 133 marks the active prompt input.</summary>
+    public bool TryClickPromptCursor(int column, int row)
+    {
+        if (!this.Buffer.TryComputePromptClickDelta(column, row, out var delta)) return false;
+        var key = delta < 0 ? TerminalKey.Left : TerminalKey.Right;
+        var steps = Math.Min(Math.Abs(delta), 512);
+        var encoded = TerminalKeyEncoder.EncodeKey(key, false, false, false, this.Buffer.ApplicationCursor, this.Buffer.KittyKeyboardFlags, this.Buffer.ModifyOtherKeys);
+        if (string.IsNullOrEmpty(encoded)) return false;
+        var sb = new StringBuilder(encoded.Length * steps);
+        for (var i = 0; i < steps; i++) sb.Append(encoded);
+        this.WriteInput(sb.ToString());
+        return true;
+    }
 
     public void Resize(int columns, int rows)
     {

@@ -213,6 +213,129 @@ public sealed class TerminalBuffer
     public event Action<string>? Response;
     public event Action? Changed;
 
+    public bool JumpToPreviousPrompt()
+    {
+        lock (this.gate)
+        {
+            var topAbsolute = this.scrollbackSequence - this.scrollOffset;
+            var target = this.Protocols.ShellIntegration.FindPreviousPromptRow(topAbsolute);
+            if (target is null) return false;
+            var desiredOffset = (int)Math.Clamp(this.scrollbackSequence - target.Value, 0, this.scrollback.Count);
+            if (desiredOffset == this.scrollOffset) return false;
+            this.scrollOffset = desiredOffset;
+            this.Touch();
+            return true;
+        }
+    }
+
+    public bool JumpToNextPrompt()
+    {
+        lock (this.gate)
+        {
+            var topAbsolute = this.scrollbackSequence - this.scrollOffset;
+            var target = this.Protocols.ShellIntegration.FindNextPromptRow(topAbsolute);
+            var desiredOffset = target is null
+                ? 0
+                : (int)Math.Clamp(this.scrollbackSequence - target.Value, 0, this.scrollback.Count);
+            if (desiredOffset == this.scrollOffset) return false;
+            this.scrollOffset = desiredOffset;
+            this.Touch();
+            return true;
+        }
+    }
+
+    /// <summary>Returns the text and absolute row/column span of the most recent OSC 133 C..D command output block.</summary>
+    public bool TryGetLastCommandOutput(out string text, out (int Column, long Row) start, out (int Column, long Row) end)
+    {
+        lock (this.gate)
+        {
+            text = string.Empty;
+            start = default;
+            end = default;
+            var block = this.Protocols.ShellIntegration.FindLastOutputBlock();
+            if (block?.OutputStartRow is not { } outStart) return false;
+            var minRow = this.scrollbackSequence - this.scrollback.Count;
+            var maxRow = this.scrollbackSequence + this.Rows - 1;
+            var firstRow = Math.Max(outStart, minRow);
+            var lastRow = block.OutputEndRow is { } outEnd
+                ? Math.Min(outEnd, maxRow)
+                : Math.Min(this.scrollbackSequence + this.y, maxRow);
+            if (firstRow > lastRow) return false;
+            var startCol = firstRow == outStart ? Math.Clamp(block.OutputStartColumn, 0, this.Columns) : 0;
+            var endCol = block.OutputEndRow is { } endRow && lastRow == endRow
+                ? Math.Clamp(block.OutputEndColumn, 0, this.Columns)
+                : this.Columns;
+            // If OSC 133;D fired at column 0 of the next line (the new prompt line), exclude that empty trailing prompt row.
+            if (block.OutputEndRow is { } dRow && lastRow == dRow && endCol == 0 && lastRow > firstRow)
+            {
+                lastRow--;
+                endCol = this.Columns;
+            }
+            var sb = new StringBuilder();
+            for (var absRow = firstRow; absRow <= lastRow; absRow++)
+            {
+                var relRow = (int)(absRow - this.scrollbackSequence);
+                if (absRow != firstRow)
+                {
+                    var prevRel = relRow - 1;
+                    var prevWrap = prevRel < 0 ? this.scrollback.GetWrap(this.scrollback.Count + prevRel) : this.lineWraps[prevRel];
+                    if ((prevWrap & TerminalLineWrap.Wrapped) == 0) sb.Append('\n');
+                }
+                var left = absRow == firstRow ? startCol : 0;
+                var right = absRow == lastRow ? endCol : this.Columns;
+                var curWrap = relRow < 0 ? this.scrollback.GetWrap(this.scrollback.Count + relRow) : this.lineWraps[relRow];
+                var wrapped = absRow != lastRow && (curWrap & TerminalLineWrap.Wrapped) != 0;
+                if (wrapped && (curWrap & TerminalLineWrap.Padding) != 0) right = Math.Min(right, this.Columns - 1);
+                var lineBuilder = new StringBuilder();
+                for (var col = left; col < Math.Min(right, this.Columns); col++)
+                {
+                    var cell = this.CellAt(col, relRow);
+                    if (cell.Text is { Length: > 0 }) lineBuilder.Append(cell.Text);
+                    else if (cell.Width != 0) lineBuilder.Append(' ');
+                }
+                sb.Append(wrapped ? lineBuilder.ToString() : lineBuilder.ToString().TrimEnd());
+            }
+            text = sb.ToString();
+            start = (startCol, firstRow);
+            end = (endCol, lastRow);
+            return text.Length > 0;
+        }
+    }
+
+    /// <summary>
+    /// Computes the relative cursor delta (in character cells) to move the shell prompt cursor
+    /// to the clicked viewport cell when OSC 133 marks the active command input region.
+    /// </summary>
+    public bool TryComputePromptClickDelta(int clickColumn, int clickRow, out int delta)
+    {
+        lock (this.gate)
+        {
+            delta = 0;
+            if (this.alternateActive || this.scrollOffset != 0) return false;
+            var block = this.Protocols.ShellIntegration.ActiveBlock;
+            if (block is null || block.Completed || block.InputStartRow is not { } inputRow) return false;
+            if (!this.Protocols.ShellIntegration.InCommandInput) return false;
+            var absClickRow = this.scrollbackSequence + clickRow;
+            var absCursorRow = this.scrollbackSequence + this.y;
+            if (absClickRow < inputRow || (absClickRow == inputRow && clickColumn < block.InputStartColumn)) return false;
+            if (absClickRow > absCursorRow) return false;
+            // Compute linear cell index from (inputRow, inputStartColumn) to both click and cursor positions.
+            var clickLinear = (int)((absClickRow - inputRow) * this.Columns + (clickColumn - block.InputStartColumn));
+            var cursorLinear = (int)((absCursorRow - inputRow) * this.Columns + (this.x - block.InputStartColumn));
+            if (clickLinear < 0 || cursorLinear < 0) return false;
+            // Clamp clickLinear to the last non-empty cell on the clicked row so clicking past end-of-line stops at line end.
+            var relClickRow = (int)(absClickRow - this.scrollbackSequence);
+            if (relClickRow >= 0 && relClickRow < this.Rows && this.lines[relClickRow] is { } line)
+            {
+                var lineEnd = ContentEnd(line.Cells, this.Columns);
+                var clampedCol = Math.Min(clickColumn, Math.Max(absClickRow == inputRow ? block.InputStartColumn : 0, lineEnd));
+                clickLinear = (int)((absClickRow - inputRow) * this.Columns + (clampedCol - block.InputStartColumn));
+            }
+            delta = clickLinear - cursorLinear;
+            return delta != 0;
+        }
+    }
+
     public void SetCellMetrics(float width, float height)
     {
         if (float.IsFinite(width) && width > 0) this.cellWidth = width;
@@ -1918,7 +2041,7 @@ public sealed class TerminalBuffer
         }
         if (separator == this.osc.Length)
         {
-            if (valid) this.Protocols.Handle(this.osc.ToString(), terminator);
+            if (valid) this.Protocols.Handle(this.osc.ToString(), terminator, this.scrollbackSequence + this.y, this.x);
             return;
         }
         if (valid && code is 0 or 2) this.Title = this.osc.ToString(separator + 1, this.osc.Length - separator - 1);
@@ -1931,7 +2054,7 @@ public sealed class TerminalBuffer
                 this.Graphics.AddImagePlacement(width, height, pixels, this.x, this.y, cols, rows);
             }
         }
-        else this.Protocols.Handle(this.osc.ToString(), terminator);
+        else this.Protocols.Handle(this.osc.ToString(), terminator, this.scrollbackSequence + this.y, this.x);
     }
 
     private CompactLine Line(int row)
@@ -2037,6 +2160,7 @@ public sealed class TerminalBuffer
         {
             this.scrollbackSequence++;
             this.Recycle(this.scrollback.Add(this.lines[top], this.lineWraps[top]));
+            this.Protocols.ShellIntegration.Prune(this.scrollbackSequence - this.scrollback.Count);
             if (this.scrollOffset > 0 && this.scrollOffset < this.scrollback.Count) this.scrollOffset++;
         }
         else this.Recycle(this.lines[top]);

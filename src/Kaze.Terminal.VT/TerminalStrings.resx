@@ -29,6 +29,10 @@
   <data name="PreviousMatch" xml:space="preserve"><value>Previous match</value></data>
   <data name="IncreaseFont" xml:space="preserve"><value>Increase font</value></data>
   <data name="DecreaseFont" xml:space="preserve"><value>Decrease font</value></data>
+  <data name="PreviousPrompt" xml:space="preserve"><value>Previous prompt</value></data>
+  <data name="NextPrompt" xml:space="preserve"><value>Next prompt</value></data>
+  <data name="SelectLastOutput" xml:space="preserve"><value>Select last output</value></data>
+  <data name="CopyLastOutput" xml:space="preserve"><value>Copy last output</value></data>
   <data name="ResetFont" xml:space="preserve"><value>Reset font</value></data>
   <data name="Workspace" xml:space="preserve"><value>Workspace</value></data>
   <data name="General" xml:space="preserve"><value>General</value></data>

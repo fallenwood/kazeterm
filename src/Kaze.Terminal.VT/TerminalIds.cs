@@ -26,6 +26,10 @@ public static class TerminalIds
     public const string RenameTab = "Rename tab";
     public const string NextMatch = "Next match";
     public const string PreviousMatch = "Previous match";
+    public const string PreviousPrompt = "Previous prompt";
+    public const string NextPrompt = "Next prompt";
+    public const string SelectLastOutput = "Select last output";
+    public const string CopyLastOutput = "Copy last output";
     public const string IncreaseFont = "Increase font";
     public const string DecreaseFont = "Decrease font";
     public const string ResetFont = "Reset font";

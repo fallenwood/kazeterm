@@ -27,13 +27,16 @@ public sealed class TerminalProtocols
     public TerminalColor? ForegroundColorOverride { get; private set; }
     public TerminalColor? BackgroundColorOverride { get; private set; }
     public TerminalColor? CursorColorOverride { get; private set; }
+    public TerminalShellIntegrationState ShellIntegration { get; } = new();
     public Func<TerminalColorPalette>? PaletteProvider { get; set; }
     public Func<string?>? ClipboardProvider { get; set; }
     public event Action<string>? Response;
 
-    public bool Handle(string command) => this.Handle(command, "\u001b\\");
+    public bool Handle(string command) => this.Handle(command, "\u001b\\", 0, 0);
 
-    public bool Handle(string command, string terminator)
+    public bool Handle(string command, string terminator) => this.Handle(command, terminator, 0, 0);
+
+    public bool Handle(string command, string terminator, long absoluteRow, int column)
     {
         var separator = command.IndexOf(';');
         if (separator < 0)
@@ -99,6 +102,7 @@ public sealed class TerminalProtocols
                 return true;
             case 133:
                 this.Prompt = data.StartsWith('A');
+                this.ShellIntegration.HandleOsc133(data, absoluteRow, column);
                 return true;
             case 777:
                 return this.HandleOsc777(data);
@@ -134,6 +138,7 @@ public sealed class TerminalProtocols
         this.ForegroundColorOverride = null;
         this.BackgroundColorOverride = null;
         this.CursorColorOverride = null;
+        this.ShellIntegration.Reset();
     }
 
     private bool HandleReset(int code)

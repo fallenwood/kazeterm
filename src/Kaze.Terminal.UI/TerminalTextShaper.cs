@@ -1,22 +1,73 @@
 namespace Kaze.Terminal.UI;
 
 using System.Globalization;
+using System.Runtime.InteropServices;
 using System.Text;
+using HarfBuzzSharp;
 using SkiaSharp;
 using SkiaSharp.HarfBuzz;
 
 internal sealed class TerminalTextShaper : IDisposable
 {
     private readonly Dictionary<SKTypeface, SKShaper> shapers = [];
+    private readonly Dictionary<SKTypeface, HbFontEntry> hbFonts = [];
     private readonly Dictionary<(int Codepoint, int Weight, int Width, SKFontStyleSlant Slant), SKTypeface> fallbacks = [];
     private readonly HashSet<(int Codepoint, int Weight, int Width, SKFontStyleSlant Slant)> missing = [];
     private readonly Dictionary<(SKFont Font, int Codepoint), (SKFont Resolved, ushort Glyph)> singleGlyphs = [];
     private readonly Dictionary<(SKTypeface Typeface, float Size, bool Bold, float Skew, string Text), SKTextBlob> blobs = [];
     private readonly List<SKFont> fonts = [];
-    private readonly System.Text.StringBuilder text = new();
+    private readonly List<SKTypeface> explicitFallbacks = [];
+    private readonly List<Feature> parsedFeatures = [];
+    private readonly List<string> featureSpecs = [];
+    private readonly StringBuilder text = new();
     private readonly List<int> columns = [];
     private readonly List<ushort> glyphs = [];
     private readonly List<SKPoint> points = [];
+    private readonly HarfBuzzSharp.Buffer hbBuffer = new();
+    private bool ligaturesEnabled = true;
+
+    internal bool LigaturesEnabled => this.ligaturesEnabled;
+    internal IReadOnlyList<string> FontFeatures => this.featureSpecs;
+
+    internal void SetFallbackFamilies(IReadOnlyList<string> families)
+    {
+        foreach (var tf in this.explicitFallbacks) tf.Dispose();
+        this.explicitFallbacks.Clear();
+        this.singleGlyphs.Clear();
+        this.missing.Clear();
+        for (var i = 0; i < families.Count; i++)
+        {
+            var name = families[i]?.Trim();
+            if (string.IsNullOrEmpty(name)) continue;
+            var matched = TerminalFontOptions.Match(name, SKFontStyle.Normal);
+            if (matched is not null) this.explicitFallbacks.Add(matched);
+        }
+    }
+
+    internal void SetFeatures(bool ligatures, IReadOnlyList<string> features)
+    {
+        this.ligaturesEnabled = ligatures;
+        this.featureSpecs.Clear();
+        this.parsedFeatures.Clear();
+        if (!ligatures)
+        {
+            this.parsedFeatures.Add(new Feature(Tag.Parse("calt"), 0));
+            this.parsedFeatures.Add(new Feature(Tag.Parse("liga"), 0));
+            this.parsedFeatures.Add(new Feature(Tag.Parse("clig"), 0));
+        }
+        for (var i = 0; i < features.Count; i++)
+        {
+            var spec = features[i]?.Trim();
+            if (string.IsNullOrEmpty(spec)) continue;
+            this.featureSpecs.Add(spec);
+            if (Feature.TryParse(spec, out var parsed)) this.parsedFeatures.Add(parsed);
+        }
+        foreach (var blob in this.blobs.Values) blob.Dispose();
+        this.blobs.Clear();
+    }
+
+    internal static bool IsLigatureTrigger(char c)
+        => c is '!' or '#' or '$' or '%' or '&' or '*' or '+' or '-' or '.' or '/' or ':' or ';' or '<' or '=' or '>' or '?' or '@' or '\\' or '^' or '|' or '~';
 
     internal ushort Glyph(SKFont font, char value)
     {
@@ -52,6 +103,21 @@ internal sealed class TerminalTextShaper : IDisposable
             return true;
         }
 
+        // Check explicit user-configured fallback font list first (e.g. CJK / Emoji / Nerd Font).
+        for (var i = 0; i < this.explicitFallbacks.Count; i++)
+        {
+            var explicitFace = this.explicitFallbacks[i];
+            var candidate = this.GetOrCreateFallbackFont(font, explicitFace);
+            var candidateGlyph = candidate.GetGlyph(codepoint);
+            if (candidateGlyph != 0)
+            {
+                resolvedFont = candidate;
+                glyph = candidateGlyph;
+                this.CacheSingleGlyph(key, resolvedFont, glyph);
+                return true;
+            }
+        }
+
         var primary = font.Typeface ?? SKTypeface.Default;
         var weight = font.Embolden ? (int)SKFontStyleWeight.Bold : primary.FontStyle.Weight;
         var width = primary.FontStyle.Width;
@@ -66,7 +132,6 @@ internal sealed class TerminalTextShaper : IDisposable
 
         if (!this.fallbacks.TryGetValue(fallbackKey, out var fallback))
         {
-            // Reuse an already-loaded fallback font that matches the requested style and supports this codepoint.
             foreach (var existing in this.fonts)
             {
                 if (existing.Size == font.Size && existing.Embolden == font.Embolden && existing.SkewX == font.SkewX)
@@ -97,6 +162,81 @@ internal sealed class TerminalTextShaper : IDisposable
         glyph = resolvedFont.GetGlyph(codepoint);
         this.CacheSingleGlyph(key, resolvedFont, glyph);
         return glyph != 0;
+    }
+
+    /// <summary>
+    /// Shapes an ASCII run with HarfBuzz + configured OpenType features (ligatures, calt, ss01, etc.)
+    /// into positioned glyph IDs anchored to exact terminal cell columns.
+    /// </summary>
+    internal bool TryShapeAsciiRun(SKFont font, ReadOnlySpan<char> chars, float startX, float baselineY, float cellWidth, List<ushort> outGlyphs, List<SKPoint> outPositions)
+    {
+        if (chars.IsEmpty) return false;
+        var typeface = font.Typeface ?? SKTypeface.Default;
+        var entry = this.GetHbFont(typeface);
+        if (entry is null) return false;
+
+        this.hbBuffer.ClearContents();
+        this.hbBuffer.AddUtf16(chars);
+        this.hbBuffer.GuessSegmentProperties();
+        entry.Font.Shape(this.hbBuffer, this.parsedFeatures, null);
+        var infos = this.hbBuffer.GetGlyphInfoSpan();
+        var positions = this.hbBuffer.GetGlyphPositionSpan();
+        if (infos.Length == 0) return false;
+
+        var scale = font.Size / MathF.Max(1f, entry.UnitsPerEm);
+        var prevCluster = -1;
+        var clusterAdvanceX = 0f;
+        for (var i = 0; i < infos.Length; i++)
+        {
+            var gid = infos[i].Codepoint;
+            var cluster = (int)infos[i].Cluster;
+            if ((uint)cluster >= (uint)chars.Length) continue;
+            if (chars[cluster] == ' ' && gid == font.GetGlyph(' ')) continue;
+            if (cluster != prevCluster)
+            {
+                prevCluster = cluster;
+                clusterAdvanceX = 0f;
+            }
+            var pos = positions[i];
+            var gx = startX + cluster * cellWidth + clusterAdvanceX + pos.XOffset * scale;
+            var gy = baselineY - pos.YOffset * scale;
+            if (gid <= ushort.MaxValue)
+            {
+                outGlyphs.Add((ushort)gid);
+                outPositions.Add(new SKPoint(gx, gy));
+            }
+            clusterAdvanceX += pos.XAdvance * scale;
+        }
+        return true;
+    }
+
+    private HbFontEntry? GetHbFont(SKTypeface typeface)
+    {
+        if (this.hbFonts.TryGetValue(typeface, out var cached)) return cached;
+        var stream = typeface.OpenStream(out var ttcIndex);
+        if (stream is null) return null;
+        try
+        {
+            var length = stream.Length;
+            if (length <= 0) return null;
+            var data = new byte[length];
+            var read = stream.Read(data, length);
+            if (read <= 0) return null;
+            var handle = GCHandle.Alloc(data, GCHandleType.Pinned);
+            var blob = new Blob(handle.AddrOfPinnedObject(), read, MemoryMode.ReadOnly, () => handle.Free());
+            var face = new Face(blob, (uint)Math.Max(0, ttcIndex));
+            var hbFont = new Font(face);
+            hbFont.SetFunctionsOpenType();
+            var upem = face.UnitsPerEm > 0 ? face.UnitsPerEm : 1000;
+            hbFont.SetScale(upem, upem);
+            var entry = new HbFontEntry(blob, face, hbFont, upem);
+            this.hbFonts[typeface] = entry;
+            return entry;
+        }
+        finally
+        {
+            stream.Dispose();
+        }
     }
 
     private void CacheSingleGlyph((SKFont Font, int Codepoint) key, SKFont resolved, ushort glyph)
@@ -179,7 +319,7 @@ internal sealed class TerminalTextShaper : IDisposable
         }
         if (this.glyphs.Count == 0) return;
         using var builder = new SKTextBlobBuilder();
-        builder.AddPositionedRun(System.Runtime.InteropServices.CollectionsMarshal.AsSpan(this.glyphs), selected, System.Runtime.InteropServices.CollectionsMarshal.AsSpan(this.points));
+        builder.AddPositionedRun(CollectionsMarshal.AsSpan(this.glyphs), selected, CollectionsMarshal.AsSpan(this.points));
         using var blob = builder.Build();
         if (blob is not null) canvas.DrawText(blob, 0, 0, paint);
     }
@@ -216,6 +356,11 @@ internal sealed class TerminalTextShaper : IDisposable
             var category = Rune.GetUnicodeCategory(rune);
             if (category is UnicodeCategory.NonSpacingMark or UnicodeCategory.SpacingCombiningMark or UnicodeCategory.EnclosingMark or UnicodeCategory.Format or UnicodeCategory.Control) continue;
             if (font.GetGlyph(rune.Value) != 0) continue;
+            for (var i = 0; i < this.explicitFallbacks.Count; i++)
+            {
+                var candidate = this.GetOrCreateFallbackFont(font, this.explicitFallbacks[i]);
+                if (candidate.GetGlyph(rune.Value) != 0) return candidate;
+            }
             var weight = font.Embolden ? (int)SKFontStyleWeight.Bold : primary.FontStyle.Weight;
             var width = primary.FontStyle.Width;
             var slant = font.SkewX != 0 ? SKFontStyleSlant.Italic : primary.FontStyle.Slant;
@@ -246,12 +391,33 @@ internal sealed class TerminalTextShaper : IDisposable
         this.blobs.Clear();
         foreach (var shaper in this.shapers.Values) shaper.Dispose();
         this.shapers.Clear();
+        foreach (var hb in this.hbFonts.Values) hb.Dispose();
+        this.hbFonts.Clear();
         foreach (var font in this.fonts) font.Dispose();
         this.fonts.Clear();
-        foreach (var typeface in this.fallbacks.Values) typeface.Dispose();
+        foreach (var fallback in this.fallbacks.Values) fallback.Dispose();
         this.fallbacks.Clear();
         this.missing.Clear();
     }
 
-    public void Dispose() => this.Clear();
+    public void Dispose()
+    {
+        this.Clear();
+        foreach (var tf in this.explicitFallbacks) tf.Dispose();
+        this.explicitFallbacks.Clear();
+        this.hbBuffer.Dispose();
+    }
+
+    private sealed class HbFontEntry(Blob blob, Face face, Font font, int unitsPerEm) : IDisposable
+    {
+        public Font Font { get; } = font;
+        public int UnitsPerEm { get; } = unitsPerEm;
+
+        public void Dispose()
+        {
+            this.Font.Dispose();
+            face.Dispose();
+            blob.Dispose();
+        }
+    }
 }

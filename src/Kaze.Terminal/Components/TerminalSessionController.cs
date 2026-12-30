@@ -10,7 +10,7 @@ internal sealed class TerminalSessionController(Application app) : TerminalAppli
         var selected = this.Profile(profile);
         var shell = this.app.options.Shell ?? selected?.Shell;
         var args = this.app.options.Shell is null ? selected?.Arguments.ToArray() : null;
-        var tab = this.app.layout.Add(this.app.options.Directory ?? selected?.WorkingDirectory ?? this.app.config.WorkingDirectory, shell, args, selected?.Name, environment: this.ProfileEnvironment(selected));
+        var tab = this.app.layout.Add(this.app.options.Directory ?? selected?.WorkingDirectory ?? this.app.config.WorkingDirectory, shell, args, selected?.Name, environment: this.ProfileEnvironment(selected), shellIntegration: this.app.config.ShellIntegration);
         if (tab.Active?.Session is { } session) this.Configure(session.Buffer);
         this.State.settingsVisible = false;
         this.app.Invalidate();
@@ -21,7 +21,7 @@ internal sealed class TerminalSessionController(Application app) : TerminalAppli
         if (this.app.layout.Active is not { } tab) return;
         var profile = this.Profile();
         var directory = tab.Active?.Session?.WorkingDirectory ?? this.app.options.Directory ?? profile?.WorkingDirectory ?? this.app.config.WorkingDirectory;
-        var pane = this.app.layout.Split(tab, vertical, directory, profile?.Shell, profile?.Arguments.ToArray(), this.ProfileEnvironment(profile));
+        var pane = this.app.layout.Split(tab, vertical, directory, profile?.Shell, profile?.Arguments.ToArray(), this.ProfileEnvironment(profile), shellIntegration: this.app.config.ShellIntegration);
         if (pane.Session is { } session) this.Configure(session.Buffer);
     }
 
@@ -118,9 +118,7 @@ internal sealed class TerminalSessionController(Application app) : TerminalAppli
             if (pane.Session is { } session) this.Configure(session.Buffer);
             if (this.State.views.TryGetValue(pane, out var view))
             {
-                view.SetFontFamily(this.app.config.FontFamily);
-                view.SetFontSize(this.app.config.FontSize);
-                view.CursorShape = this.app.config.Cursor;
+                view.ApplyConfiguration(this.app.config);
             }
         }
         if (this.State.editProfile is { } editing && !this.app.config.Profiles.Contains(editing))
@@ -165,9 +163,7 @@ internal sealed class TerminalSessionController(Application app) : TerminalAppli
             value = new TerminalView(this.app.config.FontSize, this.app.config.FontFamily);
             this.State.views[pane] = value;
         }
-        value.SetFontFamily(this.app.config.FontFamily);
-        value.SetFontSize(this.app.config.FontSize);
-        value.CursorShape = this.app.config.Cursor;
+        value.ApplyConfiguration(this.app.config);
         return value;
     }
 
@@ -183,6 +179,27 @@ internal sealed class TerminalSessionController(Application app) : TerminalAppli
         if (pane?.Session is not { } session || this.app.keyboard is null) return;
         var selection = this.View(pane).SelectedText(session.Buffer);
         if (selection.Length > 0) TerminalClipboard.Write(this.app.keyboard, selection);
+    }
+
+    internal bool SelectLastCommandOutput(TerminalPane? pane = null, bool copy = false)
+    {
+        pane ??= this.app.layout.Active?.Active;
+        if (pane?.Session is not { } session) return false;
+        if (!session.Buffer.TryGetLastCommandOutput(out var text, out var start, out var end)) return false;
+        var view = this.View(pane);
+        view.SelectAbsoluteRange(session.Buffer, start, end);
+        if (copy && this.app.keyboard is not null && text.Length > 0) TerminalClipboard.Write(this.app.keyboard, text);
+        this.app.Invalidate();
+        return true;
+    }
+
+    internal bool JumpToPrompt(bool previous, TerminalPane? pane = null)
+    {
+        pane ??= this.app.layout.Active?.Active;
+        if (pane?.Session is not { } session) return false;
+        var moved = previous ? session.Buffer.JumpToPreviousPrompt() : session.Buffer.JumpToNextPrompt();
+        if (moved) this.app.Invalidate();
+        return moved;
     }
 
     internal void Paste(TerminalPane? pane = null)

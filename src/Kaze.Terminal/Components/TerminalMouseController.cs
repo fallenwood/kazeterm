@@ -453,6 +453,16 @@ internal sealed class TerminalMouseController(Application app) : TerminalApplica
             return;
         }
         if (session.Buffer.ApplicationMouse && !this.ShiftPressed()) { this.ApplicationPaneMouse(point, MouseButton.Left); return; }
+        if (!this.ShiftPressed() && (Environment.TickCount64 - this.State.lastClick >= 500 || (Math.Abs(point.X - this.State.lastPoint.X) + Math.Abs(point.Y - this.State.lastPoint.Y)) >= 8)
+            && session.TryClickPromptCursor(position.Column, position.Row))
+        {
+            view.ClearSelection();
+            this.State.lastClick = Environment.TickCount64;
+            this.State.lastPoint = point;
+            this.State.dragPane = pane.Pane;
+            this.app.Invalidate();
+            return;
+        }
         if (Environment.TickCount64 - this.State.lastClick < 500 && (Math.Abs(point.X - this.State.lastPoint.X) + Math.Abs(point.Y - this.State.lastPoint.Y)) < 8)
         {
             view.WordAt(session.Buffer, position);

@@ -30,6 +30,10 @@ public static class TerminalStrings
     public static string RenameTab => Get(nameof(RenameTab));
     public static string NextMatch => Get(nameof(NextMatch));
     public static string PreviousMatch => Get(nameof(PreviousMatch));
+    public static string PreviousPrompt => Get(nameof(PreviousPrompt));
+    public static string NextPrompt => Get(nameof(NextPrompt));
+    public static string SelectLastOutput => Get(nameof(SelectLastOutput));
+    public static string CopyLastOutput => Get(nameof(CopyLastOutput));
     public static string IncreaseFont => Get(nameof(IncreaseFont));
     public static string DecreaseFont => Get(nameof(DecreaseFont));
     public static string ResetFont => Get(nameof(ResetFont));
@@ -237,6 +241,7 @@ public static class TerminalStrings
         TerminalIds.NewWindow => NewWindow, TerminalIds.Settings => Settings, TerminalIds.Fullscreen => Fullscreen, TerminalIds.NextPane => NextPane, TerminalIds.PreviousPane => PreviousPane,
         TerminalIds.NextTab => NextTab, TerminalIds.PreviousTab => PreviousTab, TerminalIds.FocusLeft => FocusLeft, TerminalIds.FocusRight => FocusRight,
         TerminalIds.FocusUp => FocusUp, TerminalIds.FocusDown => FocusDown, TerminalIds.RenameTab => RenameTab, TerminalIds.NextMatch => NextMatch, TerminalIds.PreviousMatch => PreviousMatch,
+        TerminalIds.PreviousPrompt => PreviousPrompt, TerminalIds.NextPrompt => NextPrompt, TerminalIds.SelectLastOutput => SelectLastOutput, TerminalIds.CopyLastOutput => CopyLastOutput,
         TerminalIds.IncreaseFont => IncreaseFont, TerminalIds.DecreaseFont => DecreaseFont, TerminalIds.ResetFont => ResetFont,
         TerminalIds.Workspace => Workspace, TerminalIds.General => General, TerminalIds.Tabs => Tabs, TerminalIds.Panes => Panes, TerminalIds.Terminal => Terminal,
         TerminalIds.Profiles => Profiles, TerminalIds.Font => Font, TerminalIds.Cursor => Cursor, TerminalIds.Keybindings => Keybindings, TerminalIds.Preferences => Preferences,
