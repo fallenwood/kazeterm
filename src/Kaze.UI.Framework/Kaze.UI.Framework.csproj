@@ -7,7 +7,10 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <Using Remove="System.Linq" />
     <PackageReference Include="SkiaSharp" />
+    <PackageReference Include="ZLinq" />
+    <PackageReference Include="ZLinq.DropInGenerator" PrivateAssets="all" />
     <EmbeddedResource Include="Icons\*.svg" LogicalName="Kaze.UI.Framework.Icons.%(Filename).svg" />
     <EmbeddedResource Include="Icons\LICENSE" LogicalName="Kaze.UI.Framework.Icons.LICENSE" />
   </ItemGroup>

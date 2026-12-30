@@ -11,7 +11,7 @@ internal sealed class TerminalServices(Application app) : TerminalApplicationPar
     private IReadOnlyList<TerminalProfile> sshProfiles = [];
     private WindowsTrayNotifications? windowsNotifications;
 
-    internal IEnumerable<TerminalProfile> Profiles => this.app.config.Profiles.Concat(this.SshProfiles.Where(profile => !this.app.config.Profiles.Any(configured => string.Equals(configured.Name, profile.Name, StringComparison.OrdinalIgnoreCase))));
+    internal IReadOnlyList<TerminalProfile> Profiles => this.app.config.Profiles.Concat(this.SshProfiles.Where(profile => !this.app.config.Profiles.Any(configured => string.Equals(configured.Name, profile.Name, StringComparison.OrdinalIgnoreCase)))).ToArray();
     internal IReadOnlyList<TerminalProfile> SshProfiles
     {
         get

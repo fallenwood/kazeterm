@@ -56,7 +56,7 @@ internal sealed partial class WindowsPseudoTerminal(string shell, string[] argum
                     if (Native.UpdateProcThreadAttribute(attributes, 0, 0x00020016, pseudoPointer, (nuint)sizeof(nint), 0, 0) == 0) throw WinError();
                     // Null standard handles with this flag let Windows create fresh console handles instead of inheriting the GUI parent's handles.
                     var info = new Native.Startup { Size = (uint)sizeof(Native.Startup), Attributes = attributes, Flags = 0x100 };
-                    var command = Quote(shell) + string.Concat(arguments.Select(argument => " " + Quote(argument)));
+                    var command = Quote(shell) + arguments.Select(argument => " " + Quote(argument)).JoinToString("");
                     var commandBuffer = command.ToCharArray();
                     var mutable = new char[commandBuffer.Length + 1];
                     commandBuffer.CopyTo(mutable, 0);
@@ -252,7 +252,7 @@ internal sealed partial class WindowsPseudoTerminal(string shell, string[] argum
             if (entry.Key is string key && entry.Value is string value) values[key] = value;
         }
         foreach (var item in overrides) values[item.Key] = item.Value;
-        return string.Concat(values.OrderBy(item => item.Key, StringComparer.OrdinalIgnoreCase).Select(item => item.Key + "=" + item.Value + "\0")).ToCharArray().Append('\0').ToArray();
+        return values.OrderBy(item => item.Key, StringComparer.OrdinalIgnoreCase).Select(item => item.Key + "=" + item.Value + "\0").JoinToString("").ToCharArray().Append('\0').ToArray();
     }
 
     private static string Quote(string value)
