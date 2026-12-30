@@ -25,6 +25,12 @@ internal sealed class TerminalPageScrollback(int limit, int columns) : ITerminal
         return page.GetCompactCell(row, column, this.columns, out hyperlinkId);
     }
 
+    public int GetContentEnd(int index, int maxColumns)
+    {
+        var (page, row) = this.Locate(index);
+        return page.GetContentEnd(row, this.columns, maxColumns);
+    }
+
     public long GetRowId(int index)
     {
         var (page, row) = this.Locate(index);
@@ -139,20 +145,35 @@ internal sealed class TerminalPageScrollback(int limit, int columns) : ITerminal
         if (this.pool.Count < PooledPages) this.pool.Push(page);
     }
 
+    private readonly record struct PackedStyle(TerminalStyle Style, int HyperlinkId);
+
     private sealed class Page
     {
         private PackedCell[]? cells;
         private long[]? rowIds;
-        private int[]? hyperlinks;
         private ulong present;
         private ulong wrapped;
         private ulong padded;
-        private Table<TerminalStyle>? styles;
+        private Table<PackedStyle>? styles;
 
         public TerminalLineWrap GetWrap(int row) => ((this.wrapped & (1UL << row)) != 0 ? TerminalLineWrap.Wrapped : TerminalLineWrap.None)
             | ((this.padded & (1UL << row)) != 0 ? TerminalLineWrap.Padding : TerminalLineWrap.None);
 
         public long GetRowId(int row) => this.rowIds is not null ? this.rowIds[row] : 0;
+
+        public int GetContentEnd(int row, int columns, int maxColumns)
+        {
+            if (!this.HasRow(row) || this.cells is null) return 0;
+            var limit = Math.Min(columns, maxColumns);
+            var start = row * columns;
+            for (var column = limit - 1; column >= 0; column--)
+            {
+                var packed = this.cells[start + column];
+                if (packed.Code is not (0 or ' ' or '\t')) return column + 1;
+                if (packed.Style != 0 && this.styles!.Get(packed.Style).Style.Background is not null) return column + 1;
+            }
+            return 0;
+        }
 
         public CompactCell GetCompactCell(int row, int column, int columns, out int hyperlinkId)
         {
@@ -160,7 +181,7 @@ internal sealed class TerminalPageScrollback(int limit, int columns) : ITerminal
             if (!this.HasRow(row)) return CompactCell.Blank;
             var index = row * columns + column;
             var packed = this.cells![index];
-            var cell = this.Decode(packed, index, out hyperlinkId);
+            var cell = this.Decode(packed, out hyperlinkId);
             return TerminalBuffer.NormalizeCell(cell, column > 0 && this.cells[index - 1].Width == 2);
         }
 
@@ -171,7 +192,7 @@ internal sealed class TerminalPageScrollback(int limit, int columns) : ITerminal
             var start = row * columns;
             for (var column = 0; column < columns; column++)
             {
-                line.Cells[column] = this.Decode(this.cells![start + column], start + column, out var linkId);
+                line.Cells[column] = this.Decode(this.cells![start + column], out var linkId);
                 if (linkId != 0) line.SetHyperlink(column, linkId);
             }
             return line;
@@ -194,17 +215,8 @@ internal sealed class TerminalPageScrollback(int limit, int columns) : ITerminal
             {
                 var cell = line.Cells[column];
                 var style = cell.Style;
-                var styleId = style == default ? 0 : (this.styles ??= new()).Add(style);
                 var linkId = cell.HasLink ? line.GetHyperlink(column) : 0;
-                if (linkId != 0)
-                {
-                    this.hyperlinks ??= new int[PageRows * columns];
-                    this.hyperlinks[start + column] = linkId;
-                }
-                else if (this.hyperlinks is not null)
-                {
-                    this.hyperlinks[start + column] = 0;
-                }
+                var styleId = style == default && linkId == 0 ? 0 : (this.styles ??= new()).Add(new(style, linkId));
                 this.cells[start + column] = new(cell.Code, styleId, cell.Width, linkId != 0);
             }
         }
@@ -214,7 +226,6 @@ internal sealed class TerminalPageScrollback(int limit, int columns) : ITerminal
             this.padded = 0;
             if (this.cells is not { } old) return;
             var resized = new PackedCell[PageRows * columns];
-            int[]? resizedLinks = this.hyperlinks is not null ? new int[PageRows * columns] : null;
             for (var row = 0; row < PageRows; row++)
             {
                 if (!this.HasRow(row)) continue;
@@ -222,21 +233,15 @@ internal sealed class TerminalPageScrollback(int limit, int columns) : ITerminal
                 var target = row * columns;
                 var copy = Math.Min(oldColumns, columns);
                 Array.Copy(old, start, resized, target, copy);
-                if (this.hyperlinks is not null && resizedLinks is not null)
-                {
-                    Array.Copy(this.hyperlinks, start, resizedLinks, target, copy);
-                }
                 for (var column = copy; column < oldColumns; column++) this.Release(old[start + column]);
                 if (columns < oldColumns && resized[target + columns - 1].Width == 2)
                 {
                     var last = target + columns - 1;
                     this.Release(resized[last]);
                     resized[last] = default;
-                    if (resizedLinks is not null) resizedLinks[last] = 0;
                 }
             }
             this.cells = resized;
-            this.hyperlinks = resizedLinks;
         }
 
         public void ClearRow(int row, int columns)
@@ -253,7 +258,6 @@ internal sealed class TerminalPageScrollback(int limit, int columns) : ITerminal
                 this.Release(this.cells![index]);
                 this.cells[index] = default;
             }
-            if (this.hyperlinks is not null) Array.Clear(this.hyperlinks, start, columns);
             this.present &= ~bit;
         }
 
@@ -261,17 +265,25 @@ internal sealed class TerminalPageScrollback(int limit, int columns) : ITerminal
         {
             for (var row = 0; row < PageRows; row++) this.ClearRow(row, columns);
             this.styles = null;
-            this.hyperlinks = null;
         }
 
         private bool HasRow(int row) => (this.present & (1UL << row)) != 0;
 
-        private CompactCell Decode(PackedCell packed, int index, out int hyperlinkId)
+        private CompactCell Decode(PackedCell packed, out int hyperlinkId)
         {
-            var style = packed.Style == 0 ? default : this.styles!.Get(packed.Style);
-            hyperlinkId = packed.HasLink && this.hyperlinks is not null ? this.hyperlinks[index] : 0;
+            if (packed.Style == 0)
+            {
+                hyperlinkId = 0;
+                var plain = default(CompactCell);
+                plain.Code = packed.Code;
+                plain.Flags = (byte)(packed.Width & CompactCell.WidthMask);
+                return plain;
+            }
+            var entry = this.styles!.Get(packed.Style);
+            hyperlinkId = entry.HyperlinkId;
             var cell = default(CompactCell);
             cell.Code = packed.Code;
+            var style = entry.Style;
             cell.SetStyle(in style, packed.Width, hyperlinkId != 0);
             return cell;
         }

@@ -185,7 +185,7 @@ internal sealed partial class UnixPseudoTerminal(string shell, string[] argument
 
     private unsafe void ReadLoop()
     {
-        var data = new byte[4096];
+        var data = new byte[65536];
         try
         {
             while (Volatile.Read(ref this.disposed) == 0)

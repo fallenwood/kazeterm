@@ -12,6 +12,7 @@ public sealed class TerminalSession : IDisposable
     private readonly IReadOnlyDictionary<string, string>? environment;
     private IPseudoTerminal? terminal;
     private string? workingDirectory;
+    private string? checkedWorkingDirectory;
     private int exitCode;
     private int exited;
     private int disposed;
@@ -79,7 +80,12 @@ public sealed class TerminalSession : IDisposable
                 this.Buffer.Write(this.filteredOutput.AsSpan(0, filtered));
             }
             else this.Buffer.Write(bytes);
-            if (this.Buffer.Protocols.WorkingDirectory is { Length: > 0 } current && Directory.Exists(current)) this.workingDirectory = current;
+            var current = this.Buffer.Protocols.WorkingDirectory;
+            if (current is { Length: > 0 } && !string.Equals(current, this.checkedWorkingDirectory, StringComparison.Ordinal))
+            {
+                this.checkedWorkingDirectory = current;
+                if (Directory.Exists(current)) this.workingDirectory = current;
+            }
             if (this.Output is { } output) output(bytes.ToArray());
         };
         terminal.Exited += code =>

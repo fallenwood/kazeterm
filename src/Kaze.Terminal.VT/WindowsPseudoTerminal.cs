@@ -138,8 +138,26 @@ internal sealed partial class WindowsPseudoTerminal(string shell, string[] argum
     {
         if (this.teardownSeen) return 0;
         var count = 0;
-        foreach (var value in data)
+        var index = 0;
+        while (index < data.Length)
         {
+            if (this.teardownLength == 0)
+            {
+                var remaining = data[index..];
+                var esc = remaining.IndexOf(Teardown[0]);
+                if (esc < 0)
+                {
+                    remaining.CopyTo(destination[count..]);
+                    return count + remaining.Length;
+                }
+                if (esc > 0)
+                {
+                    remaining[..esc].CopyTo(destination[count..]);
+                    count += esc;
+                    index += esc;
+                }
+            }
+            var value = data[index++];
             if (value == Teardown[this.teardownLength])
             {
                 this.teardownLength++;
@@ -166,7 +184,7 @@ internal sealed partial class WindowsPseudoTerminal(string shell, string[] argum
 
     private unsafe void ReadLoop()
     {
-        var data = new byte[4096];
+        var data = new byte[65536];
         try
         {
             while (Volatile.Read(ref this.disposed) == 0 && this.outputRead is { } handle)

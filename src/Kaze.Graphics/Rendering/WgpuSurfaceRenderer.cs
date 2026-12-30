@@ -45,7 +45,7 @@ public sealed unsafe class WgpuSurfaceRenderer : ISurfaceRenderer
         }
         """;
 
-    private readonly WebGPU webGpu;
+    private readonly WebGPU webGpu = null!;
     private readonly Instance* instance;
     private readonly Surface* surface;
     private readonly Adapter* adapter;
@@ -53,6 +53,8 @@ public sealed unsafe class WgpuSurfaceRenderer : ISurfaceRenderer
     private readonly Queue* queue;
     private readonly TextureFormat surfaceFormat;
     private readonly CompositeAlphaMode alphaMode;
+    private readonly MetalDirectRenderer? metalDirect;
+    private readonly VulkanDirectRenderer? vulkanDirect;
     private ShaderModule* shaderModule;
     private BindGroupLayout* bindGroupLayout;
     private PipelineLayout* pipelineLayout;
@@ -71,6 +73,26 @@ public sealed unsafe class WgpuSurfaceRenderer : ISurfaceRenderer
 
     public WgpuSurfaceRenderer(IWindow window)
     {
+        if (OperatingSystem.IsMacOS() && window.Native?.Cocoa is { } cocoa)
+        {
+            var layer = CreateMetalLayer(cocoa);
+            this.metalDirect = MetalDirectRenderer.TryCreate(layer);
+            if (this.metalDirect is not null)
+            {
+                this.alphaMode = CompositeAlphaMode.Premultiplied;
+                return;
+            }
+        }
+        else if (OperatingSystem.IsLinux())
+        {
+            this.vulkanDirect = VulkanDirectRenderer.TryCreate(window, window.FramebufferSize.X, window.FramebufferSize.Y);
+            if (this.vulkanDirect is not null)
+            {
+                this.alphaMode = this.vulkanDirect.SupportsTransparency ? CompositeAlphaMode.Premultiplied : CompositeAlphaMode.Opaque;
+                return;
+            }
+        }
+
         this.webGpu = WebGPU.GetApi();
         InstanceDescriptor instanceDescriptor = default;
         this.instance = this.webGpu.CreateInstance(in instanceDescriptor);
@@ -100,10 +122,34 @@ public sealed unsafe class WgpuSurfaceRenderer : ISurfaceRenderer
         => Shader.Replace("COLOR_OUTPUT", WgpuSurfaceColor.IsSrgb(format) ? "vec4f(select(vec3f(0.0), srgb_to_linear(color.rgb / color.a) * color.a, color.a > 0.0), color.a)" : "color");
 
     public bool SupportsTransparency => this.alphaMode != CompositeAlphaMode.Opaque;
+    public bool SupportsDirectCanvas => this.metalDirect?.IsAvailable == true || this.vulkanDirect?.IsAvailable == true;
+
+    public bool Draw(int framebufferWidth, int framebufferHeight, Action<SKCanvas> draw)
+    {
+        ObjectDisposedException.ThrowIf(this.disposed, this);
+        if (this.metalDirect is { IsAvailable: true } metal)
+        {
+            return metal.Draw(framebufferWidth, framebufferHeight, draw);
+        }
+        if (this.vulkanDirect is { IsAvailable: true } vulkan)
+        {
+            return vulkan.Draw(framebufferWidth, framebufferHeight, draw);
+        }
+        return false;
+    }
 
     public void Draw(SKBitmap bitmap, int framebufferWidth, int framebufferHeight)
     {
         ObjectDisposedException.ThrowIf(this.disposed, this);
+        if (this.SupportsDirectCanvas)
+        {
+            if (this.Draw(framebufferWidth, framebufferHeight, canvas =>
+            {
+                var rect = new SKRect(0, 0, bitmap.Width, bitmap.Height);
+                canvas.DrawBitmap(bitmap, rect, rect, new SKSamplingOptions(SKFilterMode.Nearest));
+            })) return;
+        }
+        if (this.webGpu is null) return;
         var width = (uint)Math.Max(1, framebufferWidth);
         var height = (uint)Math.Max(1, framebufferHeight);
         this.ConfigureSurface(width, height);
@@ -207,6 +253,12 @@ public sealed unsafe class WgpuSurfaceRenderer : ISurfaceRenderer
         }
 
         this.disposed = true;
+        this.metalDirect?.Dispose();
+        this.vulkanDirect?.Dispose();
+        if (this.webGpu is null)
+        {
+            return;
+        }
         if (this.frameBindGroup is not null)
         {
             this.webGpu.BindGroupRelease(this.frameBindGroup);

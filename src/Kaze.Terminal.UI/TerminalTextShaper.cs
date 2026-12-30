@@ -10,6 +10,7 @@ internal sealed class TerminalTextShaper : IDisposable
     private readonly Dictionary<SKTypeface, SKShaper> shapers = [];
     private readonly Dictionary<(int Codepoint, int Weight, int Width, SKFontStyleSlant Slant), SKTypeface> fallbacks = [];
     private readonly HashSet<(int Codepoint, int Weight, int Width, SKFontStyleSlant Slant)> missing = [];
+    private readonly Dictionary<(SKFont Font, int Codepoint), (SKFont Resolved, ushort Glyph)> singleGlyphs = [];
     private readonly Dictionary<(SKTypeface Typeface, float Size, bool Bold, float Skew, string Text), SKTextBlob> blobs = [];
     private readonly List<SKFont> fonts = [];
     private readonly System.Text.StringBuilder text = new();
@@ -19,32 +20,133 @@ internal sealed class TerminalTextShaper : IDisposable
 
     internal ushort Glyph(SKFont font, char value)
     {
+        var glyph = font.GetGlyph(value);
+        if (glyph != 0) return glyph;
         var typeface = font.Typeface ?? SKTypeface.Default;
         var shaper = this.Shaper(typeface);
         var result = shaper.Shape(value.ToString(), font);
         return result.Codepoints.Length > 0 && result.Codepoints[0] <= ushort.MaxValue ? (ushort)result.Codepoints[0] : (ushort)0;
     }
 
+    internal bool TryResolveSingleGlyph(SKFont font, int codepoint, out SKFont resolvedFont, out ushort glyph)
+    {
+        if (ScriptCodepoint(codepoint) != 0)
+        {
+            resolvedFont = font;
+            glyph = 0;
+            return false;
+        }
+        var key = (font, codepoint);
+        if (this.singleGlyphs.TryGetValue(key, out var cached))
+        {
+            resolvedFont = cached.Resolved;
+            glyph = cached.Glyph;
+            return glyph != 0;
+        }
+
+        glyph = font.GetGlyph(codepoint);
+        if (glyph != 0)
+        {
+            resolvedFont = font;
+            this.CacheSingleGlyph(key, resolvedFont, glyph);
+            return true;
+        }
+
+        var primary = font.Typeface ?? SKTypeface.Default;
+        var weight = font.Embolden ? (int)SKFontStyleWeight.Bold : primary.FontStyle.Weight;
+        var width = primary.FontStyle.Width;
+        var slant = font.SkewX != 0 ? SKFontStyleSlant.Italic : primary.FontStyle.Slant;
+        var fallbackKey = (codepoint, weight, width, slant);
+        if (this.missing.Contains(fallbackKey))
+        {
+            resolvedFont = font;
+            this.CacheSingleGlyph(key, font, 0);
+            return false;
+        }
+
+        if (!this.fallbacks.TryGetValue(fallbackKey, out var fallback))
+        {
+            // Reuse an already-loaded fallback font that matches the requested style and supports this codepoint.
+            foreach (var existing in this.fonts)
+            {
+                if (existing.Size == font.Size && existing.Embolden == font.Embolden && existing.SkewX == font.SkewX)
+                {
+                    var existingGlyph = existing.GetGlyph(codepoint);
+                    if (existingGlyph != 0)
+                    {
+                        resolvedFont = existing;
+                        glyph = existingGlyph;
+                        this.CacheSingleGlyph(key, resolvedFont, glyph);
+                        return true;
+                    }
+                }
+            }
+            using var style = new SKFontStyle(weight, width, slant);
+            fallback = SKFontManager.Default.MatchCharacter(primary.FamilyName, style, [], codepoint);
+            if (fallback is null)
+            {
+                if (this.missing.Count < 4096) this.missing.Add(fallbackKey);
+                resolvedFont = font;
+                this.CacheSingleGlyph(key, font, 0);
+                return false;
+            }
+            this.fallbacks.Add(fallbackKey, fallback);
+        }
+
+        resolvedFont = this.GetOrCreateFallbackFont(font, fallback);
+        glyph = resolvedFont.GetGlyph(codepoint);
+        this.CacheSingleGlyph(key, resolvedFont, glyph);
+        return glyph != 0;
+    }
+
+    private void CacheSingleGlyph((SKFont Font, int Codepoint) key, SKFont resolved, ushort glyph)
+    {
+        if (this.singleGlyphs.Count >= 16384) this.singleGlyphs.Clear();
+        this.singleGlyphs[key] = (resolved, glyph);
+    }
+
+    private SKFont GetOrCreateFallbackFont(SKFont font, SKTypeface fallback)
+    {
+        foreach (var existing in this.fonts)
+        {
+            if ((ReferenceEquals(existing.Typeface, fallback) || existing.Typeface?.FamilyName == fallback.FamilyName && existing.Typeface?.FontStyle == fallback.FontStyle)
+                && existing.Size == font.Size && existing.Embolden == font.Embolden && existing.SkewX == font.SkewX)
+            {
+                return existing;
+            }
+        }
+        var selected = new SKFont(fallback, font.Size) { Subpixel = font.Subpixel, Edging = font.Edging, Embolden = font.Embolden, SkewX = font.SkewX };
+        this.fonts.Add(selected);
+        return selected;
+    }
+
+    internal static int ScriptCodepoint(int value)
+    {
+        if (value < 0x0590) return 0;
+        if (value is >= 0x0590 and <= 0x05ff) return 1;
+        if (value is >= 0x0600 and <= 0x06ff or >= 0x0750 and <= 0x077f or >= 0x08a0 and <= 0x08ff or >= 0xfb50 and <= 0xfdff or >= 0xfe70 and <= 0xfeff) return 2;
+        if (value is >= 0x0900 and <= 0x097f) return 3;
+        if (value is >= 0x0980 and <= 0x09ff) return 4;
+        if (value is >= 0x0a00 and <= 0x0a7f) return 5;
+        if (value is >= 0x0a80 and <= 0x0aff) return 6;
+        if (value is >= 0x0b00 and <= 0x0b7f) return 7;
+        if (value is >= 0x0b80 and <= 0x0bff) return 8;
+        if (value is >= 0x0c00 and <= 0x0c7f) return 9;
+        if (value is >= 0x0c80 and <= 0x0cff) return 10;
+        if (value is >= 0x0d00 and <= 0x0d7f) return 11;
+        if (value is >= 0x0e00 and <= 0x0e7f) return 12;
+        if (value is >= 0x0e80 and <= 0x0eff) return 13;
+        if (value is >= 0x1000 and <= 0x109f) return 14;
+        if (value is >= 0x1780 and <= 0x17ff) return 15;
+        return 0;
+    }
+
     internal static int Script(string text)
     {
         foreach (var rune in text.EnumerateRunes())
         {
-            var value = rune.Value;
-            if (value is >= 0x0590 and <= 0x05ff) return 1;
-            if (value is >= 0x0600 and <= 0x06ff or >= 0x0750 and <= 0x077f or >= 0x08a0 and <= 0x08ff or >= 0xfb50 and <= 0xfdff or >= 0xfe70 and <= 0xfeff) return 2;
-            if (value is >= 0x0900 and <= 0x097f) return 3;
-            if (value is >= 0x0980 and <= 0x09ff) return 4;
-            if (value is >= 0x0a00 and <= 0x0a7f) return 5;
-            if (value is >= 0x0a80 and <= 0x0aff) return 6;
-            if (value is >= 0x0b00 and <= 0x0b7f) return 7;
-            if (value is >= 0x0b80 and <= 0x0bff) return 8;
-            if (value is >= 0x0c00 and <= 0x0c7f) return 9;
-            if (value is >= 0x0c80 and <= 0x0cff) return 10;
-            if (value is >= 0x0d00 and <= 0x0d7f) return 11;
-            if (value is >= 0x0e00 and <= 0x0e7f) return 12;
-            if (value is >= 0x0e80 and <= 0x0eff) return 13;
-            if (value is >= 0x1000 and <= 0x109f) return 14;
-            if (value is >= 0x1780 and <= 0x17ff) return 15;
+            var script = ScriptCodepoint(rune.Value);
+            if (script != 0) return script;
         }
         return 0;
     }
@@ -98,9 +200,8 @@ internal sealed class TerminalTextShaper : IDisposable
             if (blob is null) return;
             if (this.blobs.Count >= 4096)
             {
-                canvas.DrawText(blob, x, y, paint);
-                blob.Dispose();
-                return;
+                foreach (var old in this.blobs.Values) old.Dispose();
+                this.blobs.Clear();
             }
             this.blobs.Add(key, blob);
         }
@@ -127,13 +228,7 @@ internal sealed class TerminalTextShaper : IDisposable
                 if (fallback is null) { if (this.missing.Count < 4096) this.missing.Add(key); continue; }
                 this.fallbacks.Add(key, fallback);
             }
-            foreach (var existing in this.fonts)
-            {
-                if (ReferenceEquals(existing.Typeface, fallback) && existing.Size == font.Size && existing.Embolden == font.Embolden && existing.SkewX == font.SkewX) return existing;
-            }
-            var selected = new SKFont(fallback, font.Size) { Subpixel = font.Subpixel, Edging = font.Edging, Embolden = font.Embolden, SkewX = font.SkewX };
-            this.fonts.Add(selected);
-            return selected;
+            return this.GetOrCreateFallbackFont(font, fallback);
         }
         return font;
     }
@@ -146,6 +241,7 @@ internal sealed class TerminalTextShaper : IDisposable
 
     internal void Clear()
     {
+        this.singleGlyphs.Clear();
         foreach (var blob in this.blobs.Values) blob.Dispose();
         this.blobs.Clear();
         foreach (var shaper in this.shapers.Values) shaper.Dispose();

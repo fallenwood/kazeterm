@@ -259,4 +259,58 @@ public sealed class TerminalPerformanceTests
         Assert.Equal(new SKColor(40, 80, 120), bitmap.GetPixel(firstX, y));
         Assert.Equal(new SKColor(120, 40, 80), bitmap.GetPixel(secondX, y));
     }
+
+    [Fact]
+    public void NonAsciiSingleCodepointRunBatchesIntoTextBlobsWithoutPerCharShaping()
+    {
+        using var view = new TerminalView(15);
+        var buffer = new TerminalBuffer(20, 2);
+        // 8 CJK characters (previously 8 separate HarfBuzz shaper.Draw calls).
+        buffer.Write("你好世界中文测试");
+        using var bitmap = new SKBitmap(400, 60);
+        using var canvas = new SKCanvas(bitmap);
+        var palette = new TerminalPalette(SKColors.Black, SKColors.White, SKColors.Blue, SKColors.White);
+        var bounds = new SKRect(0, 0, 400, 60);
+        view.Draw(canvas, buffer, bounds, palette, false, false);
+        // All characters sharing a fallback font merge into a single DrawText run (<= 2 fonts across Yu Gothic / JhengHei).
+        Assert.InRange(view.LastDrawRunFlushes, 1, 2);
+
+        // Box-drawing characters are all in the bundled Cascadia Code NF font -> strictly 1 run flush.
+        var boxBuffer = new TerminalBuffer(20, 2);
+        boxBuffer.Write("┌──────────┐");
+        view.Draw(canvas, boxBuffer, bounds, palette, false, false);
+        Assert.Equal(1, view.LastDrawRunFlushes);
+    }
+
+    [Theory]
+    [InlineData(TerminalScrollbackMode.RingBuffer)]
+    [InlineData(TerminalScrollbackMode.PageBuffer)]
+    public void SampleLineEndsMatchesPerCellMinimapScan(TerminalScrollbackMode mode)
+    {
+        var buffer = new TerminalBuffer(20, 3, 16, mode);
+        buffer.Write("hello\r\n  world   \r\n\u001b[41m   \u001b[0m\r\n\r\nend");
+        Span<int> ends = stackalloc int[5];
+        var version = buffer.SampleLineEnds(ends, 20);
+        Assert.Equal(buffer.Version, version);
+        Assert.Equal(5, ends[0]);
+        Assert.Equal(7, ends[1]);
+        Assert.Equal(3, ends[2]);
+        Assert.Equal(0, ends[3]);
+        Assert.Equal(3, ends[4]);
+    }
+
+    [Fact]
+    public void WindowsPseudoTerminalFilterOutputFastPathMatchesTeardownBoundaries()
+    {
+        var pty = new WindowsPseudoTerminal("cmd.exe", [], ".", 80, 24);
+        var plain = Encoding.ASCII.GetBytes("hello world 1234567890 without escape");
+        Assert.Equal(plain, pty.FilterOutput(plain));
+        var mixed = Encoding.ASCII.GetBytes("abc\u001b[31mred\u001b[0mxyz");
+        Assert.Equal(mixed, pty.FilterOutput(mixed));
+        // Split teardown sequence across two chunks.
+        var part1 = Encoding.ASCII.GetBytes("keep\u001b[?9001l\u001b[?1004l");
+        var part2 = Encoding.ASCII.GetBytes("\u001b[2J\u001b[m\u001b[Hignored");
+        Assert.Equal("keep"u8.ToArray(), pty.FilterOutput(part1));
+        Assert.Empty(pty.FilterOutput(part2));
+    }
 }

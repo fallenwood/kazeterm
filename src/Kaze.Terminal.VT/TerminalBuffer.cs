@@ -159,6 +159,48 @@ public sealed class TerminalBuffer
         lock (this.gate) return this.CellAt(column, row);
     }
 
+    public int SampleLineEnds(Span<int> destination, int maxColumns)
+    {
+        lock (this.gate)
+        {
+            var count = destination.Length;
+            if (count == 0) return this.version;
+            var history = this.scrollback.Count;
+            var total = (long)history + this.Rows;
+            var limit = Math.Min(maxColumns, this.Columns);
+            for (var index = 0; index < count; index++)
+            {
+                var line = (int)Math.Min(total - 1, index * total / count) - history;
+                if (line < 0)
+                {
+                    destination[index] = this.scrollback.GetContentEnd(history + line, limit);
+                }
+                else if (line < this.Rows && this.lines[line] is { } active)
+                {
+                    destination[index] = ContentEnd(active.Cells, limit);
+                }
+                else
+                {
+                    destination[index] = 0;
+                }
+            }
+            return this.version;
+        }
+    }
+
+    public int Version { get { lock (this.gate) return this.version; } }
+
+    internal static int ContentEnd(CompactCell[] cells, int maxColumns)
+    {
+        var limit = Math.Min(cells.Length, maxColumns);
+        for (var column = limit - 1; column >= 0; column--)
+        {
+            var cell = cells[column];
+            if (cell.Code is not (0 or ' ' or '\t') || (cell.Flags & CompactCell.HasBackground) != 0) return column + 1;
+        }
+        return 0;
+    }
+
     private TerminalCell CellAt(int column, int row)
     {
         if (column < 0 || column >= this.Columns || row < -this.scrollback.Count || row >= this.Rows) return default;
