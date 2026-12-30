@@ -43,13 +43,37 @@ internal sealed class TerminalChromeComponent(Application app) : TerminalUiCompo
         {
             canvas.DrawRect(0, TerminalChrome.TitleHeight, verticalWidth, height - TerminalChrome.TitleHeight, this.State.paint);
         }
-        var y = TerminalChrome.TitleHeight + 4;
-        var available = vertical ? height - 50 : width - x - 222;
+        var y = TerminalChrome.TitleHeight + 6;
+        var available = vertical ? height - TerminalChrome.TitleHeight - 10 : width - x - 222;
         var item = TerminalChrome.TabHeight + 4;
-        var tabWidths = tabs.Select(tab => TerminalChrome.TabWidth(this.State.font.MeasureText(tab.DisplayTitle)) + 4).ToArray();
+        const float verticalGroupHeaderHeight = 22f;
+        const float verticalGroupHeaderGap = 4f;
+        const float horizontalGroupGap = 6f;
+        var tabWidths = tabs.Select((tab, current) =>
+        {
+            var tabWidth = TerminalChrome.TabWidth(this.State.font.MeasureText(tab.DisplayTitle)) + 4;
+            if (tab.Group is { } group && IsGroupStart(tabs, current))
+            {
+                tabWidth += TerminalChrome.GroupHeaderWidth(this.State.smallFont, group) + 6;
+            }
+            if (tab.Group is not null && IsGroupEnd(tabs, current) && current + 1 < tabs.Length)
+            {
+                tabWidth += horizontalGroupGap;
+            }
+            return tabWidth;
+        }).ToArray();
+        var tabHeights = tabs.Select((tab, current) =>
+        {
+            var rowHeight = item;
+            if (tab.Group is not null && IsGroupStart(tabs, current))
+            {
+                rowHeight += verticalGroupHeaderHeight + verticalGroupHeaderGap + (current > 0 ? 4 : 0);
+            }
+            return rowHeight;
+        }).ToArray();
         var activeChanged = !ReferenceEquals(this.State.lastActiveTab, this.app.layout.Active) || this.State.lastActiveIndex != this.app.layout.ActiveIndex || this.State.tabAvailable != available || this.State.lastVerticalTabs != this.app.config.VerticalTabs || this.State.tabCount != tabs.Length;
         this.State.lastActiveTab = this.app.layout.Active; this.State.lastActiveIndex = this.app.layout.ActiveIndex; this.State.tabAvailable = available; this.State.lastVerticalTabs = this.app.config.VerticalTabs; this.State.tabCount = tabs.Length;
-        this.State.tabOffset = vertical ? TerminalChrome.VisibleTabs(tabs.Length, available, item, activeChanged ? this.app.layout.ActiveIndex : -1, this.State.tabOffset)
+        this.State.tabOffset = vertical ? TerminalChrome.VerticalTabOffset(tabHeights, available, activeChanged ? this.app.layout.ActiveIndex : -1, this.State.tabOffset)
             : TerminalChrome.HorizontalTabOffset(tabWidths, available, activeChanged ? this.app.layout.ActiveIndex : -1, this.State.tabOffset);
         var shift = -8 * (1 - visibility);
         var clip = vertical ? new SKRect(0, TerminalChrome.TitleHeight, verticalWidth, height) : new SKRect(0, 0, width, TerminalChrome.TitleHeight);
@@ -58,59 +82,118 @@ internal sealed class TerminalChromeComponent(Application app) : TerminalUiCompo
         canvas.Translate(shift, 0);
         using var fade = visibility < 1 ? new SKPaint { Color = SKColors.White.WithAlpha((byte)Math.Round(255 * visibility)) } : null;
         if (fade is not null) canvas.SaveLayer(fade);
+        var hover = new SKPoint(this.State.hover.X - shift, this.State.hover.Y);
+        var visibleEntries = new List<(int Index, TerminalTab Tab, SKRect Rect, SKRect? HeaderRect)>();
+        for (var current = this.State.tabOffset; current < tabs.Length; current++)
+        {
+            var tab = tabs[current];
+            var group = tab.Group;
+            var groupStart = group is not null && (current == this.State.tabOffset || IsGroupStart(tabs, current));
+            if (vertical)
+            {
+                var top = y;
+                if (groupStart && current > this.State.tabOffset) top += 4;
+                SKRect? headerRect = null;
+                if (groupStart)
+                {
+                    if (top + verticalGroupHeaderHeight + verticalGroupHeaderGap + TerminalChrome.TabHeight > height) break;
+                    var badgeWidth = Math.Min(fullWidth - 16, TerminalChrome.GroupHeaderWidth(this.State.smallFont, group!));
+                    headerRect = new SKRect(8, top, 8 + badgeWidth, top + verticalGroupHeaderHeight);
+                    top = headerRect.Value.Bottom + verticalGroupHeaderGap;
+                }
+                else if (top + TerminalChrome.TabHeight > height) break;
+                var rect = group is not null
+                    ? new SKRect(16, top, fullWidth - 6, top + TerminalChrome.TabHeight)
+                    : new SKRect(5, top, fullWidth - 5, top + TerminalChrome.TabHeight);
+                visibleEntries.Add((current, tab, rect, headerRect));
+                y = rect.Bottom + 4;
+            }
+            else
+            {
+                var tabWidth = TerminalChrome.TabWidth(this.State.font.MeasureText(tab.DisplayTitle));
+                var headerWidth = groupStart ? TerminalChrome.GroupHeaderWidth(this.State.smallFont, group!) : 0f;
+                var totalWidth = headerWidth + (groupStart ? 6 : 0) + tabWidth;
+                if (x + totalWidth > width - 222 && x > 8) break;
+                SKRect? headerRect = null;
+                if (groupStart)
+                {
+                    headerRect = new SKRect(x + 2, 8, x + 2 + headerWidth, 32);
+                    x = headerRect.Value.Right + 4;
+                }
+                var rect = new SKRect(x, 4, x + tabWidth, 38);
+                visibleEntries.Add((current, tab, rect, headerRect));
+                x = rect.Right + 4 + (group is not null && IsGroupEnd(tabs, current) ? horizontalGroupGap : 0);
+            }
+        }
+        if (!vertical)
+        {
+            var entryIndex = 0;
+            while (entryIndex < visibleEntries.Count)
+            {
+                var group = visibleEntries[entryIndex].Tab.Group;
+                if (group is null) { entryIndex++; continue; }
+                var end = entryIndex;
+                while (end + 1 < visibleEntries.Count && string.Equals(visibleEntries[end + 1].Tab.Group, group, StringComparison.OrdinalIgnoreCase)) end++;
+                var color = GroupColor(group, palette);
+                var left = (visibleEntries[entryIndex].HeaderRect?.Left ?? visibleEntries[entryIndex].Rect.Left) - 2;
+                var right = visibleEntries[end].Rect.Right + 2;
+                var container = new SKRect(left, 3, right, 39);
+                var radius = TerminalChrome.StyleRadius(palette, 6);
+                TerminalChrome.Surface(canvas, container, TerminalChrome.GroupTint(palette, color), radius);
+                TerminalChrome.Line(canvas, container.Left + 4, container.Bottom - 1.5f, container.Right - 4, container.Bottom - 1.5f, color, 2);
+                entryIndex = end + 1;
+            }
+        }
+        else
+        {
+            var entryIndex = 0;
+            while (entryIndex < visibleEntries.Count)
+            {
+                var group = visibleEntries[entryIndex].Tab.Group;
+                if (group is null) { entryIndex++; continue; }
+                var end = entryIndex;
+                while (end + 1 < visibleEntries.Count && string.Equals(visibleEntries[end + 1].Tab.Group, group, StringComparison.OrdinalIgnoreCase)) end++;
+                var color = GroupColor(group, palette);
+                var blockTop = (visibleEntries[entryIndex].HeaderRect?.Top ?? visibleEntries[entryIndex].Rect.Top) - 2;
+                var blockBottom = visibleEntries[end].Rect.Bottom + 2;
+                var block = new SKRect(4, blockTop, fullWidth - 4, blockBottom);
+                TerminalChrome.Surface(canvas, block, TerminalChrome.GroupTint(palette, color), TerminalChrome.StyleRadius(palette, 6));
+                var railTop = (visibleEntries[entryIndex].HeaderRect?.Bottom ?? visibleEntries[entryIndex].Rect.Top) + 2;
+                var railBottom = visibleEntries[end].Rect.Bottom - 2;
+                if (railBottom > railTop)
+                {
+                    TerminalChrome.Surface(canvas, new SKRect(9, railTop, 11.5f, railBottom), color, 1.25f);
+                }
+                entryIndex = end + 1;
+            }
+        }
         SKRect? activeRect = null;
         SKColor indicatorColor = palette.Accent;
-        var index = 0;
-        foreach (var tab in tabs)
+        foreach (var entry in visibleEntries)
         {
-            var current = index++;
-            if (current < this.State.tabOffset || vertical && y + item > height) continue;
-            var label = tab.DisplayTitle;
-            var tabWidth = vertical ? fullWidth - 10 : tabWidths[current] - 4;
-            if (!vertical && x + tabWidth > width - 222 && x > 8) break;
-            var rect = vertical ? new SKRect(5, y, fullWidth - 5, y + TerminalChrome.TabHeight) : new SKRect(x, 4, x + tabWidth, 38);
+            var tab = entry.Tab;
+            var rect = entry.Rect;
             var active = ReferenceEquals(this.app.layout.Active, tab);
             var hit = new SKRect(rect.Left + shift, rect.Top, rect.Right + shift, rect.Bottom);
             if (vertical) hit.Intersect(clip);
             if (this.app.config.TabBarVisible && hit.Width > 0 && visibility > 0) this.State.tabRects.Add((tab, hit));
             var group = tab.Group;
-            var grouped = group is not null && (current == 0 || !string.Equals(tabs.ElementAtOrDefault(current - 1)?.Group, group, StringComparison.OrdinalIgnoreCase));
-            var content = rect;
-            if (group is not null)
+            if (entry.HeaderRect is { } header && group is not null)
             {
-                if (vertical) content = new SKRect(rect.Left + 6, rect.Top + (grouped ? 12 : 0), rect.Right, rect.Bottom);
-                else content = new SKRect(rect.Left, rect.Top + 8, rect.Right, rect.Bottom);
-            }
-            var hover = new SKPoint(this.State.hover.X - shift, this.State.hover.Y);
-            if (active || rect.Contains(hover)) TerminalChrome.Surface(canvas, content, active ? palette.Active : palette.Hover, TerminalChrome.StyleRadius(palette, 5));
-            if (group is not null && this.app.config.TabBarVisible && visibility > 0)
-            {
-                if (vertical && grouped) this.State.tabGroupRects.Add((group, new SKRect(hit.Left, hit.Top, hit.Right, hit.Top + 12)));
-                else if (!vertical)
-                {
-                    if (grouped) this.State.tabGroupRects.Add((group, new SKRect(hit.Left + 8, hit.Top, hit.Left + 8 + Math.Min(hit.Width - 16, this.State.smallFont.MeasureText(group)), hit.Top + 12)));
-                    this.State.tabGroupRects.Add((group, new SKRect(hit.Left, hit.Bottom - 6, hit.Right, hit.Bottom)));
-                    if (grouped) this.State.tabGroupRects.Add((group, new SKRect(hit.Left, hit.Top, hit.Left + 8, hit.Bottom)));
-                }
-            }
-            if (group is not null)
-            {
+                var headerHit = new SKRect(header.Left + shift, header.Top, header.Right + shift, header.Bottom);
+                if (vertical) headerHit.Intersect(clip);
+                if (this.app.config.TabBarVisible && headerHit.Width > 0 && visibility > 0) this.State.tabGroupRects.Add((group, headerHit));
                 var color = GroupColor(group, palette);
-                if (vertical)
-                {
-                    TerminalChrome.Surface(canvas, new SKRect(rect.Left, rect.Top - 1, rect.Left + 2, rect.Bottom + 1), color, 0);
-                    if (grouped) this.Text(canvas, TerminalChrome.Ellipsis(this.State.smallFont, group, rect.Width - 14), rect.Left + 8, rect.Top + 10, palette.Muted, this.State.smallFont);
-                }
-                else
-                {
-                    if (grouped)
-                    {
-                        TerminalChrome.Surface(canvas, new SKRect(rect.Left, rect.Top + 3, rect.Left + 2, rect.Bottom - 3), color, 0);
-                        this.Text(canvas, TerminalChrome.Ellipsis(this.State.smallFont, group, rect.Width - 16), rect.Left + 8, rect.Top + 10, palette.Muted, this.State.smallFont);
-                    }
-                    TerminalChrome.Line(canvas, rect.Left + 2, rect.Bottom - 3, rect.Right - 2, rect.Bottom - 3, color, 1);
-                }
+                var headerHovered = header.Contains(hover);
+                var pillRadius = TerminalChrome.StyleRadius(palette, 5);
+                TerminalChrome.Surface(canvas, header, color, pillRadius);
+                if (headerHovered) TerminalChrome.Outline(canvas, header, TerminalChrome.GroupLabelForeground(color).WithAlpha(160), pillRadius);
+                var labelText = TerminalChrome.Ellipsis(this.State.smallFont, group, header.Width - 14);
+                this.Text(canvas, labelText, header.Left + 7, header.MidY + this.State.smallFont.Size / 3 + 0.5f, TerminalChrome.GroupLabelForeground(color), this.State.smallFont);
             }
+            var content = rect;
+            var tabRadius = TerminalChrome.StyleRadius(palette, 5);
+            if (active || rect.Contains(hover)) TerminalChrome.Surface(canvas, content, active ? palette.Active : palette.Hover, tabRadius);
             if (active)
             {
                 activeRect = palette.Style == TerminalUiStyle.WinUi3
@@ -120,6 +203,7 @@ internal sealed class TerminalChromeComponent(Application app) : TerminalUiCompo
                         : new SKRect(content.Left, content.Bottom - 2, content.Right, content.Bottom);
                 indicatorColor = tab.Group is null ? palette.Accent : palette.Foreground;
             }
+            var label = tab.DisplayTitle;
             var (icon, iconColor) = TabIcon(tab, palette, active);
             this.Icon(canvas, icon, content.Left + 8, content.Top + (content.Height - 15) / 2, 15, iconColor);
             var textX = content.Left + 30; var textWidth = content.Width - 60;
@@ -135,7 +219,6 @@ internal sealed class TerminalChromeComponent(Application app) : TerminalUiCompo
                 if (closeColors.Background.Alpha > 0) TerminalChrome.Button(canvas, close, closeColors, 4);
                 this.Icon(canvas, TerminalIcon.Close, close.MidX - 7, close.MidY - 7, 14, closeColors.Background.Alpha > 0 ? closeColors.Foreground : palette.Muted);
             }
-            if (vertical) y += item; else x += tabWidth + 4;
         }
         if (activeRect is { } activeIndicator && visibility > 0)
         {
@@ -212,14 +295,30 @@ internal sealed class TerminalChromeComponent(Application app) : TerminalUiCompo
         {
             if (drag.Drop.Tab?.Group is { } group)
             {
+                var targetRect = rect;
                 var index = this.State.tabRects.FindIndex(value => value.Tab == drag.Drop.Tab);
                 var first = index;
                 var last = index;
                 while (first > 0 && string.Equals(this.State.tabRects[first - 1].Tab.Group, group, StringComparison.OrdinalIgnoreCase)) first--;
                 while (last + 1 < this.State.tabRects.Count && string.Equals(this.State.tabRects[last + 1].Tab.Group, group, StringComparison.OrdinalIgnoreCase)) last++;
                 rect = new SKRect(this.State.tabRects[first].Rect.Left, this.State.tabRects[first].Rect.Top, this.State.tabRects[last].Rect.Right, this.State.tabRects[last].Rect.Bottom);
+                var header = this.State.tabGroupRects.FirstOrDefault(value => string.Equals(value.Group, group, StringComparison.OrdinalIgnoreCase)).Rect;
+                if (header.Width > 0 && header.Height > 0) rect = SKRect.Union(rect, header);
+                var color = GroupColor(group, palette);
+                TerminalChrome.Outline(canvas, TerminalChrome.Inset(rect, -2, -2), color, TerminalChrome.StyleRadius(palette, 6));
+                if (vertical)
+                {
+                    var y = drag.Drop.After ? targetRect.Bottom + 1 : targetRect.Top - 1;
+                    TerminalChrome.Line(canvas, targetRect.Left, y, targetRect.Right, y, color, 2.5f);
+                }
+                else
+                {
+                    var x = drag.Drop.After ? targetRect.Right + 1 : targetRect.Left - 1;
+                    TerminalChrome.Line(canvas, x, targetRect.Top, x, targetRect.Bottom, color, 2.5f);
+                }
+                return;
             }
-            TerminalChrome.Outline(canvas, TerminalChrome.Inset(rect, 1, 1), palette.Accent, 5);
+            TerminalChrome.Outline(canvas, TerminalChrome.Inset(rect, 1, 1), palette.Accent, TerminalChrome.StyleRadius(palette, 5));
             return;
         }
         if (drag.Drop.Kind is not (TerminalTabDropKind.Before or TerminalTabDropKind.After or TerminalTabDropKind.End)) return;
@@ -228,6 +327,18 @@ internal sealed class TerminalChromeComponent(Application app) : TerminalUiCompo
             rect = vertical ? new SKRect(5, TerminalChrome.TitleHeight + 4, Math.Min(width, this.State.tabBarWidth) - 5, TerminalChrome.TitleHeight + 4) : new SKRect(8, 4, 8, 38);
         }
         var after = drag.Drop.Kind is TerminalTabDropKind.After or TerminalTabDropKind.End;
+        if (!after && drag.Drop.Kind == TerminalTabDropKind.Before && drag.Drop.Tab?.Group is { } beforeGroup)
+        {
+            var beforeIndex = this.State.tabRects.FindIndex(value => value.Tab == drag.Drop.Tab);
+            var isFirstVisible = beforeIndex == 0 || (beforeIndex > 0 && !string.Equals(this.State.tabRects[beforeIndex - 1].Tab.Group, beforeGroup, StringComparison.OrdinalIgnoreCase));
+            var header = this.State.tabGroupRects.FirstOrDefault(value => string.Equals(value.Group, beforeGroup, StringComparison.OrdinalIgnoreCase)).Rect;
+            if (isFirstVisible && header.Width > 0 && header.Height > 0 && (drag.Drop.Ungroup || !string.Equals(drag.Tab.Group, beforeGroup, StringComparison.OrdinalIgnoreCase)))
+            {
+                rect = vertical
+                    ? new SKRect(4, header.Top - 2, Math.Max(rect.Right, header.Right) + 2, rect.Bottom)
+                    : new SKRect(header.Left - 2, rect.Top, rect.Right, rect.Bottom);
+            }
+        }
         if (vertical)
         {
             var y = after ? rect.Bottom + 1 : rect.Top - 1;
@@ -284,6 +395,12 @@ internal sealed class TerminalChromeComponent(Application app) : TerminalUiCompo
         SKColor[] colors = [palette.Accent, palette.Success, palette.Warning, palette.Error, new(180, 124, 215), new(101, 192, 200)];
         return colors[(uint)hash % colors.Length];
     }
+
+    private static bool IsGroupStart(TerminalTab[] tabs, int index)
+        => tabs[index].Group is { } group && (index == 0 || !string.Equals(tabs[index - 1].Group, group, StringComparison.OrdinalIgnoreCase));
+
+    private static bool IsGroupEnd(TerminalTab[] tabs, int index)
+        => tabs[index].Group is { } group && (index + 1 >= tabs.Length || !string.Equals(tabs[index + 1].Group, group, StringComparison.OrdinalIgnoreCase));
 
     internal void RenderChrome(UiRenderContext context)
         => this.DrawTabs(context.Canvas, (int)context.Bounds.Width, (int)context.Bounds.Height, this.app.TabWidth(context.Bounds.Width));

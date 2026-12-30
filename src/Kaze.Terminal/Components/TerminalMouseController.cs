@@ -322,6 +322,16 @@ internal sealed class TerminalMouseController(Application app) : TerminalApplica
 
     private bool HandleTabClick(SKPoint point)
     {
+        var groupHeader = this.State.tabGroupRects.FirstOrDefault(value => value.Rect.Contains(point));
+        if (groupHeader.Group is not null)
+        {
+            var first = this.app.layout.Tabs.FirstOrDefault(value => string.Equals(value.Group, groupHeader.Group, StringComparison.OrdinalIgnoreCase));
+            if (first is not null && !string.Equals(this.app.layout.Active?.Group, groupHeader.Group, StringComparison.OrdinalIgnoreCase))
+            {
+                this.app.layout.Activate(this.app.layout.Tabs.ToList().IndexOf(first));
+            }
+            return true;
+        }
         var tab = this.State.tabRects.FirstOrDefault(value => value.Rect.Contains(point));
         if (tab.Tab is not null)
         {
@@ -424,7 +434,7 @@ internal sealed class TerminalMouseController(Application app) : TerminalApplica
         if (!this.State.titleDrag.Contains(point)) return false;
         if (this.State.settingsRects.Any(value => value.Rect.Contains(point) && value.Label is TerminalIds.Minimize or TerminalIds.Maximize or TerminalIds.CloseWindow or TerminalIds.ToggleTabBar or TerminalIds.NewTab or TerminalIds.Profiles)) return false;
         if (this.State.newHit.Contains(point) || this.State.dropdownHit.Contains(point)) return false;
-        return this.State.settingsVisible || !this.State.tabRects.Any(value => value.Rect.Contains(point));
+        return this.State.settingsVisible || (!this.State.tabRects.Any(value => value.Rect.Contains(point)) && !this.State.tabGroupRects.Any(value => value.Rect.Contains(point)));
     }
 
     private void HandlePaneClick(IMouse mouse, SKPoint point)
@@ -629,29 +639,121 @@ internal sealed class TerminalMouseController(Application app) : TerminalApplica
     private TerminalTabDrop TabDrop(Application target, TerminalTab tab, SKPoint point)
     {
         var state = target.State;
-        var hit = state.tabRects.FirstOrDefault(value => value.Rect.Contains(point));
-        if (hit.Tab?.Group is { } group)
+        var vertical = target.config.VerticalTabs;
+        var headerHit = state.tabGroupRects.FirstOrDefault(value => value.Rect.Contains(point));
+        if (headerHit.Group is { } headerGroup)
         {
-            var header = state.tabGroupRects.Any(value => string.Equals(value.Group, group, StringComparison.OrdinalIgnoreCase) && value.Rect.Contains(point) &&
-                (target.config.VerticalTabs ? point.Y >= hit.Rect.Top + 4 : point.X >= hit.Rect.Left + 8 && point.Y < hit.Rect.Top + 12));
-            if (header)
+            var firstMember = target.layout.Tabs.FirstOrDefault(value => string.Equals(value.Group, headerGroup, StringComparison.OrdinalIgnoreCase));
+            var headerPos = vertical ? (point.Y - headerHit.Rect.Top) / headerHit.Rect.Height : (point.X - headerHit.Rect.Left) / headerHit.Rect.Width;
+            if (headerPos < 0.25f && firstMember is not null)
             {
-                var member = target.layout.Tabs.LastOrDefault(value => value != tab && string.Equals(value.Group, group, StringComparison.OrdinalIgnoreCase));
-                return member is null ? default : new(TerminalTabDropKind.Group, member, true);
+                return new(TerminalTabDropKind.Before, firstMember, Ungroup: string.Equals(tab.Group, headerGroup, StringComparison.OrdinalIgnoreCase));
             }
+            var member = target.layout.Tabs.LastOrDefault(value => value != tab && string.Equals(value.Group, headerGroup, StringComparison.OrdinalIgnoreCase));
+            return member is null ? default : new(TerminalTabDropKind.Group, member, true);
         }
+        var hit = state.tabRects.FirstOrDefault(value => value.Rect.Contains(point));
         if (hit.Tab is not null)
         {
             if (ReferenceEquals(hit.Tab, tab)) return default;
             var rect = hit.Rect;
-            var position = target.config.VerticalTabs ? (point.Y - rect.Top) / rect.Height : (point.X - rect.Left) / rect.Width;
+            var position = vertical ? (point.Y - rect.Top) / rect.Height : (point.X - rect.Left) / rect.Width;
+            if (hit.Tab.Group is { } hitGroup && !string.Equals(tab.Group, hitGroup, StringComparison.OrdinalIgnoreCase))
+            {
+                var hitIndex = target.layout.Tabs.ToList().IndexOf(hit.Tab);
+                var isLastInGroup = hitIndex + 1 >= target.layout.Tabs.Count || !string.Equals(target.layout.Tabs[hitIndex + 1].Group, hitGroup, StringComparison.OrdinalIgnoreCase);
+                if (position < 0.25f) return new(TerminalTabDropKind.Group, hit.Tab, false);
+                if (position > 0.75f) return isLastInGroup ? new(TerminalTabDropKind.After, hit.Tab) : new(TerminalTabDropKind.Group, hit.Tab, true);
+                return new(TerminalTabDropKind.Group, hit.Tab, position >= 0.5f);
+            }
             if (position < 0.25f) return new(TerminalTabDropKind.Before, hit.Tab);
             if (position > 0.75f) return new(TerminalTabDropKind.After, hit.Tab);
             return new(TerminalTabDropKind.Group, hit.Tab, position >= 0.5f);
         }
+        if (this.TryGapDrop(target, tab, point, out var gapDrop)) return gapDrop;
         if (state.newHit.Contains(point) || state.dropdownHit.Contains(point) || state.tabToggleHit.Contains(point) ||
             state.settingsRects.Any(value => value.Rect.Contains(point) && value.Label is TerminalIds.Minimize or TerminalIds.Maximize or TerminalIds.CloseWindow)) return default;
         return new(TerminalTabDropKind.End);
+    }
+
+    private bool TryGapDrop(Application target, TerminalTab tab, SKPoint point, out TerminalTabDrop drop)
+    {
+        drop = default;
+        var rects = target.State.tabRects;
+        if (rects.Count == 0) return false;
+        var vertical = target.config.VerticalTabs;
+        for (var index = 0; index < rects.Count; index++)
+        {
+            var current = rects[index];
+            if (current.Tab.Group is not { } group) continue;
+            var header = target.State.tabGroupRects.FirstOrDefault(value => string.Equals(value.Group, group, StringComparison.OrdinalIgnoreCase)).Rect;
+            var isFirstVisibleInGroup = index == 0 || !string.Equals(rects[index - 1].Tab.Group, group, StringComparison.OrdinalIgnoreCase);
+            if (index + 1 < rects.Count && string.Equals(rects[index + 1].Tab.Group, group, StringComparison.OrdinalIgnoreCase))
+            {
+                var next = rects[index + 1];
+                var inGap = vertical
+                    ? point.Y >= current.Rect.Bottom && point.Y <= next.Rect.Top && point.X >= 4 && point.X <= Math.Max(current.Rect.Right, next.Rect.Right) + 2
+                    : point.X >= current.Rect.Right && point.X <= next.Rect.Left && point.Y >= 3 && point.Y <= 39;
+                if (inGap)
+                {
+                    if (ReferenceEquals(current.Tab, tab) || ReferenceEquals(next.Tab, tab)) return true;
+                    drop = new(TerminalTabDropKind.Group, current.Tab, true);
+                    return true;
+                }
+            }
+            if (!vertical)
+            {
+                if (header.Width > 0 && isFirstVisibleInGroup &&
+                    point.X >= header.Left - 6 && point.X < header.Left + header.Width * 0.25f && point.Y >= 3 && point.Y <= 39)
+                {
+                    var firstMember = target.layout.Tabs.FirstOrDefault(value => string.Equals(value.Group, group, StringComparison.OrdinalIgnoreCase));
+                    if (firstMember is null) return true;
+                    drop = new(TerminalTabDropKind.Before, firstMember, Ungroup: string.Equals(tab.Group, group, StringComparison.OrdinalIgnoreCase));
+                    return true;
+                }
+                if (header.Width > 0 && point.X >= header.Left - 2 && point.X <= current.Rect.Right + 2 && point.Y >= 3 && point.Y <= 39 &&
+                    (point.X <= current.Rect.Left || point.Y < current.Rect.Top || point.Y > current.Rect.Bottom))
+                {
+                    var member = isFirstVisibleInGroup && point.X >= header.Right && point.X <= current.Rect.Left
+                        ? (ReferenceEquals(current.Tab, tab) ? null : current.Tab)
+                        : target.layout.Tabs.LastOrDefault(value => value != tab && string.Equals(value.Group, group, StringComparison.OrdinalIgnoreCase));
+                    if (member is null) return true;
+                    drop = isFirstVisibleInGroup && point.X >= header.Right && point.X <= current.Rect.Left
+                        ? new(TerminalTabDropKind.Group, member, false)
+                        : new(TerminalTabDropKind.Group, member, true);
+                    return true;
+                }
+            }
+            else
+            {
+                var groupTop = header.Height > 0 ? header.Top - 2 : current.Rect.Top - 2;
+                if (header.Height > 0 && isFirstVisibleInGroup &&
+                    point.Y >= groupTop - 4 && point.Y < header.Top + header.Height * 0.25f && point.X >= 4 && point.X <= current.Rect.Right + 2)
+                {
+                    var firstMember = target.layout.Tabs.FirstOrDefault(value => string.Equals(value.Group, group, StringComparison.OrdinalIgnoreCase));
+                    if (firstMember is null) return true;
+                    drop = new(TerminalTabDropKind.Before, firstMember, Ungroup: string.Equals(tab.Group, group, StringComparison.OrdinalIgnoreCase));
+                    return true;
+                }
+                var inHeaderGap = header.Height > 0 && isFirstVisibleInGroup && point.Y >= header.Bottom && point.Y <= current.Rect.Top && point.X >= 4 && point.X <= current.Rect.Right + 2;
+                if (inHeaderGap)
+                {
+                    if (ReferenceEquals(current.Tab, tab)) return true;
+                    drop = new(TerminalTabDropKind.Group, current.Tab, false);
+                    return true;
+                }
+                var inHeaderRow = header.Height > 0 && isFirstVisibleInGroup && point.Y >= groupTop && point.Y <= header.Bottom && point.X >= 4 && point.X <= current.Rect.Right + 2;
+                var inRail = point.Y >= current.Rect.Top && point.Y <= current.Rect.Bottom + 2 && point.X >= 4 && point.X <= current.Rect.Right + 2;
+                if (inHeaderRow || inRail)
+                {
+                    var member = target.layout.Tabs.LastOrDefault(value => value != tab && string.Equals(value.Group, group, StringComparison.OrdinalIgnoreCase));
+                    if (member is null) return true;
+                    drop = new(TerminalTabDropKind.Group, member, true);
+                    return true;
+                }
+            }
+        }
+        return false;
     }
 
     private void ScrollTabDrag(TerminalTabDrag drag, Application target, SKPoint point)
@@ -692,14 +794,29 @@ internal sealed class TerminalMouseController(Application app) : TerminalApplica
                 if (source.layout.DetachTab(drag.Tab)) target.layout.AttachTab(drag.Tab);
                 else { this.ClearTabDrag(drag); return; }
             }
-            var placement = drag.Drop.Kind switch
+            if (drag.Drop.Ungroup && drag.Drop.Kind == TerminalTabDropKind.Before && drag.Drop.Tab is { } beforeTarget)
             {
-                TerminalTabDropKind.Before => TerminalTabPlacement.Before,
-                TerminalTabDropKind.After => TerminalTabPlacement.After,
-                TerminalTabDropKind.Group => TerminalTabPlacement.Group,
-                _ => TerminalTabPlacement.End
-            };
-            target.layout.PlaceTab(drag.Tab, drag.Drop.Tab, placement, drag.Drop.After);
+                if (ReferenceEquals(drag.Tab, beforeTarget))
+                {
+                    target.layout.SetTabGroup(drag.Tab, null);
+                }
+                else
+                {
+                    target.layout.SetTabGroup(drag.Tab, null);
+                    target.layout.PlaceTab(drag.Tab, beforeTarget, TerminalTabPlacement.Before);
+                }
+            }
+            else
+            {
+                var placement = drag.Drop.Kind switch
+                {
+                    TerminalTabDropKind.Before => TerminalTabPlacement.Before,
+                    TerminalTabDropKind.After => TerminalTabPlacement.After,
+                    TerminalTabDropKind.Group => TerminalTabPlacement.Group,
+                    _ => TerminalTabPlacement.End
+                };
+                target.layout.PlaceTab(drag.Tab, drag.Drop.Tab, placement, drag.Drop.After);
+            }
             if (target != source && target.IsInitialized) target.Focus();
         }
         if (source.layout.Tabs.Count == 0 && (drag.Drop.Kind == TerminalTabDropKind.NewWindow || target is not null && target != source && drag.Drop.Kind != TerminalTabDropKind.None)) source.CloseWithoutConfirmation();
