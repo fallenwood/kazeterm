@@ -1404,10 +1404,11 @@ internal sealed class TerminalSettingsComponent(Application app) : TerminalUiCom
         var height = visible * 30 + 8;
         var y = anchor.Bottom + 4 + height <= bounds.Bottom - 8 ? anchor.Bottom + 4 : Math.Max(bounds.Top + 4, anchor.Top - height - 4);
         var popup = new SKRect(anchor.Left, y, anchor.Right, y + height);
-        using var shadow = new SKPaint { IsAntialias = true, ImageFilter = SKImageFilter.CreateDropShadow(0, 3, 7, 7, SKColors.Black.WithAlpha(125)), Color = this.State.Palette.Chrome };
+        var palette = TerminalChrome.PopupPalette(this.State.Palette);
+        using var shadow = new SKPaint { IsAntialias = true, ImageFilter = SKImageFilter.CreateDropShadow(0, 3, 7, 7, SKColors.Black.WithAlpha(125)), Color = palette.Chrome };
         canvas.DrawRoundRect(popup, 5, 5, shadow);
-        TerminalChrome.Surface(canvas, popup, this.State.Palette.Chrome, TerminalChrome.StyleRadius(this.State.Palette, 5));
-        TerminalChrome.Outline(canvas, popup, this.State.Palette.Border, TerminalChrome.StyleRadius(this.State.Palette, 5));
+        TerminalChrome.Surface(canvas, popup, palette.Chrome, TerminalChrome.StyleRadius(palette, 5));
+        TerminalChrome.Outline(canvas, popup, palette.Border, TerminalChrome.StyleRadius(palette, 5));
         this.State.settingsDropdownRects.Clear();
         var current = this.DropdownValue(field);
         var hoverIndex = popup.Contains(this.State.hover) ? (int)((this.State.hover.Y - popup.Top - 4) / 30) : -1;
@@ -1418,9 +1419,9 @@ internal sealed class TerminalSettingsComponent(Application app) : TerminalUiCom
             this.State.settingsDropdownRects.Add((option.Value, row));
             var selected = this.State.settingsDropdownKeyboard ? this.State.settingsDropdownSelection == offset + index :
                 hoverIndex >= 0 && hoverIndex < visible ? hoverIndex == index : this.State.settingsDropdownSelection == offset + index;
-            if (selected) TerminalChrome.Surface(canvas, row, this.State.Palette.Hover, TerminalChrome.StyleRadius(this.State.Palette, 4));
-            if (option.Value == current) this.Icon(canvas, TerminalIcon.Check, row.Left + 6, row.Top + 8, 14, this.State.Palette.Accent);
-            this.Text(canvas, TerminalChrome.Ellipsis(this.State.font, option.Label, row.Width - 34), row.Left + 27, row.Top + 21, this.State.Palette.Foreground);
+            if (selected) TerminalChrome.Surface(canvas, row, palette.Hover, TerminalChrome.StyleRadius(palette, 4));
+            if (option.Value == current) this.Icon(canvas, TerminalIcon.Check, row.Left + 6, row.Top + 8, 14, palette.Accent);
+            this.Text(canvas, TerminalChrome.Ellipsis(this.State.font, option.Label, row.Width - 34), row.Left + 27, row.Top + 21, palette.Foreground);
         }
     }
 
