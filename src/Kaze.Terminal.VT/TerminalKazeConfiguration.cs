@@ -454,7 +454,7 @@ internal static class TerminalKazeConfiguration
     private static bool UpdateStrings(TomlTable root, string path, Dictionary<string, string> current, Dictionary<string, string>? previous)
     {
         var changed = false;
-        var keys = current.Keys.Concat(previous is null ? Enumerable.Empty<string>() : previous.Keys).Distinct(StringComparer.Ordinal);
+        var keys = current.Keys.Concat(previous is null ? System.Array.Empty<string>() : (IEnumerable<string>)previous.Keys).Distinct(StringComparer.Ordinal);
         foreach (var key in keys)
         {
             if (previous is not null && previous.TryGetValue(key, out var old) && current.TryGetValue(key, out var value) && old == value) continue;
@@ -517,7 +517,7 @@ internal static class TerminalKazeConfiguration
         if (previous is null || previous.Name != profile.Name) changed |= Set(table, "name", profile.Name);
         if (previous is null || previous.Shell != profile.Shell) changed |= Set(table, "shell", profile.Shell);
         var args = Array(table, "args");
-        if ((previous is null || !previous.Arguments.SequenceEqual(profile.Arguments)) && (!args.SequenceEqual(profile.Arguments) || !table.ContainsKey("args"))) { table["args"] = TomlValues(profile.Arguments); changed = true; }
+        if ((previous is null || !previous.Arguments.AsSpan().SequenceEqual(profile.Arguments)) && (!args.SequenceEqual(profile.Arguments) || !table.ContainsKey("args"))) { table["args"] = TomlValues(profile.Arguments); changed = true; }
         if (previous is null || previous.WorkingDirectory != profile.WorkingDirectory) changed |= Set(table, "working_directory", profile.WorkingDirectory);
         var old = Strings(table, "env");
         if (previous is null || !Equal(previous.Environment, profile.Environment)) changed |= UpdateStrings(table, "env", profile.Environment, previous?.Environment ?? old);
@@ -542,7 +542,8 @@ internal static class TerminalKazeConfiguration
             {
                 if (value is string binding) yield return (binding, key);
                 else if (value is IEnumerable list && value is not string)
-                    foreach (var item in list.OfType<string>()) yield return (item, key);
+                    foreach (var item in list)
+                        if (item is string text) yield return (text, key);
             }
         }
     }
@@ -662,12 +663,12 @@ internal static class TerminalKazeConfiguration
     {
         if (left is Dictionary<string, string> first && right is Dictionary<string, string> second)
             return first.Count == second.Count && first.All(entry => second.TryGetValue(entry.Key, out var value) && value == entry.Value);
-        if (left is string[] firstArray && right is string[] secondArray) return firstArray.SequenceEqual(secondArray);
+        if (left is string[] firstArray && right is string[] secondArray) return firstArray.AsSpan().SequenceEqual(secondArray);
         if (left is ProfileValue firstProfile && right is ProfileValue secondProfile) return firstProfile.Name == secondProfile.Name && firstProfile.Shell == secondProfile.Shell &&
-            firstProfile.Arguments.SequenceEqual(secondProfile.Arguments) && firstProfile.WorkingDirectory == secondProfile.WorkingDirectory && Equal(firstProfile.Environment, secondProfile.Environment);
+            firstProfile.Arguments.AsSpan().SequenceEqual(secondProfile.Arguments) && firstProfile.WorkingDirectory == secondProfile.WorkingDirectory && Equal(firstProfile.Environment, secondProfile.Environment);
         if (left is List<ProfileValue> before && right is List<ProfileValue> after)
             return before.Count == after.Count && before.Zip(after).All(pair => pair.First.Name == pair.Second.Name && pair.First.Shell == pair.Second.Shell &&
-                pair.First.Arguments.SequenceEqual(pair.Second.Arguments) && pair.First.WorkingDirectory == pair.Second.WorkingDirectory && Equal(pair.First.Environment, pair.Second.Environment));
+                pair.First.Arguments.AsSpan().SequenceEqual(pair.Second.Arguments) && pair.First.WorkingDirectory == pair.Second.WorkingDirectory && Equal(pair.First.Environment, pair.Second.Environment));
         if (left is long integer && right is int number) return integer == number;
         if (left is double floating && right is float single) return Math.Abs(floating - single) < 0.0001;
         if (left is double raw && right is double edited) return Math.Abs(raw - edited) < 0.0001;
@@ -841,7 +842,7 @@ internal static class TerminalKazeConfiguration
                 if (Equal(previous, value)) continue;
                 if (field == "env" && previous is Dictionary<string, string> oldEnvironment && value is Dictionary<string, string> environment)
                 {
-                    foreach (var key in oldEnvironment.Keys.Union(environment.Keys, StringComparer.Ordinal))
+                    foreach (var key in oldEnvironment.Keys.Union(environment.Keys, StringComparer.Ordinal).ToArray())
                     {
                         var had = oldEnvironment.TryGetValue(key, out var original);
                         var has = environment.TryGetValue(key, out var edited);

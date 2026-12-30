@@ -16,11 +16,14 @@
     <ConPtyRuntimeIdentifier Condition="'$(RuntimeIdentifier)' != ''">$(RuntimeIdentifier)</ConPtyRuntimeIdentifier>
   </PropertyGroup>
   <ItemGroup>
+    <Using Remove="System.Linq" />
     <None Include="README.md" Pack="true" PackagePath="/" />
     <None Include="../../LICENSE" Link="LICENSE" Pack="true" PackagePath="/" />
     <EmbeddedResource Update="TerminalStrings.resx" LogicalName="Kaze.Terminal.VT.TerminalStrings.resources" />
     <PackageReference Include="Microsoft.Windows.Console.ConPTY" GeneratePathProperty="true" />
     <PackageReference Include="Tomlyn" />
+    <PackageReference Include="ZLinq" />
+    <PackageReference Include="ZLinq.DropInGenerator" PrivateAssets="all" />
   </ItemGroup>
   <ItemGroup Condition="'$(ConPtyRuntimeIdentifier)' == 'win-x64'">
     <None Include="$(PkgMicrosoft_Windows_Console_ConPTY)\runtimes\win-x64\native\conpty.dll" Link="runtimes\win-x64\native\conpty.dll" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />

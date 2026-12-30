@@ -45,7 +45,7 @@ public sealed unsafe class WgpuSurfaceRenderer : ISurfaceRenderer
         }
         """;
 
-    private readonly WebGPU webGpu;
+    private readonly WebGPU webGpu = null!;
     private readonly Instance* instance;
     private readonly Surface* surface;
     private readonly Adapter* adapter;
@@ -53,6 +53,8 @@ public sealed unsafe class WgpuSurfaceRenderer : ISurfaceRenderer
     private readonly Queue* queue;
     private readonly TextureFormat surfaceFormat;
     private readonly CompositeAlphaMode alphaMode;
+    private readonly MetalDirectRenderer? metalDirect;
+    private readonly VulkanDirectRenderer? vulkanDirect;
     private ShaderModule* shaderModule;
     private BindGroupLayout* bindGroupLayout;
     private PipelineLayout* pipelineLayout;
@@ -62,6 +64,7 @@ public sealed unsafe class WgpuSurfaceRenderer : ISurfaceRenderer
     private TextureView* frameTextureView;
     private BindGroup* frameBindGroup;
     private byte[] uploadPixels = [];
+    private readonly SurfaceDamage damage = new();
     private uint surfaceWidth;
     private uint surfaceHeight;
     private uint frameWidth;
@@ -70,6 +73,26 @@ public sealed unsafe class WgpuSurfaceRenderer : ISurfaceRenderer
 
     public WgpuSurfaceRenderer(IWindow window)
     {
+        if (OperatingSystem.IsMacOS() && window.Native?.Cocoa is { } cocoa)
+        {
+            var layer = CreateMetalLayer(cocoa);
+            this.metalDirect = MetalDirectRenderer.TryCreate(layer);
+            if (this.metalDirect is not null)
+            {
+                this.alphaMode = CompositeAlphaMode.Premultiplied;
+                return;
+            }
+        }
+        else if (OperatingSystem.IsLinux())
+        {
+            this.vulkanDirect = VulkanDirectRenderer.TryCreate(window, window.FramebufferSize.X, window.FramebufferSize.Y);
+            if (this.vulkanDirect is not null)
+            {
+                this.alphaMode = this.vulkanDirect.SupportsTransparency ? CompositeAlphaMode.Premultiplied : CompositeAlphaMode.Opaque;
+                return;
+            }
+        }
+
         this.webGpu = WebGPU.GetApi();
         InstanceDescriptor instanceDescriptor = default;
         this.instance = this.webGpu.CreateInstance(in instanceDescriptor);
@@ -99,10 +122,34 @@ public sealed unsafe class WgpuSurfaceRenderer : ISurfaceRenderer
         => Shader.Replace("COLOR_OUTPUT", WgpuSurfaceColor.IsSrgb(format) ? "vec4f(select(vec3f(0.0), srgb_to_linear(color.rgb / color.a) * color.a, color.a > 0.0), color.a)" : "color");
 
     public bool SupportsTransparency => this.alphaMode != CompositeAlphaMode.Opaque;
+    public bool SupportsDirectCanvas => this.metalDirect?.IsAvailable == true || this.vulkanDirect?.IsAvailable == true;
+
+    public bool Draw(int framebufferWidth, int framebufferHeight, Action<SKCanvas> draw)
+    {
+        ObjectDisposedException.ThrowIf(this.disposed, this);
+        if (this.metalDirect is { IsAvailable: true } metal)
+        {
+            return metal.Draw(framebufferWidth, framebufferHeight, draw);
+        }
+        if (this.vulkanDirect is { IsAvailable: true } vulkan)
+        {
+            return vulkan.Draw(framebufferWidth, framebufferHeight, draw);
+        }
+        return false;
+    }
 
     public void Draw(SKBitmap bitmap, int framebufferWidth, int framebufferHeight)
     {
         ObjectDisposedException.ThrowIf(this.disposed, this);
+        if (this.SupportsDirectCanvas)
+        {
+            if (this.Draw(framebufferWidth, framebufferHeight, canvas =>
+            {
+                var rect = new SKRect(0, 0, bitmap.Width, bitmap.Height);
+                canvas.DrawBitmap(bitmap, rect, rect, new SKSamplingOptions(SKFilterMode.Nearest));
+            })) return;
+        }
+        if (this.webGpu is null) return;
         var width = (uint)Math.Max(1, framebufferWidth);
         var height = (uint)Math.Max(1, framebufferHeight);
         this.ConfigureSurface(width, height);
@@ -117,6 +164,7 @@ public sealed unsafe class WgpuSurfaceRenderer : ISurfaceRenderer
             }
         }
         this.EnsureFrameTexture((uint)Math.Max(1, bitmap.Width), (uint)Math.Max(1, bitmap.Height));
+        this.damage.Update(bitmap);
         this.UploadBitmap(bitmap);
 
         SurfaceTexture surfaceTexture = default;
@@ -205,6 +253,12 @@ public sealed unsafe class WgpuSurfaceRenderer : ISurfaceRenderer
         }
 
         this.disposed = true;
+        this.metalDirect?.Dispose();
+        this.vulkanDirect?.Dispose();
+        if (this.webGpu is null)
+        {
+            return;
+        }
         if (this.frameBindGroup is not null)
         {
             this.webGpu.BindGroupRelease(this.frameBindGroup);
@@ -584,38 +638,49 @@ public sealed unsafe class WgpuSurfaceRenderer : ISurfaceRenderer
 
     private void UploadBitmap(SKBitmap bitmap)
     {
-        var rowPitch = checked(((bitmap.RowBytes + 255) / 256) * 256);
-        var requiredLength = checked(rowPitch * bitmap.Height);
-        if (this.uploadPixels.Length != requiredLength)
+        var pixels = bitmap.GetPixelSpan();
+        var rowBytes = bitmap.RowBytes;
+        var aligned = (rowBytes & 255) == 0;
+        if (aligned)
+        {
+            fixed (byte* data = pixels)
+            {
+                foreach (var (top, bottom) in this.damage.Bands)
+                {
+                    var height = bottom - top;
+                    var destination = new ImageCopyTexture { Texture = this.frameTexture, Aspect = TextureAspect.All, Origin = new Origin3D { Y = (uint)top } };
+                    var layout = new TextureDataLayout { BytesPerRow = (uint)rowBytes, RowsPerImage = (uint)height };
+                    var size = new Extent3D { Width = (uint)bitmap.Width, Height = (uint)height, DepthOrArrayLayers = 1 };
+                    this.webGpu.QueueWriteTexture(this.queue, ref destination, data + top * rowBytes, (nuint)(rowBytes * height), ref layout, ref size);
+                }
+            }
+            return;
+        }
+
+        var rowPitch = checked(((rowBytes + 255) / 256) * 256);
+        var maxBandRows = 0;
+        foreach (var (top, bottom) in this.damage.Bands) maxBandRows = Math.Max(maxBandRows, bottom - top);
+        if (maxBandRows == 0) return;
+        var requiredLength = checked(rowPitch * maxBandRows);
+        if (this.uploadPixels.Length < requiredLength)
         {
             this.uploadPixels = new byte[requiredLength];
         }
 
-        var pixels = bitmap.GetPixelSpan();
-        for (var y = 0; y < bitmap.Height; y++)
-        {
-            pixels.Slice(y * bitmap.RowBytes, bitmap.RowBytes).CopyTo(this.uploadPixels.AsSpan(y * rowPitch, bitmap.RowBytes));
-        }
-
-        var destination = new ImageCopyTexture
-        {
-            Texture = this.frameTexture,
-            Aspect = TextureAspect.All
-        };
-        var layout = new TextureDataLayout
-        {
-            BytesPerRow = (uint)rowPitch,
-            RowsPerImage = (uint)bitmap.Height
-        };
-        var size = new Extent3D
-        {
-            Width = (uint)bitmap.Width,
-            Height = (uint)bitmap.Height,
-            DepthOrArrayLayers = 1
-        };
         fixed (byte* data = this.uploadPixels)
         {
-            this.webGpu.QueueWriteTexture(this.queue, ref destination, data, (nuint)requiredLength, ref layout, ref size);
+            foreach (var (top, bottom) in this.damage.Bands)
+            {
+                var height = bottom - top;
+                for (var row = 0; row < height; row++)
+                {
+                    pixels.Slice((top + row) * rowBytes, rowBytes).CopyTo(this.uploadPixels.AsSpan(row * rowPitch, rowBytes));
+                }
+                var destination = new ImageCopyTexture { Texture = this.frameTexture, Aspect = TextureAspect.All, Origin = new Origin3D { Y = (uint)top } };
+                var layout = new TextureDataLayout { BytesPerRow = (uint)rowPitch, RowsPerImage = (uint)height };
+                var size = new Extent3D { Width = (uint)bitmap.Width, Height = (uint)height, DepthOrArrayLayers = 1 };
+                this.webGpu.QueueWriteTexture(this.queue, ref destination, data, (nuint)(rowPitch * (height - 1) + rowBytes), ref layout, ref size);
+            }
         }
     }
 

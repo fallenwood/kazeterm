@@ -18,36 +18,47 @@ internal sealed partial class Application
         var now = TerminalUiState.Now;
         Interlocked.Exchange(ref this.dirty, 0);
         renderer = this.EnsureTransparencyRenderer(renderer, this.config.BackgroundOpacity < 1, size.X, size.Y);
-        if (this.bitmap.Width != size.X || this.bitmap.Height != size.Y)
-        {
-            this.bitmap.Dispose();
-            this.bitmap = new SKBitmap(new SKImageInfo(size.X, size.Y, SKColorType.Rgba8888, SKAlphaType.Premul));
-        }
         var width = this.LayoutWidth;
         var height = this.LayoutHeight;
-        using var canvas = new SKCanvas(this.bitmap);
         var palette = this.State.Palette;
         this.ApplyTransparency();
         var transparent = this.config.BackgroundOpacity < 1 && renderer.SupportsTransparency;
-        canvas.Clear(transparent ? SKColors.Transparent : palette.Background.WithAlpha(255));
         var scale = TerminalDisplayScale.CanvasScale(size.X, size.Y, width, height);
-        canvas.Scale(scale.X, scale.Y);
         if (!this.State.customTabBarWidth) this.State.tabBarWidth = TerminalChrome.TabSidebarWidth(width);
         var fade = this.State.windowFade.Value;
         var fadeLayer = !this.nativeOpacity && fade < 1 && transparent;
-        if (fadeLayer)
+
+        void DrawFrame(SKCanvas canvas)
         {
-            using var paint = new SKPaint { Color = SKColors.White.WithAlpha((byte)Math.Round(255 * fade)) };
-            canvas.SaveLayer(paint);
+            canvas.Save();
+            canvas.Clear(transparent ? SKColors.Transparent : palette.Background.WithAlpha(255));
+            canvas.Scale(scale.X, scale.Y);
+            if (fadeLayer)
+            {
+                using var paint = new SKPaint { Color = SKColors.White.WithAlpha((byte)Math.Round(255 * fade)) };
+                canvas.SaveLayer(paint);
+            }
+            this.ui.Render(canvas, new UiRect(0, 0, width, height), now);
+            if (fadeLayer) canvas.Restore();
+            if (!this.nativeOpacity && fade < 1 && !transparent)
+            {
+                using var paint = new SKPaint { Color = palette.Background.WithAlpha((byte)Math.Round(255 * (1 - fade))) };
+                canvas.DrawRect(0, 0, width, height, paint);
+            }
+            canvas.Restore();
         }
-        this.ui.Render(canvas, new UiRect(0, 0, width, height), now);
-        if (fadeLayer) canvas.Restore();
-        if (!this.nativeOpacity && fade < 1 && !transparent)
+
+        if (!renderer.SupportsDirectCanvas || !renderer.Draw(size.X, size.Y, DrawFrame))
         {
-            using var paint = new SKPaint { Color = palette.Background.WithAlpha((byte)Math.Round(255 * (1 - fade))) };
-            canvas.DrawRect(0, 0, width, height, paint);
+            if (this.bitmap.Width != size.X || this.bitmap.Height != size.Y || this.bitmap.ColorType != renderer.BitmapColorType)
+            {
+                this.bitmap.Dispose();
+                this.bitmap = new SKBitmap(new SKImageInfo(size.X, size.Y, renderer.BitmapColorType, SKAlphaType.Premul));
+            }
+            using var canvas = new SKCanvas(this.bitmap);
+            DrawFrame(canvas);
+            renderer.Draw(this.bitmap, size.X, size.Y);
         }
-        renderer.Draw(this.bitmap, size.X, size.Y);
         this.ApplyWindowOpacity(fade);
         this.frames.Rendered(now, this.CursorBlinking);
     }

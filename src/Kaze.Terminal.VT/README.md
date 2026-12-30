@@ -17,9 +17,11 @@ session.Write("exit\r");
 Console.WriteLine($"Shell exited: {await exited.Task}");
 ```
 
-`TerminalBuffer` accepts incremental UTF-8 and ANSI/VT input, tracks styled cells, the cursor, scrollback and an alternate screen, and exposes `GetCell`, `GetText`, `Resize`, and `Scroll`. `TerminalSession` provides shell input, key mapping, bracketed paste, resizing, lifecycle events, and the raw `Output` byte event. `TerminalWorkspace` manages multiple sessions and panel visibility without depending on a renderer.
+`TerminalBuffer` accepts incremental UTF-8 and ANSI/VT input, tracks styled cells, the cursor, scrollback and an alternate screen, and exposes `GetCell`, `GetText`, `Resize`, and `Scroll`. A hardware-accelerated 128/256-bit scanner locates ground controls, CSI finals and OSC/APC terminators; it falls back to scalar scanning on unsupported hardware. Printable ASCII runs are written in bulk without per-character parser dispatch. `TerminalSession` provides shell input, key mapping, bracketed paste, resizing, lifecycle events, and the raw `Output` byte event. `TerminalWorkspace` manages multiple sessions and panel visibility without depending on a renderer.
 
 `TerminalBuffer.GetLineWrap(row)` reports whether a screen or scrollback row continues on the next row through automatic wrapping, and whether its final column is padding for a wide character. Terminal selection joins soft-wrapped rows without inserting a newline; explicit line breaks remain in copied text.
+
+For rendering, reuse a `TerminalBufferSnapshot` and call `buffer.Capture(snapshot, visibleRows)` once per frame. It copies visible cells under one lock, retains unchanged screen rows, and exposes consistent cursor and scroll state. `snapshot.RowVersion(row)` identifies a changed row or a different source row; `GetCell` reads the copy without taking the buffer lock.
 
 `TerminalSession.SendKey` and `Paste` return to the live screen when history is being viewed; raw `Write` and incoming shell output do not change the scroll position.
 

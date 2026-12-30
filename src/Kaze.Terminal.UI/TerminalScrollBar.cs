@@ -1,10 +1,19 @@
 namespace Kaze.Terminal.UI;
 
+using System.Runtime.CompilerServices;
 using Kaze.Terminal.VT;
 using SkiaSharp;
 
 public readonly record struct TerminalScrollBarGeometry(SKRect Track, SKRect Thumb, int History, int Rows, int Offset, bool Minimap)
 {
+    private static readonly ConditionalWeakTable<TerminalBuffer, MinimapCache> MinimapCaches = new();
+
+    private sealed class MinimapCache
+    {
+        public int Version = int.MinValue;
+        public int Columns;
+        public int[] Ends = [];
+    }
     public static float Width(float available, bool minimap) => available >= 120 && minimap ? 70 : available >= 36 ? 12 : 0;
 
     public static SKRect Content(SKRect rect, bool minimap)
@@ -73,19 +82,20 @@ public readonly record struct TerminalScrollBarGeometry(SKRect Track, SKRect Thu
             paint.Color = border.WithAlpha((byte)Math.Round(border.Alpha * 100 / 255f));
             canvas.DrawRect(rect.Left, rect.Top, 1, rect.Height, paint);
             var count = Math.Max(1, (int)((rect.Height - 6) / 3));
-            var total = (long)geometry.History + geometry.Rows;
             var columns = Math.Min(120, buffer.Columns);
             var available = rect.Width - 10;
+            var cache = MinimapCaches.GetOrCreateValue(buffer);
+            var version = buffer.Version;
+            if (cache.Version != version || cache.Columns != columns || cache.Ends.Length != count)
+            {
+                if (cache.Ends.Length != count) cache.Ends = new int[count];
+                cache.Version = buffer.SampleLineEnds(cache.Ends, columns);
+                cache.Columns = columns;
+            }
             paint.Color = foreground.WithAlpha(110);
             for (var index = 0; index < count; index++)
             {
-                var line = (int)Math.Min(total - 1, index * total / count) - geometry.History;
-                var end = 0;
-                for (var column = 0; column < columns; column++)
-                {
-                    var cell = buffer.GetCellAt(column, line);
-                    if (cell.Text is { Length: > 0 } text && text != " " && text != "\t" || cell.Style.Background is not null) end = column + 1;
-                }
+                var end = cache.Ends[index];
                 if (end > 0)
                 {
                     var width = Math.Max(2, available * end / columns);

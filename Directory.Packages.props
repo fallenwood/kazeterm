@@ -7,6 +7,7 @@
     <PackageVersion Include="BenchmarkDotNet" Version="0.15.8" />
     <PackageVersion Include="coverlet.collector" Version="6.0.4" />
     <PackageVersion Include="Fallenwood.PublishAotCross" Version="0.6.0" />
+    <PackageVersion Include="HarfBuzzSharp.NativeAssets.Linux" Version="15.0.0.100" />
     <PackageVersion Include="Microsoft.NET.Test.Sdk" Version="17.14.1" />
     <PackageVersion Include="Microsoft.Windows.Console.ConPTY" Version="1.25.261109001" />
     <PackageVersion Include="Silk.NET.Direct3D12" Version="2.23.0" />
@@ -17,9 +18,12 @@
     <PackageVersion Include="Silk.NET.WebGPU.Native.WGPU" Version="2.23.0" />
     <PackageVersion Include="Silk.NET.Windowing" Version="2.23.0" />
     <PackageVersion Include="SkiaSharp" Version="4.159.0" />
+    <PackageVersion Include="SkiaSharp.HarfBuzz" Version="4.159.0" />
     <PackageVersion Include="SkiaSharp.NativeAssets.Linux.NoDependencies" Version="4.159.0" />
     <PackageVersion Include="Tomlyn" Version="0.19.0" />
     <PackageVersion Include="xunit" Version="2.9.3" />
     <PackageVersion Include="xunit.runner.visualstudio" Version="3.1.5" />
+    <PackageVersion Include="ZLinq" Version="1.6.1" />
+    <PackageVersion Include="ZLinq.DropInGenerator" Version="1.6.1" />
   </ItemGroup>
 </Project>

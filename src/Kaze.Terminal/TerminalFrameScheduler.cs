@@ -2,7 +2,7 @@ namespace Kaze.Terminal;
 
 internal sealed class TerminalFrameScheduler
 {
-    internal const int FrameInterval = 34;
+    internal const int FrameInterval = 4;
     internal const int CursorInterval = 500;
     internal const int IdleWait = 1000;
     private long lastFrame = long.MinValue;

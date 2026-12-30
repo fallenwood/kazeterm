@@ -12,9 +12,11 @@ public sealed class TerminalSession : IDisposable
     private readonly IReadOnlyDictionary<string, string>? environment;
     private IPseudoTerminal? terminal;
     private string? workingDirectory;
+    private string? checkedWorkingDirectory;
     private int exitCode;
     private int exited;
     private int disposed;
+    private byte[] filteredOutput = [];
 
     public TerminalSession(string? workingDirectory = null, Action<string>? report = null, Func<string?>? clipboard = null, IReadOnlyDictionary<string, string>? environment = null)
     {
@@ -68,12 +70,23 @@ public sealed class TerminalSession : IDisposable
     private void Connect()
     {
         if (this.terminal is not { } terminal) return;
-        terminal.Output += data =>
+        terminal.Output += (data, count) =>
         {
-            this.Buffer.Write(this.terminal is WindowsPseudoTerminal windows ? windows.FilterOutput(data) : data);
-            if (this.Buffer.Protocols.WorkingDirectory is { Length: > 0 } current && Directory.Exists(current)) this.workingDirectory = current;
-            this.Output?.Invoke(data);
-            this.Changed?.Invoke();
+            var bytes = data.AsSpan(0, count);
+            if (this.terminal is WindowsPseudoTerminal windows)
+            {
+                if (this.filteredOutput.Length < count + WindowsPseudoTerminal.TeardownCapacity) this.filteredOutput = new byte[count + WindowsPseudoTerminal.TeardownCapacity];
+                var filtered = windows.FilterOutput(bytes, this.filteredOutput);
+                this.Buffer.Write(this.filteredOutput.AsSpan(0, filtered));
+            }
+            else this.Buffer.Write(bytes);
+            var current = this.Buffer.Protocols.WorkingDirectory;
+            if (current is { Length: > 0 } && !string.Equals(current, this.checkedWorkingDirectory, StringComparison.Ordinal))
+            {
+                this.checkedWorkingDirectory = current;
+                if (Directory.Exists(current)) this.workingDirectory = current;
+            }
+            if (this.Output is { } output) output(bytes.ToArray());
         };
         terminal.Exited += code =>
         {
@@ -235,7 +248,7 @@ public enum TerminalKey
 internal interface IPseudoTerminal : IDisposable
 {
     bool IsRunning { get; }
-    event Action<byte[]>? Output;
+    event Action<byte[], int>? Output;
     event Action<int>? Exited;
     event Action<string>? Error;
     void Start();

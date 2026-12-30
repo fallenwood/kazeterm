@@ -14,6 +14,11 @@ public static class Program
             ScrollbackMemory.Run();
             return;
         }
+        if (args is ["--performance"])
+        {
+            TerminalPerformance.Run();
+            return;
+        }
 
         var config = ManualConfig.Create(DefaultConfig.Instance)
             .AddJob(Job.ShortRun.WithToolchain(InProcessEmitToolchain.Instance).WithWarmupCount(3).WithIterationCount(5));

@@ -276,7 +276,7 @@ public sealed partial class TerminalUiTests
         internal List<byte[]> Writes { get; } = [];
         internal string[] Text => this.Writes.Select(Encoding.UTF8.GetString).ToArray();
         public bool IsRunning => true;
-        public event Action<byte[]>? Output { add { } remove { } }
+        public event Action<byte[], int>? Output { add { } remove { } }
         public event Action<int>? Exited { add { } remove { } }
         public event Action<string>? Error { add { } remove { } }
         public void Start() { }

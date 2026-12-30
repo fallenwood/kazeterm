@@ -1,5 +1,6 @@
 namespace Kaze.Terminal.UI;
 
+using System.Runtime.InteropServices;
 using Kaze.Terminal.VT;
 using SkiaSharp;
 
@@ -13,8 +14,33 @@ public sealed class TerminalView : IDisposable
     private SKFont bold;
     private SKFont italic;
     private SKFont boldItalic;
-    private readonly Dictionary<char, float> widths = [];
     private readonly Dictionary<int, (TerminalImage Image, SKBitmap Bitmap)> images = [];
+    private readonly TerminalBufferSnapshot snapshot = new();
+    private SKBitmap?[] rowBitmaps = [];
+    private long[] rowVersions = [];
+    private readonly Dictionary<long, SKBitmap> reusableRowBitmaps = [];
+    private readonly List<SKBitmap> freeRowBitmaps = [];
+    private SKPicture?[] rowPictures = [];
+    private long[] rowPictureVersions = [];
+    private readonly Dictionary<long, SKPicture> reusableRowPictures = [];
+    private long lastSelectionOrigin = long.MinValue;
+    private TerminalPalette cachePalette;
+    private float cacheWidth;
+    private (float X, float Y) cacheScale;
+    private (float X, float Y) cacheOffset;
+    private (int Column, int Row)? cacheHover;
+    private readonly Dictionary<int, List<(TerminalMatch Match, int Index)>> matchesByRow = [];
+    private readonly Dictionary<SKFont, int[]> glyphs = [];
+    private readonly TerminalTextShaper shaper = new();
+    private readonly List<ushort> runGlyphs = [];
+    private readonly List<SKPoint> runPositions = [];
+    private readonly List<(string Text, int Column)> complexCells = [];
+    private readonly List<TerminalImagePlacement> sortedPlacements = [];
+    private bool useRowBitmapCache = true;
+    private int lastRowsRedrawn;
+    internal int LastRowsRedrawn => this.lastRowsRedrawn;
+    internal int LastBackgroundRects { get; private set; }
+    internal int LastDrawRunFlushes { get; private set; }
     private TerminalBuffer? selectionBuffer;
     private (int Column, long Row)? anchor;
     private (int Column, long Row)? end;
@@ -39,20 +65,24 @@ public sealed class TerminalView : IDisposable
     {
         if (this.fontFamily == family) return;
         var size = this.font.Size;
+        this.shaper.Clear();
         this.font.Dispose(); this.bold.Dispose(); this.italic.Dispose(); this.boldItalic.Dispose();
+        this.glyphs.Clear();
         this.fontFamily = family;
         this.font = Font(family, size, SKFontStyle.Normal);
         this.bold = Font(family, size, SKFontStyle.Bold);
         this.italic = Font(family, size, SKFontStyle.Italic);
         this.boldItalic = Font(family, size, SKFontStyle.BoldItalic);
-        this.widths.Clear();
+        this.InvalidateRows();
     }
 
     public void SetFontSize(float size)
     {
         if (this.font.Size == size) return;
+        this.shaper.Clear();
         this.font.Size = this.bold.Size = this.italic.Size = this.boldItalic.Size = size;
-        this.widths.Clear();
+        this.glyphs.Clear();
+        this.InvalidateRows();
     }
 
     public (int Columns, int Rows) Size(float width, float height)
@@ -69,6 +99,7 @@ public sealed class TerminalView : IDisposable
         if (this.selectionBuffer is { } buffer) { this.Select(buffer, position, extend); return; }
         if (!extend || this.anchor is null) this.anchor = position;
         this.end = position;
+        this.InvalidateRows();
     }
 
     public void Select(TerminalBuffer buffer, (int Column, int Row) position, bool extend = false)
@@ -77,14 +108,24 @@ public sealed class TerminalView : IDisposable
         var origin = SelectionOrigin(buffer);
         if (!extend || this.anchor is null) this.anchor = (position.Column, position.Row + origin);
         this.end = (position.Column, position.Row + origin);
+        this.InvalidateRows();
     }
 
-    public void ClearSelection() { this.anchor = this.end = null; }
+    public void ClearSelection() { this.anchor = this.end = null; this.InvalidateRows(); }
 
     public void SetMatches(IReadOnlyList<TerminalMatch> values, int selected)
     {
+        if (ReferenceEquals(this.matches, values) && this.matchIndex == selected) return;
         this.matches = values;
         this.matchIndex = selected;
+        this.matchesByRow.Clear();
+        for (var index = 0; index < values.Count; index++)
+        {
+            var match = values[index];
+            if (!this.matchesByRow.TryGetValue(match.Row, out var row)) this.matchesByRow[match.Row] = row = [];
+            row.Add((match, index));
+        }
+        this.InvalidateRows();
     }
 
     public void SelectAll(TerminalBuffer buffer)
@@ -156,83 +197,135 @@ public sealed class TerminalView : IDisposable
         this.UseBuffer(buffer);
         var link = hyperlinkHover is { } hover ? TerminalLinks.Find(buffer, hover.Column, hover.Row) : null;
         buffer.Graphics.SetCellSize(this.CellWidth, this.CellHeight);
-        var placements = buffer.Graphics.Placements.OrderBy(value => value.Z).ToArray();
-        this.PruneImages(buffer.Graphics, placements);
+        this.sortedPlacements.Clear();
+        var rawPlacements = buffer.Graphics.Placements;
+        if (rawPlacements.Count > 0)
+        {
+            for (var index = 0; index < rawPlacements.Count; index++) this.sortedPlacements.Add(rawPlacements[index]);
+            if (this.sortedPlacements.Count > 1) this.sortedPlacements.Sort(static (left, right) => left.Z.CompareTo(right.Z));
+        }
+        this.PruneImages(buffer.Graphics, this.sortedPlacements);
         canvas.Save();
         canvas.ClipRect(rect);
         this.cellPaint.Color = palette.Background;
         canvas.DrawRect(rect, this.cellPaint);
         var originX = rect.Left + 10;
         var originY = rect.Top + 6;
-        var columns = Math.Min(buffer.Columns, (int)((rect.Width - 10) / this.CellWidth));
-        var rows = Math.Min(buffer.Rows, (int)MathF.Ceiling((rect.Height - 6) / this.CellHeight));
-        var (sequence, scrollOffset, _) = buffer.ScrollbackPosition;
-        var selectionOrigin = sequence - scrollOffset;
-        var middleGraphics = placements.Any(value => value.Z >= -1073741824 && value.Z < 0);
-        this.DrawGraphics(canvas, buffer, placements, originX, originY, false);
+        var columns = Math.Clamp((int)((rect.Width - 10) / this.CellWidth), 0, buffer.Columns);
+        var rows = Math.Clamp((int)MathF.Ceiling((rect.Height - 6) / this.CellHeight), 0, buffer.Rows);
+        buffer.Capture(this.snapshot, rows);
+        var scrollOffset = this.snapshot.ScrollOffset;
+        var selectionOrigin = this.snapshot.Sequence - scrollOffset;
+        var gpuCanvas = canvas.Context is not null;
+        var matrix = canvas.TotalMatrix;
+        var scale = (MathF.Max(0.01f, MathF.Abs(matrix.ScaleX)), MathF.Max(0.01f, MathF.Abs(matrix.ScaleY)));
+        var offset = (Fraction(rect.Left * scale.Item1), Fraction(rect.Top * scale.Item2));
+        var useBitmapCache = this.useRowBitmapCache && !gpuCanvas;
+        var usePictureCache = this.useRowBitmapCache && gpuCanvas;
+        this.lastRowsRedrawn = 0;
+        this.LastBackgroundRects = 0;
+        this.LastDrawRunFlushes = 0;
+        if (useBitmapCache || usePictureCache)
+        {
+            if (this.cacheWidth != rect.Width || this.cacheScale != scale || this.cacheOffset != offset || !SamePalette(this.cachePalette, palette) || this.cacheHover != hyperlinkHover
+                || ((this.anchor is not null || this.matchesByRow.Count > 0) && this.lastSelectionOrigin != selectionOrigin))
+            {
+                this.cacheWidth = rect.Width;
+                this.cacheScale = scale;
+                this.cacheOffset = offset;
+                this.cachePalette = palette with { Ansi = palette.Ansi?.ToArray() };
+                this.cacheHover = hyperlinkHover;
+                this.lastSelectionOrigin = selectionOrigin;
+                this.InvalidateRows();
+            }
+            if (useBitmapCache)
+            {
+                if (this.rowBitmaps.Length != rows)
+                {
+                    foreach (var bitmap in this.rowBitmaps) bitmap?.Dispose();
+                    this.rowBitmaps = new SKBitmap?[rows];
+                    this.rowVersions = new long[rows];
+                    Array.Fill(this.rowVersions, long.MinValue);
+                }
+                this.RemapCachedRows(rows, selectionOrigin);
+            }
+            else
+            {
+                if (this.rowPictures.Length != rows)
+                {
+                    foreach (var picture in this.rowPictures) picture?.Dispose();
+                    this.rowPictures = new SKPicture?[rows];
+                    this.rowPictureVersions = new long[rows];
+                    Array.Fill(this.rowPictureVersions, long.MinValue);
+                }
+                this.RemapCachedPictures(rows);
+            }
+        }
+        this.DrawGraphics(canvas, buffer, this.sortedPlacements, originX, originY, false);
         for (var row = 0; row < rows; row++)
         {
             var y = originY + row * this.CellHeight;
             var range = link?.Ranges.FirstOrDefault(value => value.Row == row);
-            for (var column = 0; column < columns; column++)
+            var rowMiddleGraphics = this.RowHasMiddleGraphics(buffer, this.sortedPlacements, originY, y);
+            if ((!useBitmapCache && !usePictureCache) || rowMiddleGraphics)
             {
-                var cell = buffer.GetCell(column, row);
-                if (cell.Width == 0) continue;
-                var x = originX + column * this.CellWidth;
-                var foreground = cell.Style.Foreground is { } fg ? Color(fg, palette.Ansi) : palette.Foreground;
-                var background = cell.Style.Background is { } bg ? Color(bg, palette.Ansi) : palette.Background;
-                if ((cell.Style.Attributes & TerminalAttributes.Inverse) != 0) (foreground, background) = (background, foreground);
-                if (this.IsSelected(column, row, selectionOrigin)) background = palette.Selection;
-                var absolute = row - scrollOffset;
-                for (var index = 0; index < this.matches.Count; index++)
-                {
-                    var match = this.matches[index];
-                    if (match.Row == absolute && column >= match.Start && column < match.End)
-                    {
-                        background = index == this.matchIndex ? new SKColor(180, 120, 30) : new SKColor(100, 80, 35);
-                        break;
-                    }
-                }
-                if (background != palette.Background)
-                {
-                    var cellRect = this.CellRect(originX, originY, column, row, Math.Max(1, cell.Width));
-                    this.cellPaint.Color = background;
-                    canvas.DrawRect(cellRect, this.cellPaint);
-                    if (middleGraphics)
-                    {
-                        canvas.Save();
-                        canvas.ClipRect(cellRect);
-                        this.DrawGraphics(canvas, buffer, placements, originX, originY, false, -1073741824);
-                        canvas.Restore();
-                    }
-                }
-
-                if (cell.Text is not { Length: > 0 } || (cell.Style.Attributes & TerminalAttributes.Hidden) != 0) continue;
-                var attributes = cell.Style.Attributes;
-                if ((attributes & TerminalAttributes.Bold) != 0 && cell.Style.Foreground is null) foreground = new SKColor((byte)Math.Min(255, foreground.Red + 35), (byte)Math.Min(255, foreground.Green + 35), (byte)Math.Min(255, foreground.Blue + 35));
-                var font = (attributes & TerminalAttributes.Bold) != 0
-                    ? (attributes & TerminalAttributes.Italic) != 0 ? this.boldItalic : this.bold
-                    : (attributes & TerminalAttributes.Italic) != 0 ? this.italic : this.font;
-                this.paint.Color = foreground;
-                canvas.DrawText(cell.Text, x, y + this.CellHeight - (this.CellHeight - font.Size) / 2 - 1, SKTextAlign.Left, font, this.paint);
-                if ((attributes & TerminalAttributes.Underline) != 0 || range is { } span && column >= span.Start && column < span.End)
-                {
-                    canvas.DrawLine(x, y + this.CellHeight - 2, x + this.CellWidth * Math.Max(1, cell.Width), y + this.CellHeight - 2, this.paint);
-                }
-
-                if ((attributes & TerminalAttributes.Strike) != 0)
-                {
-                    canvas.DrawLine(x, y + this.CellHeight / 2, x + this.CellWidth * Math.Max(1, cell.Width), y + this.CellHeight / 2, this.paint);
-                }
+                this.DrawRow(canvas, buffer, this.sortedPlacements, originX, originY, row, columns, originX, y, selectionOrigin, palette, range, rowMiddleGraphics);
+                this.lastRowsRedrawn++;
+                continue;
             }
+            var revision = this.RowCacheKey(row, selectionOrigin, range);
+            if (usePictureCache)
+            {
+                var picture = this.rowPictures[row];
+                if (picture is null || this.rowPictureVersions[row] != revision)
+                {
+                    picture?.Dispose();
+                    using var recorder = new SKPictureRecorder();
+                    var recordBounds = new SKRect(0, 0, rect.Width, this.CellHeight + 2);
+                    var recordCanvas = recorder.BeginRecording(recordBounds);
+                    this.DrawRow(recordCanvas, buffer, this.sortedPlacements, 0, 0, row, columns, 10, 0, selectionOrigin, palette, range, false);
+                    picture = recorder.EndRecording();
+                    this.rowPictures[row] = picture;
+                    this.rowPictureVersions[row] = revision;
+                    this.lastRowsRedrawn++;
+                }
+                canvas.Save();
+                canvas.Translate(rect.Left, y);
+                canvas.DrawPicture(picture);
+                canvas.Restore();
+                continue;
+            }
+            var bitmap = this.rowBitmaps[row];
+            if (bitmap is null || this.rowVersions[row] != revision)
+            {
+                var pixelWidth = (int)MathF.Ceiling(rect.Width * scale.Item1);
+                var pixelHeight = (int)MathF.Ceiling((this.CellHeight + 2) * scale.Item2);
+                if (bitmap is null || bitmap.Width != pixelWidth || bitmap.Height != pixelHeight)
+                {
+                    bitmap?.Dispose();
+                    bitmap = new SKBitmap(new SKImageInfo(pixelWidth, pixelHeight, SKColorType.Rgba8888, SKAlphaType.Premul));
+                    this.rowBitmaps[row] = bitmap;
+                }
+                bitmap.Erase(SKColors.Transparent);
+                using var rowCanvas = new SKCanvas(bitmap);
+                rowCanvas.Scale(scale.Item1, scale.Item2);
+                this.DrawRow(rowCanvas, buffer, this.sortedPlacements, 0, 0, row, columns, 10 + Fraction(rect.Left * scale.Item1) / scale.Item1, Fraction(y * scale.Item2) / scale.Item2, selectionOrigin, palette, range, false);
+                this.rowVersions[row] = revision;
+                this.lastRowsRedrawn++;
+            }
+            var alignedX = MathF.Floor(rect.Left * scale.Item1) / scale.Item1;
+            var alignedY = MathF.Floor(y * scale.Item2) / scale.Item2;
+            var source = new SKRect(0, 0, bitmap.Width, bitmap.Height);
+            var destination = new SKRect(alignedX, alignedY, alignedX + bitmap.Width / scale.Item1, alignedY + bitmap.Height / scale.Item2);
+            canvas.DrawBitmap(bitmap, source, destination, new SKSamplingOptions(SKFilterMode.Nearest), null);
         }
 
-        this.DrawGraphics(canvas, buffer, placements, originX, originY, true);
-        if (focused && caret && buffer.CursorVisible && scrollOffset == 0 && buffer.CursorX < columns && buffer.CursorY < rows)
+        this.DrawGraphics(canvas, buffer, this.sortedPlacements, originX, originY, true);
+        if (focused && caret && this.snapshot.CursorVisible && scrollOffset == 0 && this.snapshot.CursorX < columns && this.snapshot.CursorY < rows)
         {
             this.paint.Color = palette.Cursor;
-            var x = originX + buffer.CursorX * this.CellWidth;
-            var y = originY + buffer.CursorY * this.CellHeight;
+            var x = originX + this.snapshot.CursorX * this.CellWidth;
+            var y = originY + this.snapshot.CursorY * this.CellHeight;
             if (this.CursorShape == "underline") canvas.DrawRect(x, y + this.CellHeight - 2, this.CellWidth, 2, this.paint);
             else if (this.CursorShape == "beam") canvas.DrawRect(x, y, 2, this.CellHeight, this.paint);
             else
@@ -244,6 +337,324 @@ public sealed class TerminalView : IDisposable
 
         canvas.Restore();
     }
+
+    private bool RowHasMiddleGraphics(TerminalBuffer buffer, List<TerminalImagePlacement> placements, float originY, float rowTop)
+    {
+        if (placements.Count == 0) return false;
+        var rowBottom = rowTop + this.CellHeight;
+        for (var index = 0; index < placements.Count; index++)
+        {
+            var placement = placements[index];
+            if (placement.Z < -1073741824 || placement.Z >= 0) continue;
+            var image = buffer.Graphics.Image(placement.Id);
+            if (image is null) continue;
+            var sourceWidth = Math.Clamp(placement.Width > 0 ? placement.X + placement.Width : image.Width, 0, image.Width) - Math.Clamp(placement.X, 0, image.Width);
+            var sourceHeight = Math.Clamp(placement.Height > 0 ? placement.Y + placement.Height : image.Height, 0, image.Height) - Math.Clamp(placement.Y, 0, image.Height);
+            if (sourceWidth <= 0 || sourceHeight <= 0) continue;
+            var height = placement.Rows > 0 ? placement.Rows * this.CellHeight
+                : placement.Columns > 0 ? sourceHeight * placement.Columns * this.CellWidth / Math.Max(1, sourceWidth)
+                : sourceHeight;
+            var offsetY = Math.Min(placement.OffsetY, this.CellHeight - 1);
+            var top = originY + (placement.Row + buffer.ScrollOffset) * this.CellHeight + offsetY;
+            var bottom = top + height + (placement.Rows > 0 ? 0 : offsetY);
+            if (bottom > rowTop && top < rowBottom) return true;
+        }
+        return false;
+    }
+
+    private void RemapCachedPictures(int rows)
+    {
+        if (this.anchor is not null || this.matchesByRow.Count > 0 || this.cacheHover is not null) return;
+        this.reusableRowPictures.Clear();
+        for (var row = 0; row < rows; row++)
+        {
+            var picture = this.rowPictures[row];
+            var version = this.rowPictureVersions[row];
+            if (picture is null) continue;
+            if (version != long.MinValue && this.reusableRowPictures.TryAdd(version, picture)) continue;
+            picture.Dispose();
+        }
+        for (var row = 0; row < rows; row++)
+        {
+            var targetVersion = this.snapshot.RowVersion(row);
+            if (this.reusableRowPictures.Remove(targetVersion, out var reused))
+            {
+                this.rowPictures[row] = reused;
+                this.rowPictureVersions[row] = targetVersion;
+            }
+            else
+            {
+                this.rowPictures[row] = null;
+                this.rowPictureVersions[row] = long.MinValue;
+            }
+        }
+        foreach (var unused in this.reusableRowPictures.Values) unused.Dispose();
+        this.reusableRowPictures.Clear();
+    }
+
+    private long RowCacheKey(int row, long selectionOrigin, TerminalLinkRange? range)
+    {
+        var key = this.snapshot.RowVersion(row);
+        if (range is { } span) key = HashCode.Combine(key, span.Start, span.End);
+        if (this.anchor is not null || this.matchesByRow.Count > 0) key = HashCode.Combine(key, selectionOrigin, row);
+        return key;
+    }
+
+    private void RemapCachedRows(int rows, long selectionOrigin)
+    {
+        if (this.anchor is not null || this.matchesByRow.Count > 0 || this.cacheHover is not null) return;
+        this.reusableRowBitmaps.Clear();
+        this.freeRowBitmaps.Clear();
+        for (var row = 0; row < rows; row++)
+        {
+            var bitmap = this.rowBitmaps[row];
+            var version = this.rowVersions[row];
+            if (bitmap is null) continue;
+            if (version != long.MinValue && this.reusableRowBitmaps.TryAdd(version, bitmap)) continue;
+            this.freeRowBitmaps.Add(bitmap);
+        }
+        var freeIndex = 0;
+        for (var row = 0; row < rows; row++)
+        {
+            var targetVersion = this.snapshot.RowVersion(row);
+            if (this.reusableRowBitmaps.Remove(targetVersion, out var reused))
+            {
+                this.rowBitmaps[row] = reused;
+                this.rowVersions[row] = targetVersion;
+            }
+            else
+            {
+                this.rowBitmaps[row] = null;
+                this.rowVersions[row] = long.MinValue;
+            }
+        }
+        foreach (var unused in this.reusableRowBitmaps.Values) this.freeRowBitmaps.Add(unused);
+        this.reusableRowBitmaps.Clear();
+        for (var row = 0; row < rows && freeIndex < this.freeRowBitmaps.Count; row++)
+        {
+            if (this.rowBitmaps[row] is null) this.rowBitmaps[row] = this.freeRowBitmaps[freeIndex++];
+        }
+        this.freeRowBitmaps.Clear();
+    }
+
+    private void DrawRow(SKCanvas canvas, TerminalBuffer buffer, IReadOnlyList<TerminalImagePlacement> placements, float graphicsX, float graphicsY, int row, int columns, float x, float y, long selectionOrigin, TerminalPalette palette, TerminalLinkRange? range, bool middleGraphics)
+    {
+        var matches = this.matchesByRow.GetValueOrDefault(row - this.snapshot.ScrollOffset);
+        // Pass 1: coalesce contiguous cells sharing the same non-default background into a single rect.
+        var bgStart = -1;
+        var bgEnd = 0;
+        var bgColor = palette.Background;
+        for (var column = 0; column < columns; column++)
+        {
+            var cell = this.snapshot.GetCompactCell(column, row);
+            if (cell.Width == 0) continue;
+            var style = cell.Style;
+            var foreground = style.Foreground is { } fg ? Color(fg, palette.Ansi) : palette.Foreground;
+            var background = style.Background is { } bg ? Color(bg, palette.Ansi) : palette.Background;
+            if ((style.Attributes & TerminalAttributes.Inverse) != 0) background = foreground;
+            if (this.IsSelected(column, row, selectionOrigin)) background = palette.Selection;
+            if (matches is not null)
+            {
+                foreach (var (match, index) in matches)
+                {
+                    if (column < match.Start || column >= match.End) continue;
+                    background = index == this.matchIndex ? new SKColor(180, 120, 30) : new SKColor(100, 80, 35);
+                    break;
+                }
+            }
+            var cellWidth = Math.Max(1, cell.Width);
+            if (background != palette.Background)
+            {
+                if (bgStart >= 0 && bgColor == background && bgEnd == column)
+                {
+                    bgEnd = column + cellWidth;
+                }
+                else
+                {
+                    if (bgStart >= 0) this.DrawBackgroundRun(canvas, buffer, placements, graphicsX, graphicsY, x, y, bgStart, bgEnd - bgStart, bgColor, middleGraphics);
+                    bgStart = column;
+                    bgEnd = column + cellWidth;
+                    bgColor = background;
+                }
+            }
+            else if (bgStart >= 0)
+            {
+                this.DrawBackgroundRun(canvas, buffer, placements, graphicsX, graphicsY, x, y, bgStart, bgEnd - bgStart, bgColor, middleGraphics);
+                bgStart = -1;
+            }
+        }
+        if (bgStart >= 0) this.DrawBackgroundRun(canvas, buffer, placements, graphicsX, graphicsY, x, y, bgStart, bgEnd - bgStart, bgColor, middleGraphics);
+
+        // Pass 2: draw batched foreground glyphs, complex runs, and decorations.
+        SKFont? runFont = null;
+        SKColor runColor = default;
+        this.runGlyphs.Clear();
+        this.runPositions.Clear();
+        for (var column = 0; column < columns; column++)
+        {
+            var cell = this.snapshot.GetCompactCell(column, row);
+            if (cell.Width == 0) continue;
+            var style = cell.Style;
+            var underline = (style.Attributes & TerminalAttributes.Underline) != 0 || range is { } span && column >= span.Start && column < span.End;
+            var strike = (style.Attributes & TerminalAttributes.Strike) != 0;
+            if (cell.IsEmpty && !underline && !strike) continue;
+            if ((style.Attributes & TerminalAttributes.Hidden) != 0) continue;
+            var left = x + column * this.CellWidth;
+            var foreground = style.Foreground is { } fg ? Color(fg, palette.Ansi) : palette.Foreground;
+            var background = style.Background is { } bg ? Color(bg, palette.Ansi) : palette.Background;
+            if ((style.Attributes & TerminalAttributes.Inverse) != 0) foreground = background;
+            var attributes = style.Attributes;
+            if ((attributes & TerminalAttributes.Bold) != 0 && style.Foreground is null) foreground = new SKColor((byte)Math.Min(255, foreground.Red + 35), (byte)Math.Min(255, foreground.Green + 35), (byte)Math.Min(255, foreground.Blue + 35));
+            var font = (attributes & TerminalAttributes.Bold) != 0
+                ? (attributes & TerminalAttributes.Italic) != 0 ? this.boldItalic : this.bold
+                : (attributes & TerminalAttributes.Italic) != 0 ? this.italic : this.font;
+            var baseline = y + this.CellHeight - (this.CellHeight - font.Size) / 2 - 1;
+
+            if (!cell.IsGrapheme && cell.Code is >= ' ' and <= '~' && !underline && !strike)
+            {
+                if (cell.Code == ' ') continue;
+                if (runFont is not null && (!ReferenceEquals(runFont, font) || runColor != foreground)) this.FlushRun(canvas, ref runFont, ref runColor);
+                runFont = font;
+                runColor = foreground;
+                this.runGlyphs.Add(this.AsciiGlyph(font, (char)cell.Code));
+                this.runPositions.Add(new(left, baseline));
+                continue;
+            }
+
+            if (!cell.IsGrapheme && !cell.IsEmpty && cell.Code > '~' && this.shaper.TryResolveSingleGlyph(font, (int)cell.Code, out var glyphFont, out var glyphId))
+            {
+                if (runFont is not null && (!ReferenceEquals(runFont, glyphFont) || runColor != foreground)) this.FlushRun(canvas, ref runFont, ref runColor);
+                runFont = glyphFont;
+                runColor = foreground;
+                this.runGlyphs.Add(glyphId);
+                this.runPositions.Add(new(left, baseline));
+                if (underline || strike)
+                {
+                    this.FlushRun(canvas, ref runFont, ref runColor);
+                    this.paint.Color = foreground;
+                    if (underline) canvas.DrawLine(left, y + this.CellHeight - 2, left + this.CellWidth * Math.Max(1, cell.Width), y + this.CellHeight - 2, this.paint);
+                    if (strike) canvas.DrawLine(left, y + this.CellHeight / 2, left + this.CellWidth * Math.Max(1, cell.Width), y + this.CellHeight / 2, this.paint);
+                }
+                continue;
+            }
+
+            if (!cell.IsEmpty)
+            {
+                var text = this.snapshot.ResolveText(cell);
+                if (text.Length > 0)
+                {
+                    var script = TerminalTextShaper.Script(text);
+                    if (script != 0 && !underline && !strike && this.anchor is null && matches is null)
+                    {
+                        this.complexCells.Clear();
+                        this.complexCells.Add((text, column));
+                        var end = column + 1;
+                        while (end < columns)
+                        {
+                            var next = this.snapshot.GetCompactCell(end, row);
+                            if (next.Width == 0) { end++; continue; }
+                            if (next.IsEmpty || next.Style != style || range is { } link && end >= link.Start && end < link.End) break;
+                            var nextText = this.snapshot.ResolveText(next);
+                            if (nextText.Length == 0 || TerminalTextShaper.Script(nextText) != script) break;
+                            this.complexCells.Add((nextText, end));
+                            end++;
+                        }
+                        if (this.complexCells.Count > 1)
+                        {
+                            this.FlushRun(canvas, ref runFont, ref runColor);
+                            this.paint.Color = foreground;
+                            this.shaper.DrawRun(canvas, font, this.complexCells, x, baseline, this.CellWidth, this.paint);
+                            column = end - 1;
+                            continue;
+                        }
+                    }
+                    if (text.Length == 1 && text[0] is >= ' ' and <= '~')
+                    {
+                        if (text[0] != ' ')
+                        {
+                            if (runFont is not null && (!ReferenceEquals(runFont, font) || runColor != foreground)) this.FlushRun(canvas, ref runFont, ref runColor);
+                            runFont = font;
+                            runColor = foreground;
+                            this.runGlyphs.Add(this.AsciiGlyph(font, text[0]));
+                            this.runPositions.Add(new(left, baseline));
+                        }
+                    }
+                    else
+                    {
+                        this.FlushRun(canvas, ref runFont, ref runColor);
+                        this.paint.Color = foreground;
+                        this.shaper.Draw(canvas, font, text, left, baseline, this.paint);
+                    }
+                }
+            }
+            if (underline || strike)
+            {
+                this.FlushRun(canvas, ref runFont, ref runColor);
+                this.paint.Color = foreground;
+                if (underline)
+                {
+                    canvas.DrawLine(left, y + this.CellHeight - 2, left + this.CellWidth * Math.Max(1, cell.Width), y + this.CellHeight - 2, this.paint);
+                }
+                if (strike)
+                {
+                    canvas.DrawLine(left, y + this.CellHeight / 2, left + this.CellWidth * Math.Max(1, cell.Width), y + this.CellHeight / 2, this.paint);
+                }
+            }
+        }
+        this.FlushRun(canvas, ref runFont, ref runColor);
+    }
+
+    private void DrawBackgroundRun(SKCanvas canvas, TerminalBuffer buffer, IReadOnlyList<TerminalImagePlacement> placements, float graphicsX, float graphicsY, float x, float y, int column, int width, SKColor background, bool middleGraphics)
+    {
+        var runRect = this.CellRect(x, y, column, 0, width);
+        this.cellPaint.Color = background;
+        canvas.DrawRect(runRect, this.cellPaint);
+        this.LastBackgroundRects++;
+        if (middleGraphics)
+        {
+            canvas.Save();
+            canvas.ClipRect(runRect);
+            this.DrawGraphics(canvas, buffer, placements, graphicsX, graphicsY, false, -1073741824);
+            canvas.Restore();
+        }
+    }
+
+    private ushort AsciiGlyph(SKFont font, char value)
+    {
+        if (!this.glyphs.TryGetValue(font, out var cache))
+        {
+            this.glyphs[font] = cache = new int[128];
+            Array.Fill(cache, -1);
+        }
+        if (cache[value] >= 0) return (ushort)cache[value];
+        return (ushort)(cache[value] = this.shaper.Glyph(font, value));
+    }
+
+    private void FlushRun(SKCanvas canvas, ref SKFont? font, ref SKColor color)
+    {
+        if (font is null || this.runGlyphs.Count == 0) { font = null; this.runGlyphs.Clear(); this.runPositions.Clear(); return; }
+        this.paint.Color = color;
+        using var builder = new SKTextBlobBuilder();
+        builder.AddPositionedRun(CollectionsMarshal.AsSpan(this.runGlyphs), font, CollectionsMarshal.AsSpan(this.runPositions));
+        using var blob = builder.Build();
+        canvas.DrawText(blob, 0, 0, this.paint);
+        this.LastDrawRunFlushes++;
+        this.runGlyphs.Clear();
+        this.runPositions.Clear();
+        font = null;
+    }
+
+    private void InvalidateRows()
+    {
+        Array.Fill(this.rowVersions, long.MinValue);
+        Array.Fill(this.rowPictureVersions, long.MinValue);
+    }
+
+    private static float Fraction(float value) => value - MathF.Floor(value);
+
+    private static bool SamePalette(TerminalPalette left, TerminalPalette right)
+        => left.Background == right.Background && left.Foreground == right.Foreground && left.Selection == right.Selection && left.Cursor == right.Cursor
+            && (ReferenceEquals(left.Ansi, right.Ansi) || left.Ansi is not null && right.Ansi is not null && left.Ansi.AsSpan().SequenceEqual(right.Ansi));
 
     // Adjacent backgrounds must share pixel edges instead of blending into each other.
     private SKRect CellRect(float originX, float originY, int column, int row, int width)
@@ -298,6 +709,8 @@ public sealed class TerminalView : IDisposable
     private void UseBuffer(TerminalBuffer buffer)
     {
         if (ReferenceEquals(this.selectionBuffer, buffer)) return;
+        this.snapshot.Reset();
+        this.InvalidateRows();
         if (this.selectionBuffer is not null)
         {
             this.ClearSelection();
@@ -351,6 +764,7 @@ public sealed class TerminalView : IDisposable
 
     public void Dispose()
     {
+        this.shaper.Dispose();
         this.paint.Dispose();
         this.cellPaint.Dispose();
         this.font.Dispose();
@@ -359,5 +773,10 @@ public sealed class TerminalView : IDisposable
         this.boldItalic.Dispose();
         foreach (var value in this.images.Values) value.Bitmap.Dispose();
         this.images.Clear();
+        this.glyphs.Clear();
+        foreach (var bitmap in this.rowBitmaps) bitmap?.Dispose();
+        this.rowBitmaps = [];
+        foreach (var picture in this.rowPictures) picture?.Dispose();
+        this.rowPictures = [];
     }
 }

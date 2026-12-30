@@ -5,11 +5,18 @@
     <Nullable>enable</Nullable>
   </PropertyGroup>
   <ItemGroup>
+    <Using Remove="System.Linq" />
     <EmbeddedResource Include="../../assets/fonts/CascadiaCodeNF.ttf" LogicalName="Kaze.Terminal.UI.Fonts.CascadiaCodeNF.ttf" />
     <EmbeddedResource Include="../../assets/fonts/LICENSE" LogicalName="Kaze.Terminal.UI.Fonts.LICENSE" />
     <ProjectReference Include="..\Kaze.Terminal.VT\Kaze.Terminal.VT.csproj" />
     <ProjectReference Include="..\Kaze.UI.Framework\Kaze.UI.Framework.csproj" />
     <ProjectReference Include="..\Kaze.Workbench.UI\Kaze.Workbench.UI.csproj" />
     <PackageReference Include="SkiaSharp" />
+    <PackageReference Include="SkiaSharp.HarfBuzz" />
+    <PackageReference Include="ZLinq" />
+    <PackageReference Include="ZLinq.DropInGenerator" PrivateAssets="all" />
+  </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="Kaze.Terminal.Tests" />
   </ItemGroup>
 </Project>

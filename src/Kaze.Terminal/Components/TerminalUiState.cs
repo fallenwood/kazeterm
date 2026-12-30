@@ -212,7 +212,7 @@ internal sealed class TerminalUiState : IDisposable
     {
         string[] names = ["black", "red", "green", "yellow", "blue", "magenta", "cyan", "white"];
         var ansi = TerminalThemes.Find(this.configuration.Theme, this.configuration.ThemeMode).Ansi;
-        return Enumerable.Range(0, 16).Select(index => this.Color((index < 8 ? "normal." : "bright.") + names[index % 8], ansi[index])).ToArray();
+        return ValueEnumerable.Range(0, 16).Select(index => this.Color((index < 8 ? "normal." : "bright.") + names[index % 8], ansi[index])).ToArray();
     }
 
     internal static long Now => Environment.TickCount64;
