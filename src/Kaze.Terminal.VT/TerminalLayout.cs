@@ -32,8 +32,14 @@ public sealed class TerminalLayout : IDisposable
         if (title is not null) tab.Title = title;
         tab.Root = new TerminalPane(this.CreateSession(directory, shell, arguments, environment));
         tab.Active = tab.Root;
-        this.tabs.Add(tab);
-        this.active = this.tabs.Count - 1;
+        var insertAt = this.tabs.Count;
+        if (tab.Group is not null)
+        {
+            var last = this.tabs.FindLastIndex(value => string.Equals(value.Group, tab.Group, StringComparison.OrdinalIgnoreCase));
+            if (last >= 0) insertAt = last + 1;
+        }
+        this.tabs.Insert(insertAt, tab);
+        this.active = insertAt;
         this.Watch(tab);
         this.Changed?.Invoke();
         return tab;
@@ -142,23 +148,30 @@ public sealed class TerminalLayout : IDisposable
         if (placement == TerminalTabPlacement.End)
         {
             if (this.tabs.IndexOf(tab) == this.tabs.Count - 1 && tab.Group is null) return;
+            var previousGroup = tab.Group;
             var active = this.Active;
             this.tabs.Remove(tab);
             tab.Group = null;
             this.tabs.Add(tab);
             this.active = active is null ? -1 : this.tabs.IndexOf(active);
+            if (previousGroup is not null) this.KeepGroupContiguous(previousGroup);
         }
         else
         {
             if (target is null) return;
+            var previousGroup = tab.Group;
             var adjacent = Math.Abs(this.tabs.IndexOf(tab) - this.tabs.IndexOf(target)) == 1;
             if (placement == TerminalTabPlacement.Group)
             {
-                if (target.Group is not null) tab.Group = target.Group;
+                if (target.Group is not null)
+                {
+                    if (!string.Equals(tab.Group, target.Group, StringComparison.OrdinalIgnoreCase)) tab.Group = target.Group;
+                }
                 else if (tab.Group is not null)
                 {
                     target.Group = tab.Group;
                     if (!adjacent) this.InsertTab(target, tab, !after);
+                    this.KeepGroupContiguous(target.Group);
                     this.Changed?.Invoke();
                     return;
                 }
@@ -168,12 +181,48 @@ public sealed class TerminalLayout : IDisposable
                     while (this.tabs.Any(value => string.Equals(value.Group, TerminalStrings.NewTabGroup(index), StringComparison.OrdinalIgnoreCase))) index++;
                     tab.Group = target.Group = TerminalStrings.NewTabGroup(index);
                 }
-                if (adjacent) { this.Changed?.Invoke(); return; }
+                if (adjacent && (previousGroup is null || string.Equals(previousGroup, tab.Group, StringComparison.OrdinalIgnoreCase) || !this.IsGroupSplit(previousGroup)))
+                {
+                    if (tab.Group is not null) this.KeepGroupContiguous(tab.Group);
+                    this.Changed?.Invoke();
+                    return;
+                }
             }
             else if (!string.Equals(tab.Group, target.Group, StringComparison.OrdinalIgnoreCase)) tab.Group = null;
             this.InsertTab(tab, target, placement == TerminalTabPlacement.After || placement == TerminalTabPlacement.Group && after);
+            if (previousGroup is not null && !string.Equals(previousGroup, tab.Group, StringComparison.OrdinalIgnoreCase))
+            {
+                this.KeepGroupContiguous(previousGroup);
+            }
+            if (tab.Group is not null)
+            {
+                this.KeepGroupContiguous(tab.Group);
+            }
         }
         this.Changed?.Invoke();
+    }
+
+    private bool IsGroupSplit(string group)
+    {
+        var first = this.tabs.FindIndex(value => string.Equals(value.Group, group, StringComparison.OrdinalIgnoreCase));
+        var last = this.tabs.FindLastIndex(value => string.Equals(value.Group, group, StringComparison.OrdinalIgnoreCase));
+        if (first < 0 || first == last) return false;
+        for (var index = first + 1; index < last; index++)
+        {
+            if (!string.Equals(this.tabs[index].Group, group, StringComparison.OrdinalIgnoreCase)) return true;
+        }
+        return false;
+    }
+
+    private void KeepGroupContiguous(string group)
+    {
+        if (!this.IsGroupSplit(group)) return;
+        var active = this.Active;
+        var first = this.tabs.FindIndex(value => string.Equals(value.Group, group, StringComparison.OrdinalIgnoreCase));
+        var members = this.tabs.Where(value => string.Equals(value.Group, group, StringComparison.OrdinalIgnoreCase)).ToList();
+        this.tabs.RemoveAll(value => string.Equals(value.Group, group, StringComparison.OrdinalIgnoreCase));
+        this.tabs.InsertRange(first, members);
+        this.active = active is null ? -1 : this.tabs.IndexOf(active);
     }
 
     public bool SetTabGroup(TerminalTab tab, string? group)
@@ -277,8 +326,14 @@ public sealed class TerminalLayout : IDisposable
     public void AttachTab(TerminalTab tab)
     {
         if (this.tabs.Contains(tab)) return;
-        this.tabs.Add(tab);
-        this.active = this.tabs.Count - 1;
+        var insertAt = this.tabs.Count;
+        if (tab.Group is not null)
+        {
+            var last = this.tabs.FindLastIndex(value => string.Equals(value.Group, tab.Group, StringComparison.OrdinalIgnoreCase));
+            if (last >= 0) insertAt = last + 1;
+        }
+        this.tabs.Insert(insertAt, tab);
+        this.active = insertAt;
         this.Watch(tab);
         this.Changed?.Invoke();
     }
@@ -297,6 +352,10 @@ public sealed class TerminalLayout : IDisposable
             added.Add(item);
         }
         this.active = this.tabs.Count == 0 ? -1 : Math.Clamp(state.Active, 0, this.tabs.Count - 1);
+        foreach (var group in this.Groups)
+        {
+            this.KeepGroupContiguous(group);
+        }
         foreach (var item in added)
         {
             this.Watch(item);

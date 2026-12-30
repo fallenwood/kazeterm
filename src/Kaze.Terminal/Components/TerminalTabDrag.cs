@@ -5,7 +5,7 @@ using SkiaSharp;
 
 internal enum TerminalTabDropKind { None, Before, After, Group, End, NewWindow }
 
-internal readonly record struct TerminalTabDrop(TerminalTabDropKind Kind, TerminalTab? Tab = null, bool After = false);
+internal readonly record struct TerminalTabDrop(TerminalTabDropKind Kind, TerminalTab? Tab = null, bool After = false, bool Ungroup = false);
 
 internal sealed class TerminalTabDrag(Application source, TerminalTab tab, SKPoint origin)
 {

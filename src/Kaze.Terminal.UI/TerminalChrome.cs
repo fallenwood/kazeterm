@@ -88,6 +88,9 @@ public static class TerminalChrome
         return active >= offset + visible ? active - visible + 1 : active < offset ? active : offset;
     }
 
+    public static int VerticalTabOffset(IReadOnlyList<float> heights, float available, int active, int offset)
+        => HorizontalTabOffset(heights, available, active, offset);
+
     public static int HorizontalTabOffset(IReadOnlyList<float> widths, float available, int active, int offset)
     {
         if (widths.Count == 0) return 0;
@@ -214,6 +217,18 @@ public static class TerminalChrome
 
     public static SKColor ButtonForeground(SKColor background)
         => Contrast(background, SKColors.White) >= 4.5 ? SKColors.White : SKColors.Black;
+
+    public static float GroupHeaderWidth(SKFont font, string group, float maximum = 140)
+        => Math.Clamp((float)Math.Ceiling(font.MeasureText(group)) + 16, 36, maximum);
+
+    public static SKColor GroupLabelForeground(SKColor color) => ButtonForeground(color);
+
+    public static SKColor GroupTint(TerminalChromePalette palette, SKColor color)
+    {
+        if (palette.Background == palette.Chrome && palette.Border == palette.Foreground) return palette.Chrome;
+        var dark = Luminance(palette.Background) < 0.4;
+        return Mix(palette.Chrome, color, dark ? 0.14f : 0.12f);
+    }
 
     public static SKColor ControlForeground(TerminalChromePalette palette, SKColor surface, double minimum = 3)
     {
