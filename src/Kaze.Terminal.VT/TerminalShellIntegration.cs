@@ -274,6 +274,7 @@ public static class TerminalShellIntegration
     public static void EnsureScriptsMaterialized(string directory)
     {
         Directory.CreateDirectory(directory);
+        WriteIfChanged(Path.Combine(directory, "kazeterm.terminfo"), TerminalTerminfo.Source);
         WriteIfChanged(Path.Combine(directory, "bash.sh"), BashScript);
         var zshDir = Path.Combine(directory, "zsh");
         Directory.CreateDirectory(zshDir);
@@ -416,12 +417,19 @@ if [ -z "$KAZETERM_BASH_INTEGRATED" ]; then
     printf '\e]133;A;click_events=1\e\\'
   }
 
-  # Wrap ssh/sudo to preserve xterm-256color terminfo compatibility
+  # Wrap ssh/sudo to auto-sync Kazeterm terminfo on remote hosts (or fall back cleanly to xterm-256color)
   if ! declare -F ssh >/dev/null 2>&1; then
-    ssh() { TERM=xterm-256color command ssh "$@"; }
+    ssh() {
+      local ti="${KAZETERM_RESOURCES_DIR}/kazeterm.terminfo"
+      if [ "${TERM:-}" = "xterm-kazeterm" ] && [ -r "$ti" ] && [ -z "${KAZETERM_SSH_NO_SYNC:-}" ]; then
+        command ssh "$@"
+      else
+        TERM=xterm-256color command ssh "$@"
+      fi
+    }
   fi
   if ! declare -F sudo >/dev/null 2>&1; then
-    sudo() { command sudo TERM="${TERM:-xterm-256color}" "$@"; }
+    sudo() { command sudo TERM="${TERM:-xterm-256color}" TERMINFO_DIRS="${TERMINFO_DIRS:-}" "$@"; }
   fi
 
   trap '__kazeterm_preexec' DEBUG
@@ -474,10 +482,17 @@ if [ -z "$KAZETERM_ZSH_INTEGRATED" ]; then
   PROMPT="${PROMPT}%{\e]133;B\e\\%}"
 
   if ! whence -w ssh | grep -q function; then
-    ssh() { TERM=xterm-256color command ssh "$@"; }
+    ssh() {
+      local ti="${KAZETERM_RESOURCES_DIR}/kazeterm.terminfo"
+      if [ "${TERM:-}" = "xterm-kazeterm" ] && [ -r "$ti" ] && [ -z "${KAZETERM_SSH_NO_SYNC:-}" ]; then
+        command ssh "$@"
+      else
+        TERM=xterm-256color command ssh "$@"
+      fi
+    }
   fi
   if ! whence -w sudo | grep -q function; then
-    sudo() { command sudo TERM="${TERM:-xterm-256color}" "$@"; }
+    sudo() { command sudo TERM="${TERM:-xterm-256color}" TERMINFO_DIRS="${TERMINFO_DIRS:-}" "$@"; }
   fi
 fi
 """;

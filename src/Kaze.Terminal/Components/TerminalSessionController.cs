@@ -8,9 +8,12 @@ internal sealed class TerminalSessionController(Application app) : TerminalAppli
     internal void NewTab(string? profile = null)
     {
         var selected = this.Profile(profile);
+        var hasCustomCommand = this.app.options.CommandArguments is { Length: > 0 } || this.app.options.Shell is not null;
         var shell = this.app.options.Shell ?? selected?.Shell;
-        var args = this.app.options.Shell is null ? selected?.Arguments.ToArray() : null;
-        var tab = this.app.layout.Add(this.app.options.Directory ?? selected?.WorkingDirectory ?? this.app.config.WorkingDirectory, shell, args, selected?.Name, environment: this.ProfileEnvironment(selected), shellIntegration: this.app.config.ShellIntegration);
+        var args = this.app.options.CommandArguments is { Length: > 0 } cmdArgs
+            ? cmdArgs
+            : this.app.options.Shell is null ? selected?.Arguments.ToArray() : null;
+        var tab = this.app.layout.Add(this.app.options.Directory ?? selected?.WorkingDirectory ?? this.app.config.WorkingDirectory, shell, args, hasCustomCommand ? null : selected?.Name, environment: this.ProfileEnvironment(selected), shellIntegration: this.app.config.ShellIntegration);
         if (tab.Active?.Session is { } session) this.Configure(session.Buffer);
         this.State.settingsVisible = false;
         this.app.Invalidate();

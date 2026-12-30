@@ -403,7 +403,7 @@ internal sealed partial class Application : IDisposable
     internal Application NewWindow(TerminalTab? tab = null, (int X, int Y)? position = null, bool initialize = true)
     {
         if (tab is not null && !this.layout.Tabs.Contains(tab)) return this;
-        var options = new LaunchOptions { Restore = false, Backend = this.options.Backend, Config = this.options.Config, Shell = this.options.Shell, Directory = this.options.Directory, Profile = this.options.Profile };
+        var options = new LaunchOptions { Restore = false, Backend = this.options.Backend, Config = this.options.Config, Shell = this.options.Shell, CommandArguments = this.options.CommandArguments, Directory = this.options.Directory, Profile = this.options.Profile };
         var application = new Application(options, this.manager, this.config, this.windowFactory);
         var windowPosition = this.window.Position;
         var offset = TerminalDisplayScale.Pixels(36, this.LayoutScale) * (this.manager.Count - 1);

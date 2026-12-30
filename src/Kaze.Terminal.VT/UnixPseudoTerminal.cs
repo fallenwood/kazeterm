@@ -77,8 +77,19 @@ internal sealed partial class UnixPseudoTerminal(string shell, string[] argument
             argv = AllocatePointers(pointers);
             var variables = new Dictionary<string, string>(StringComparer.Ordinal);
             foreach (System.Collections.DictionaryEntry entry in Environment.GetEnvironmentVariables()) variables[(string)entry.Key] = (string)entry.Value!;
-            variables["TERM"] = "xterm-256color";
-            variables["COLORTERM"] = "truecolor";
+            var terminfoDir = TerminalTerminfo.DefaultTerminfoDirectory;
+            if (TerminalTerminfo.TryCompileLocal(terminfoDir))
+            {
+                variables["TERM"] = TerminalTerminfo.TermName;
+                var existingTerminfo = variables.TryGetValue("TERMINFO_DIRS", out var cur) ? cur : string.Empty;
+                variables["TERMINFO_DIRS"] = string.IsNullOrEmpty(existingTerminfo) ? terminfoDir + ":" : terminfoDir + ":" + existingTerminfo;
+            }
+            else
+            {
+                variables["TERM"] = TerminalTerminfo.FallbackTermName;
+            }
+            variables["COLORTERM"] = TerminalTerminfo.ColorTerm;
+            variables["TERM_PROGRAM"] = TerminalTerminfo.TermProgram;
             if (environment is not null)
                 foreach (var (key, value) in environment) variables[key] = value;
             var values = new List<nint>();

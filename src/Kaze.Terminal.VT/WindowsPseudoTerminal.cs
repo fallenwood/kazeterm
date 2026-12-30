@@ -244,15 +244,16 @@ internal sealed partial class WindowsPseudoTerminal(string shell, string[] argum
 
     private static Win32Exception WinError() => new(Marshal.GetLastPInvokeError());
 
-    private static char[] BuildEnvironment(IReadOnlyDictionary<string, string>? overrides)
+    internal static char[] BuildEnvironment(IReadOnlyDictionary<string, string>? overrides)
     {
         var values = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         foreach (System.Collections.DictionaryEntry entry in Environment.GetEnvironmentVariables())
         {
             if (entry.Key is string key && entry.Value is string value) values[key] = value;
         }
-        values.TryAdd("TERM", "xterm-256color");
-        values.TryAdd("COLORTERM", "truecolor");
+        values.TryAdd("TERM", TerminalTerminfo.FallbackTermName);
+        values.TryAdd("COLORTERM", TerminalTerminfo.ColorTerm);
+        values.TryAdd("TERM_PROGRAM", TerminalTerminfo.TermProgram);
         if (overrides is not null)
         {
             foreach (var item in overrides) values[item.Key] = item.Value;

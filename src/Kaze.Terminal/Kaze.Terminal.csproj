@@ -32,6 +32,7 @@
     <ProjectReference Include="..\Kaze.UI.Framework\Kaze.UI.Framework.csproj" />
     <ProjectReference Include="..\Kaze.Workbench.UI\Kaze.Workbench.UI.csproj" />
     <!-- Version 0.6.0 does not detect native macOS builds; retain Xcode there. -->
+    <PackageReference Include="ConsoleAppFramework" PrivateAssets="all" />
     <PackageReference Include="Fallenwood.PublishAotCross" PrivateAssets="all" Condition="!$([MSBuild]::IsOSPlatform('OSX'))" />
     <PackageReference Include="Silk.NET.Input" />
     <PackageReference Include="Silk.NET.Windowing" />
