@@ -1,0 +1,92 @@
+name: VT NuGet
+
+on:
+  push:
+    branches: [ master ]
+    tags: [ 'vt-v*' ]
+  pull_request:
+    branches: [ master ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  pack:
+    name: Pack and test VT
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: 11.0.x
+
+      - name: Restore VT tests
+        run: dotnet restore tests/Kaze.Terminal.Tests/Kaze.Terminal.Tests.csproj
+
+      - name: Test VT
+        run: dotnet test tests/Kaze.Terminal.Tests/Kaze.Terminal.Tests.csproj -c Release --no-restore --filter "FullyQualifiedName~TerminalFeatureTests|FullyQualifiedName~TerminalPublishTests"
+
+      - name: Verify VT tag version
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/vt-v')
+        shell: pwsh
+        env:
+          VT_RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          $version = $env:VT_RELEASE_TAG.Substring('vt-v'.Length)
+          $projectVersion = (dotnet msbuild src/Kaze.Terminal.VT/Kaze.Terminal.VT.csproj -nologo -getProperty:PackageVersion).Trim()
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if ($version -cne $projectVersion) { throw "VT tag version '$version' must match project version '$projectVersion'" }
+
+      - name: Pack VT NuGet package
+        run: dotnet pack src/Kaze.Terminal.VT/Kaze.Terminal.VT.csproj -c Release --no-restore -o artifacts/nuget
+
+      - name: Test VT NuGet package
+        shell: pwsh
+        run: ./scripts/test-vt-package.ps1 -PackageDirectory artifacts/nuget
+
+      - name: Upload VT NuGet package
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: vt-nuget
+          path: artifacts/nuget/*.nupkg
+          if-no-files-found: error
+
+  publish:
+    name: Publish VT to NuGet.org
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/vt-v')
+    needs: pack
+    runs-on: windows-latest
+    permissions:
+      actions: read
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: 11.0.x
+
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: vt-nuget
+          path: artifacts/nuget
+
+      - name: NuGet login (OIDC)
+        uses: NuGet/login@8d196754b4036150537f80ac539e15c2f1028841 # v1.2.0
+        id: login
+        with:
+          user: ${{ secrets.NUGET_USER }}
+
+      - name: Publish VT to NuGet.org
+        shell: pwsh
+        env:
+          NUGET_TEMP_API_KEY: ${{ steps.login.outputs.NUGET_API_KEY }}
+        run: |
+          $packages = @(Get-ChildItem -LiteralPath artifacts/nuget -Filter 'Kaze.Terminal.VT.*.nupkg' -File)
+          if ($packages.Count -ne 1) { throw "Expected one VT NuGet package; found $($packages.Count)" }
+          if ([string]::IsNullOrWhiteSpace($env:NUGET_TEMP_API_KEY)) { throw 'NuGet login did not return a temporary API key.' }
+          dotnet nuget push $packages[0].FullName --source https://api.nuget.org/v3/index.json --api-key $env:NUGET_TEMP_API_KEY --skip-duplicate
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
