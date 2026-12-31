@@ -38,7 +38,7 @@ public sealed class TerminalColorTests
     [Fact]
     public void SgrSupportsBoldBrightColorsAndDoesNotBrightenExplicitRgbOrBackgrounds()
     {
-        using var view = new TerminalView(24, TerminalConfiguration.DefaultFontFamily) { FontLigatures = false };
+        using var view = new TerminalView(24, TerminalConfiguration.DefaultFontFamily) { FontLigatures = false, MinimumContrast = 0f };
         var buffer = new TerminalBuffer(12, 4);
         buffer.Write("\u001b[31mA\u001b[1mB\u001b[22mC\u001b[0m\r\n");
         buffer.Write("\u001b[1;38;2;205;49;49mD\u001b[0m\r\n");
@@ -79,11 +79,20 @@ public sealed class TerminalColorTests
         using var canvas = new SKCanvas(bitmap);
         view.Draw(canvas, buffer, new SKRect(0, 0, 400, 120), palette, false, false);
 
-        AssertPixel(view, bitmap, 0, 0, theme.Ansi[12]);
-        AssertPixel(view, bitmap, 2, 0, theme.Ansi[11]);
-        AssertPixel(view, bitmap, 2, 1, theme.Ansi[14]);
+        var logo = TerminalColorContrast.Enforce(theme.Ansi[12], theme.Palette.Background, 45f);
+        var label = TerminalColorContrast.Enforce(theme.Ansi[11], theme.Palette.Background, 45f);
+        var title = TerminalColorContrast.Enforce(theme.Ansi[14], theme.Palette.Background, 45f);
+        if (themeId == TerminalThemeIds.Kanagawa)
+        {
+            Assert.Equal(theme.Ansi[12], logo);
+            Assert.Equal(theme.Ansi[11], label);
+            Assert.Equal(theme.Ansi[14], title);
+        }
+        AssertPixel(view, bitmap, 0, 0, logo);
+        AssertPixel(view, bitmap, 2, 0, label);
+        AssertPixel(view, bitmap, 2, 1, title);
         AssertPixel(view, bitmap, 6, 0, theme.Palette.Foreground);
-        Assert.Equal(4.5f, view.MinimumContrast);
+        Assert.Equal(45f, view.MinimumContrast);
         for (var index = 0; index < 4; index++)
         {
             var x = (int)(10 + (index * 3 + 1.5f) * view.CellWidth);
@@ -101,27 +110,30 @@ public sealed class TerminalColorTests
             var path = Path.Combine(directory.FullName, "kazeterm.toml");
             File.WriteAllText(path, "[colors]\nminimum_contrast = 45.0 # shared\nbold_as_bright = false\n[font]\nsize = 18\n");
             var config = TerminalConfiguration.Load(path);
-            Assert.Equal(4.5f, config.MinimumContrast);
+            Assert.Equal(45f, config.MinimumContrast);
             Assert.False(config.BoldAsBright);
             config.FontSize = 19;
             config.Save(path);
             Assert.Contains("minimum_contrast = 45.0 # shared", File.ReadAllText(path));
             Assert.Contains("bold_as_bright = false", File.ReadAllText(path));
-            Assert.Equal(4.5f, TerminalConfiguration.Load(path).MinimumContrast);
+            Assert.Equal(45f, TerminalConfiguration.Load(path).MinimumContrast);
             Assert.False(TerminalConfiguration.Load(path).BoldAsBright);
 
-            config.MinimumContrast = 4.1f;
+            config.MinimumContrast = 60f;
             config.BoldAsBright = true;
             config.Save(path);
             var saved = File.ReadAllText(path);
-            Assert.Contains("minimum_contrast = 4.1", saved);
+            Assert.Contains("minimum_contrast = 60", saved);
             Assert.Contains("bold_as_bright = true", saved);
-            Assert.Equal(4.1f, TerminalConfiguration.Load(path).MinimumContrast);
+            Assert.Equal(60f, TerminalConfiguration.Load(path).MinimumContrast);
             Assert.True(TerminalConfiguration.Load(path).BoldAsBright);
-            Assert.Equal(1f, TerminalConfiguration.NormalizeMinimumContrast(0));
+            Assert.Equal(0f, TerminalConfiguration.NormalizeMinimumContrast(-1));
+            Assert.Equal(0f, TerminalConfiguration.NormalizeMinimumContrast(0));
+            Assert.Equal(1f, TerminalConfiguration.NormalizeMinimumContrast(1));
             Assert.Equal(21f, TerminalConfiguration.NormalizeMinimumContrast(21));
-            Assert.Equal(21f, TerminalConfiguration.NormalizeMinimumContrast(300));
-            Assert.Equal(1f, TerminalConfiguration.NormalizeMinimumContrast(float.NaN));
+            Assert.Equal(106f, TerminalConfiguration.NormalizeMinimumContrast(300));
+            Assert.Equal(45f, TerminalConfiguration.NormalizeMinimumContrast(float.NaN));
+            Assert.Equal(45f, new TerminalConfiguration().MinimumContrast);
         }
         finally { directory.Delete(true); }
     }
@@ -129,8 +141,8 @@ public sealed class TerminalColorTests
     [Fact]
     public void DisablingBoldAsBrightRetainsTheNormalAnsiColorAndBoldFont()
     {
-        using var view = new TerminalView(24, TerminalConfiguration.DefaultFontFamily) { FontLigatures = false };
-        var config = new TerminalConfiguration { BoldAsBright = false };
+        using var view = new TerminalView(24, TerminalConfiguration.DefaultFontFamily) { FontLigatures = false, MinimumContrast = 0f };
+        var config = new TerminalConfiguration { BoldAsBright = false, MinimumContrast = 0f };
         view.ApplyConfiguration(config);
         var buffer = new TerminalBuffer(4, 1);
         buffer.Write("\u001b[1;31mA\u001b[22mB\u001b[0;1mC");
@@ -156,7 +168,7 @@ public sealed class TerminalColorTests
     [Fact]
     public void OscPaletteChangesRedrawExistingTextWithoutChangingExplicitRgb()
     {
-        using var view = new TerminalView(24, TerminalConfiguration.DefaultFontFamily) { FontLigatures = false };
+        using var view = new TerminalView(24, TerminalConfiguration.DefaultFontFamily) { FontLigatures = false, MinimumContrast = 0f };
         var buffer = new TerminalBuffer(8, 2);
         buffer.Write("\u001b[31mA\u001b[38;2;205;49;49mB");
         var ansi = TerminalColor.Ansi.Select(value => new SKColor(value.R, value.G, value.B)).ToArray();
@@ -177,6 +189,50 @@ public sealed class TerminalColorTests
         view.Draw(canvas, buffer, bounds, palette, false, false);
         AssertPixel(view, bitmap, 0, 0, ansi[1]);
         AssertPixel(view, bitmap, 1, 0, ansi[1]);
+    }
+
+    [Fact]
+    public void ApcaSkipsApplicationColorsAndDecorativeCharactersButAdjustsThemeColors()
+    {
+        using var view = new TerminalView(24, TerminalConfiguration.DefaultFontFamily) { FontLigatures = false, CustomBoxDrawing = true };
+        var buffer = new TerminalBuffer(8, 1);
+        buffer.Write("\u001b[31mA\u001b[38;2;20;20;20mB\u001b[38;5;16mC\u001b[31m█\u001b[0mD");
+        var dim = new SKColor(20, 20, 20);
+        var background = new SKColor(30, 30, 30);
+        var ansi = new SKColor[16];
+        ansi[1] = dim;
+        var palette = new TerminalPalette(background, dim, SKColors.Blue, SKColors.White, ansi);
+        using var bitmap = new SKBitmap(160, 50);
+        using var canvas = new SKCanvas(bitmap);
+        var bounds = new SKRect(0, 0, 160, 50);
+        view.Draw(canvas, buffer, bounds, palette, false, false);
+        var adjusted = TerminalColorContrast.Enforce(dim, background, 45f);
+        Assert.True(MathF.Abs(TerminalColorContrast.ApcaContrast(adjusted, background)) >= 45f);
+        Assert.NotEqual(dim, adjusted);
+        AssertPixel(view, bitmap, 0, 0, adjusted);
+        AssertPixel(view, bitmap, 1, 0, dim);
+        AssertPixel(view, bitmap, 2, 0, SKColors.Black);
+        AssertPixel(view, bitmap, 3, 0, dim);
+        AssertPixel(view, bitmap, 4, 0, adjusted);
+
+        view.MinimumContrast = 0f;
+        view.Draw(canvas, buffer, bounds, palette, false, false);
+        AssertPixel(view, bitmap, 0, 0, dim);
+        AssertPixel(view, bitmap, 4, 0, dim);
+    }
+
+    [Fact]
+    public void ApcaUsesTheEffectiveForegroundForInverseText()
+    {
+        using var view = new TerminalView(24, TerminalConfiguration.DefaultFontFamily) { FontLigatures = false };
+        var buffer = new TerminalBuffer(4, 1);
+        buffer.Write("\u001b[48;2;20;20;20;7mA");
+        var foreground = new SKColor(20, 20, 20);
+        var palette = new TerminalPalette(new SKColor(40, 40, 40), new SKColor(30, 30, 30), SKColors.Blue, SKColors.White);
+        using var bitmap = new SKBitmap(100, 50);
+        using var canvas = new SKCanvas(bitmap);
+        view.Draw(canvas, buffer, new SKRect(0, 0, 100, 50), palette, false, false);
+        AssertPixel(view, bitmap, 0, 0, foreground);
     }
 
     [Fact]

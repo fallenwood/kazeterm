@@ -8,6 +8,8 @@ public sealed class TerminalConfiguration
     public const float DefaultUiFontSize = 18;
     public const float MinimumUiFontSize = 8;
     public const float MaximumUiFontSize = 32;
+    public const float DefaultMinimumContrast = 45f;
+    internal const float MaximumMinimumContrast = 106f;
 
     private Dictionary<string, object?>? kazeSnapshot;
     private bool kaze;
@@ -21,7 +23,7 @@ public sealed class TerminalConfiguration
     private float lineHeight = 1.45f;
     private float cellWidthScale = 1f;
     private float baselineOffset;
-    private float minimumContrast = 1f;
+    private float minimumContrast = DefaultMinimumContrast;
     private float backgroundImageOpacity = 1f;
 
     public string Theme { get; set; } = TerminalThemeIds.Dark;
@@ -69,10 +71,11 @@ public sealed class TerminalConfiguration
 
     internal static float NormalizeMinimumContrast(float value)
     {
-        if (!float.IsFinite(value)) return 1f;
-        // Shared legacy settings store ratios in tenths (45 = 4.5); native ratios remain unchanged.
-        if (value > 21f) value /= 10f;
-        return Math.Clamp(value, 1f, 21f);
+        if (!float.IsFinite(value))
+        {
+            return DefaultMinimumContrast;
+        }
+        return Math.Clamp(value, 0f, MaximumMinimumContrast);
     }
 
     public float FontSize { get; set; } = 18;
