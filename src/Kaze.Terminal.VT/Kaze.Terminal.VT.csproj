@@ -1,40 +1,65 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
-    <TargetFramework>net11.0</TargetFramework>
+    <TargetFrameworks>net11.0;net10.0;net8.0</TargetFrameworks>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <IsAotCompatible>true</IsAotCompatible>
+    <IsPackable>true</IsPackable>
     <PackageId>Kaze.Terminal.VT</PackageId>
-    <Description>Cross-platform terminal emulation and pseudo-terminal sessions for Kazeterm and other .NET hosts.</Description>
+    <Authors>Kazeterm contributors</Authors>
+    <Description>Cross-platform terminal emulation and pseudo-terminal sessions</Description>
     <Version>0.1.0</Version>
     <PackageLicenseExpression>BSD-3-Clause</PackageLicenseExpression>
     <PackageReadmeFile>README.md</PackageReadmeFile>
+    <PackageIcon>kazeterm.png</PackageIcon>
+    <PackageTags>terminal vt terminal-emulator pty conpty nativeaot</PackageTags>
+    <PackageProjectUrl>https://github.com/fallenwood/kazeterm</PackageProjectUrl>
+    <RepositoryUrl>https://github.com/fallenwood/kazeterm.git</RepositoryUrl>
+    <RepositoryType>git</RepositoryType>
   </PropertyGroup>
   <PropertyGroup>
     <ConPtyRuntimeIdentifier>$(NETCoreSdkRuntimeIdentifier)</ConPtyRuntimeIdentifier>
     <ConPtyRuntimeIdentifier Condition="'$(RuntimeIdentifier)' != ''">$(RuntimeIdentifier)</ConPtyRuntimeIdentifier>
+    <!-- NuGet's generated path property is framework-specific; outer multi-target packing also needs it. -->
+    <ConPtyPackageRoot>$(NuGetPackageRoot)</ConPtyPackageRoot>
+    <ConPtyPackageRoot Condition="'$(ConPtyPackageRoot)' == ''">$(NUGET_PACKAGES)</ConPtyPackageRoot>
+    <ConPtyPackageRoot Condition="'$(ConPtyPackageRoot)' == '' And '$(UserProfile)' != ''">$(UserProfile)/.nuget/packages/</ConPtyPackageRoot>
+    <ConPtyPackageRoot Condition="'$(ConPtyPackageRoot)' == '' And '$(HOME)' != ''">$(HOME)/.nuget/packages/</ConPtyPackageRoot>
+    <PkgMicrosoft_Windows_Console_ConPTY Condition="'$(PkgMicrosoft_Windows_Console_ConPTY)' == '' And '$(ConPtyPackageRoot)' != '' And '$(ConPtyPackageVersion)' != ''">$([MSBuild]::NormalizeDirectory('$(ConPtyPackageRoot)'))microsoft.windows.console.conpty/$(ConPtyPackageVersion.ToLowerInvariant())</PkgMicrosoft_Windows_Console_ConPTY>
   </PropertyGroup>
   <ItemGroup>
     <Using Remove="System.Linq" />
     <None Include="README.md" Pack="true" PackagePath="/" />
     <None Include="../../LICENSE" Link="LICENSE" Pack="true" PackagePath="/" />
+    <None Include="../../assets/icons/kazeterm.png" Link="kazeterm.png" Pack="true" PackagePath="/" />
+    <None Include="ConPTY-LICENSE.txt" Pack="true" PackagePath="/" />
     <EmbeddedResource Update="TerminalStrings.resx" LogicalName="Kaze.Terminal.VT.TerminalStrings.resources" />
-    <PackageReference Include="Microsoft.Windows.Console.ConPTY" GeneratePathProperty="true" />
+    <!-- The package owns the Windows native assets; do not also expose them through a transitive dependency. -->
+    <PackageReference Include="Microsoft.Windows.Console.ConPTY" GeneratePathProperty="true" PrivateAssets="all" />
     <PackageReference Include="Tomlyn" />
     <PackageReference Include="ZLinq" />
     <PackageReference Include="ZLinq.DropInGenerator" PrivateAssets="all" />
   </ItemGroup>
+  <!-- Pack every Windows architecture, regardless of the host; copy only the selected one for project references. -->
+  <ItemGroup>
+    <None Include="$(PkgMicrosoft_Windows_Console_ConPTY)\runtimes\win-x64\native\conpty.dll" Link="runtimes\win-x64\native\conpty.dll" Pack="true" PackagePath="runtimes/win-x64/native/" />
+    <None Include="$(PkgMicrosoft_Windows_Console_ConPTY)\build\native\runtimes\x64\OpenConsole.exe" Link="runtimes\win-x64\native\OpenConsole.exe" Pack="true" PackagePath="runtimes/win-x64/native/" />
+    <None Include="$(PkgMicrosoft_Windows_Console_ConPTY)\runtimes\win-arm64\native\conpty.dll" Link="runtimes\win-arm64\native\conpty.dll" Pack="true" PackagePath="runtimes/win-arm64/native/" />
+    <None Include="$(PkgMicrosoft_Windows_Console_ConPTY)\build\native\runtimes\arm64\OpenConsole.exe" Link="runtimes\win-arm64\native\OpenConsole.exe" Pack="true" PackagePath="runtimes/win-arm64/native/" />
+    <None Include="$(PkgMicrosoft_Windows_Console_ConPTY)\runtimes\win-x86\native\conpty.dll" Link="runtimes\win-x86\native\conpty.dll" Pack="true" PackagePath="runtimes/win-x86/native/" />
+    <None Include="$(PkgMicrosoft_Windows_Console_ConPTY)\build\native\runtimes\x86\OpenConsole.exe" Link="runtimes\win-x86\native\OpenConsole.exe" Pack="true" PackagePath="runtimes/win-x86/native/" />
+  </ItemGroup>
   <ItemGroup Condition="'$(ConPtyRuntimeIdentifier)' == 'win-x64'">
-    <None Include="$(PkgMicrosoft_Windows_Console_ConPTY)\runtimes\win-x64\native\conpty.dll" Link="runtimes\win-x64\native\conpty.dll" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
-    <None Include="$(PkgMicrosoft_Windows_Console_ConPTY)\build\native\runtimes\x64\OpenConsole.exe" Link="runtimes\win-x64\native\OpenConsole.exe" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <None Update="$(PkgMicrosoft_Windows_Console_ConPTY)\runtimes\win-x64\native\conpty.dll" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <None Update="$(PkgMicrosoft_Windows_Console_ConPTY)\build\native\runtimes\x64\OpenConsole.exe" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
   <ItemGroup Condition="'$(ConPtyRuntimeIdentifier)' == 'win-arm64'">
-    <None Include="$(PkgMicrosoft_Windows_Console_ConPTY)\runtimes\win-arm64\native\conpty.dll" Link="runtimes\win-arm64\native\conpty.dll" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
-    <None Include="$(PkgMicrosoft_Windows_Console_ConPTY)\build\native\runtimes\arm64\OpenConsole.exe" Link="runtimes\win-arm64\native\OpenConsole.exe" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <None Update="$(PkgMicrosoft_Windows_Console_ConPTY)\runtimes\win-arm64\native\conpty.dll" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <None Update="$(PkgMicrosoft_Windows_Console_ConPTY)\build\native\runtimes\arm64\OpenConsole.exe" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
   <ItemGroup Condition="'$(ConPtyRuntimeIdentifier)' == 'win-x86'">
-    <None Include="$(PkgMicrosoft_Windows_Console_ConPTY)\runtimes\win-x86\native\conpty.dll" Link="runtimes\win-x86\native\conpty.dll" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
-    <None Include="$(PkgMicrosoft_Windows_Console_ConPTY)\build\native\runtimes\x86\OpenConsole.exe" Link="runtimes\win-x86\native\OpenConsole.exe" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <None Update="$(PkgMicrosoft_Windows_Console_ConPTY)\runtimes\win-x86\native\conpty.dll" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <None Update="$(PkgMicrosoft_Windows_Console_ConPTY)\build\native\runtimes\x86\OpenConsole.exe" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

@@ -102,6 +102,22 @@ try {
     Assert-True (@($violations | Where-Object { $_ -like '*Kaze.csproj: undeclared project*' }).Count -gt 0) ($violations -join '; ')
     New-Fixture $fixture
   }
+  Invoke-RegressionTest 'VT may multi-target while retaining the workspace .NET 11 target' {
+    $file = Join-Path $fixture $script:ProjectPaths['Kaze.Terminal.VT']
+    [xml]$project = Get-Content -LiteralPath $file -Raw
+    $single = $project.SelectSingleNode('//PropertyGroup/TargetFramework')
+    $multi = $project.CreateElement('TargetFrameworks')
+    $multi.InnerText = 'net11.0;net10.0;net8.0'
+    $null = $single.ParentNode.ReplaceChild($multi, $single)
+    $project.Save($file)
+    $violations = @(Get-WorkspaceViolations -Root $fixture)
+    Assert-True ($violations.Count -eq 0) ($violations -join '; ')
+    $multi.InnerText = 'net10.0;net8.0'
+    $project.Save($file)
+    $violations = @(Get-WorkspaceViolations -Root $fixture)
+    Assert-True (@($violations | Where-Object { $_ -like '*expected TargetFramework net11.0*' }).Count -eq 1) ($violations -join '; ')
+    New-Fixture $fixture
+  }
   Invoke-RegressionTest 'The solution and SDK pin are checked' {
     Set-Content -LiteralPath (Join-Path $fixture 'Kazeterm.slnx') -Value '<Solution><Project Path="src/Kaze/Kaze.csproj" /></Solution>'
     Set-Content -LiteralPath (Join-Path $fixture 'global.json') -Value '{"sdk":{"version":"10.0.100"}}'
@@ -133,6 +149,50 @@ try {
         }
         $coverage = [regex]::Matches($normalized, "(?m)^[ \t]+if: matrix\.runtime == 'win-x64'[ \t]*\r?$")
         Assert-True ($coverage.Count -eq 2) "$name workflow must collect and upload coverage once on Windows"
+      }
+    }
+  }
+  Invoke-RegressionTest 'VT NuGet packaging uses its own pipeline and publishes only VT tags' {
+    $project = Join-Path $PSScriptRoot '../src/Kaze.Terminal.VT/Kaze.Terminal.VT.csproj'
+    [xml]$vt = Get-Content -LiteralPath $project -Raw
+    $native = $vt.SelectSingleNode('//PackageReference[@Include="Microsoft.Windows.Console.ConPTY"]')
+    Assert-True ($native.PrivateAssets -eq 'all') 'ConPTY must not expose its native assets through a transitive dependency'
+    foreach ($runtime in @('win-x64', 'win-arm64', 'win-x86')) {
+      foreach ($asset in @('conpty.dll', 'OpenConsole.exe')) {
+        $item = $vt.SelectSingleNode("//None[@Link='runtimes\$runtime\native\$asset']")
+        Assert-True ($null -ne $item -and $item.Pack -eq 'true' -and $item.PackagePath -eq "runtimes/$runtime/native/") "VT package is missing $runtime/$asset"
+      }
+    }
+    $vtWorkflow = Get-Content -LiteralPath (Join-Path $PSScriptRoot '../.github/workflows/vt-nuget.yaml') -Raw
+    Assert-True ($vtWorkflow.Contains("tags: [ 'vt-v*' ]")) 'The VT workflow must run on VT tags'
+    Assert-True ($vtWorkflow.Contains('pull_request:') -and $vtWorkflow.Contains('workflow_dispatch:')) 'The VT workflow must validate pull requests and allow manual packing'
+    Assert-True ($vtWorkflow.Contains('dotnet pack src/Kaze.Terminal.VT/Kaze.Terminal.VT.csproj -c Release --no-restore -o artifacts/nuget')) 'The VT workflow must pack the VT project'
+    Assert-True ($vtWorkflow.Contains('./scripts/test-vt-package.ps1 -PackageDirectory artifacts/nuget')) 'The VT workflow must verify the NuGet package'
+    Assert-True ($vtWorkflow.Contains('path: artifacts/nuget/*.nupkg')) 'The VT workflow must upload the NuGet artifact'
+    Assert-True ($vtWorkflow.Contains('needs: pack')) 'Publishing must use the verified artifact from the pack job'
+    Assert-True ($vtWorkflow.Contains('name: vt-nuget') -and $vtWorkflow.Contains('actions/download-artifact@')) 'Publishing must download the VT artifact'
+    $publishCondition = "if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/vt-v')"
+    Assert-True ([regex]::Matches($vtWorkflow, [regex]::Escape($publishCondition)).Count -eq 2) 'Only the push of a VT tag may verify release versions and publish'
+    Assert-True ($vtWorkflow.Contains('if ($version -cne $projectVersion)')) 'The VT tag must match the project version'
+    $publishIndex = $vtWorkflow.IndexOf('  publish:')
+    Assert-True ($publishIndex -ge 0) 'The VT workflow must have a separate publish job'
+    $packJob = $vtWorkflow.Substring(0, $publishIndex)
+    $publishJob = $vtWorkflow.Substring($publishIndex)
+    Assert-True (-not $packJob.Contains('id-token: write') -and $publishJob.Contains('id-token: write')) 'Only the publish job must receive GitHub OIDC permission'
+    Assert-True ($publishJob.Contains('uses: NuGet/login@8d196754b4036150537f80ac539e15c2f1028841')) 'NuGet publishing must use the pinned NuGet login action'
+    Assert-True ($publishJob.Contains('id: login') -and $publishJob.Contains('user: ${{ secrets.NUGET_USER }}')) 'NuGet login must use the NuGet.org profile name from NUGET_USER'
+    Assert-True ($publishJob.Contains('NUGET_TEMP_API_KEY: ${{ steps.login.outputs.NUGET_API_KEY }}')) 'NuGet publishing must use the temporary OIDC-issued key'
+    Assert-True ($publishJob.Contains('--api-key $env:NUGET_TEMP_API_KEY')) 'NuGet publishing must pass the temporary key to dotnet'
+    Assert-True (-not $vtWorkflow.Contains('secrets.NUGET_API_KEY')) 'NuGet publishing must not use a stored API key'
+    $loginIndex = $publishJob.IndexOf('uses: NuGet/login@')
+    $pushIndex = $publishJob.IndexOf('- name: Publish VT to NuGet.org')
+    Assert-True ($loginIndex -ge 0 -and $pushIndex -gt $loginIndex) 'NuGet login must run immediately before publishing'
+    Assert-True ($vtWorkflow.Contains('--skip-duplicate')) 'NuGet publishing must tolerate repeated runs'
+    foreach ($name in @('ci', 'pr')) {
+      $workflow = Get-Content -LiteralPath (Join-Path $PSScriptRoot "../.github/workflows/$name.yaml") -Raw
+      Assert-True (-not $workflow.Contains('dotnet pack src/Kaze.Terminal.VT') -and -not $workflow.Contains('dotnet nuget push')) "$name must not package or publish VT"
+      if ($name -eq 'ci') {
+        Assert-True ($workflow.Contains('tags: [ "*", "!vt-v*" ]')) 'VT tags must not trigger the standalone terminal release pipeline'
       }
     }
   }
@@ -328,4 +388,4 @@ if ($script:Failures -gt 0) {
   [Console]::Error.WriteLine("$script:Failures workspace checker test(s) failed.")
   exit 1
 }
-Write-Host 'All 9 workspace and packaging regression tests passed.'
+Write-Host 'All 11 workspace and packaging regression tests passed.'

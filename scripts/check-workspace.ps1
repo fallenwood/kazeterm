@@ -56,7 +56,11 @@ function Get-WorkspaceViolations {
     if (-not (Test-Path -LiteralPath $manifest)) { $violations.Add("${name}: missing project $path"); continue }
     [xml]$project = Get-Content -LiteralPath $manifest -Raw
     if ($project.Project.GetAttribute('Sdk') -ne 'Microsoft.NET.Sdk') { $violations.Add("${name}: expected Microsoft.NET.Sdk") }
-    if (@($project.SelectNodes('//PropertyGroup/TargetFramework') | ForEach-Object { $_.InnerText }) -notcontains 'net11.0') { $violations.Add("${name}: expected TargetFramework net11.0") }
+    $frameworks = @($project.SelectNodes('//PropertyGroup/TargetFramework') | ForEach-Object { $_.InnerText })
+    if ($name -eq 'Kaze.Terminal.VT') {
+      $frameworks += @($project.SelectNodes('//PropertyGroup/TargetFrameworks') | ForEach-Object { $_.InnerText -split ';' } | ForEach-Object { $_.Trim() })
+    }
+    if ($frameworks -notcontains 'net11.0') { $violations.Add("${name}: expected TargetFramework net11.0") }
     foreach ($reference in $project.SelectNodes('//ProjectReference')) {
       $include = $reference.Include.Replace('\', '/')
       $referencePath = [IO.Path]::GetFullPath((Join-Path (Split-Path -Parent $manifest) $include))

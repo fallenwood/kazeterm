@@ -28,7 +28,7 @@ Kaze.Terminal (kazeterm executable)
   └── Kaze.Workbench.UI ──> Kaze.UI.Framework
 ```
 
-`Kaze.Terminal.VT` references no project and must remain independent of GUI packages. It uses Tomlyn for Kazeterm TOML and Microsoft's ConPTY package for Windows native assets. It is NativeAOT-compatible and can be packed independently. `Kaze.Terminal.UI` is a separate project so non-Skia hosts can use the VT package directly. The application translates settings to terminal sessions and viewport state.
+`Kaze.Terminal.VT` references no project and must remain independent of GUI packages. It uses Tomlyn for Kazeterm TOML and Microsoft's ConPTY package for Windows native assets. It is NativeAOT-compatible and can be packed independently for .NET 8, 10 and 11; the workspace and application still target .NET 11. The NuGet package bundles ConPTY for Windows x64, ARM64 and x86; source project references copy only the selected runtime. `Kaze.Terminal.UI` is a separate project so non-Skia hosts can use the VT package directly. The application translates settings to terminal sessions and viewport state.
 
 `Directory.Packages.props` manages NuGet package versions centrally. `Directory.Build.targets` propagates the runtime identifier to transitive project references so ConPTY uses the selected Windows architecture, and removes stale native assets for other runtimes when republishing. The `kazeterm` assembly name is set on the executable; project and namespace names remain `Kaze.Terminal` for copied source and tests.
 
@@ -58,4 +58,4 @@ dotnet test Kazeterm.slnx
 dotnet build Kazeterm.slnx -c Release
 ```
 
-The PowerShell checker reads solution and project XML; it enforces known projects, allowed project edges, centralized package versions, and VT's GUI independence without restoring packages. Its tests are dependency-free. CI runs the checker, test projects, and NativeAOT publication for all supported targets. See [Kitty graphics](kitty-graphics.md) for protocol implementation and test commands.
+The PowerShell checker reads solution and project XML; it enforces known projects, allowed project edges, centralized package versions, and VT's GUI independence without restoring packages. Its tests are dependency-free. CI runs the checker, test projects, and NativeAOT publication for all supported targets. The separate [VT NuGet workflow](../.github/workflows/vt-nuget.yaml) tests, packs and publishes the headless package without depending on terminal builds or releases. Its publish job uses GitHub OIDC and NuGet.org Trusted Publishing rather than a stored API key. See [Kitty graphics](kitty-graphics.md) for protocol implementation and test commands.

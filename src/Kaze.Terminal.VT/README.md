@@ -1,6 +1,12 @@
 # Kaze.Terminal.VT
 
-Cross-platform terminal emulation and native shell sessions for .NET, used by Kazeterm. The package has no GUI dependency and supports NativeAOT. The package and namespace are `Kaze.Terminal.VT`.
+Cross-platform terminal emulation and native shell sessions. The package has no GUI dependency and supports NativeAOT. The package and namespace are `Kaze.Terminal.VT`. Supported target frameworks are .NET 8, 10 and 11.
+
+Install it from NuGet:
+
+```powershell
+dotnet add package Kaze.Terminal.VT
+```
 
 ```csharp
 using System.Text;
@@ -41,6 +47,6 @@ Run `dotnet run -c Release --project benchmarks/Kaze.Terminal.Benchmarks -- --fi
 
 `TerminalStrings` provides shared UI and diagnostic text from embedded `.resx` resources. English is the only bundled language; `TerminalIds` keeps action names and wire identifiers stable independently of translations.
 
-Windows uses ConPTY (Windows 10 1809 or later); Linux and macOS use a native pseudo-terminal. The Windows builds bundle Microsoft's ConPTY host for the selected runtime (or the SDK host architecture when none is specified) to forward Kitty graphics sequences; when the bundled runtime assets are unavailable, the inbox ConPTY is used. The default shell is `pwsh`, `powershell`, or `cmd` on Windows, and `$SHELL` or `/bin/sh` on Unix. `Start(shell, arguments)` selects a different shell explicitly.
+Windows uses ConPTY (Windows 10 1809 or later); Linux and macOS use a native pseudo-terminal. The NuGet package includes Microsoft's ConPTY host for Windows x64, ARM64 and x86 to forward Kitty graphics sequences; builds from source copy only the selected runtime (or the SDK host architecture when none is specified). When the bundled runtime assets are unavailable, the inbox ConPTY is used. The default shell is `pwsh`, `powershell`, or `cmd` on Windows, and `$SHELL` or `/bin/sh` on Unix. `Start(shell, arguments)` selects a different shell explicitly.
 
-The package uses the BSD 3-Clause License, included as `LICENSE`.
+The package uses the BSD 3-Clause License, included as `LICENSE`. The bundled Microsoft ConPTY binaries use the MIT License, included as `ConPTY-LICENSE.txt`.

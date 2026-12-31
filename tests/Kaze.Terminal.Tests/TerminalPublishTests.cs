@@ -43,6 +43,33 @@ public sealed class TerminalPublishTests
     }
 
     [Fact]
+    public void VtNugetPackageHasPublicMetadataAndPrivateNativeDependency()
+    {
+        using var result = JsonDocument.Parse(RunMsbuild("src/Kaze.Terminal.VT/Kaze.Terminal.VT.csproj",
+            "-getProperty:IsPackable,PackageId,PackageVersion,Authors,PackageLicenseExpression,PackageReadmeFile,PackageIcon,PackageProjectUrl,RepositoryUrl,RepositoryType,TargetFrameworks", "-getItem:PackageReference"));
+        var properties = result.RootElement.GetProperty("Properties");
+        var frameworks = properties.GetProperty("TargetFrameworks").GetString()!.Split(';');
+        Assert.Equal("net11.0", frameworks[0]);
+        Assert.Contains("net10.0", frameworks);
+        Assert.Contains("net8.0", frameworks);
+        Assert.Equal("true", properties.GetProperty("IsPackable").GetString());
+        Assert.Equal("Kaze.Terminal.VT", properties.GetProperty("PackageId").GetString());
+        Assert.False(string.IsNullOrWhiteSpace(properties.GetProperty("PackageVersion").GetString()));
+        Assert.Equal("Kazeterm contributors", properties.GetProperty("Authors").GetString());
+        Assert.Equal("BSD-3-Clause", properties.GetProperty("PackageLicenseExpression").GetString());
+        Assert.Equal("README.md", properties.GetProperty("PackageReadmeFile").GetString());
+        Assert.Equal("kazeterm.png", properties.GetProperty("PackageIcon").GetString());
+        Assert.Equal("https://github.com/fallenwood/kazeterm", properties.GetProperty("PackageProjectUrl").GetString());
+        Assert.Equal("https://github.com/fallenwood/kazeterm.git", properties.GetProperty("RepositoryUrl").GetString());
+        Assert.Equal("git", properties.GetProperty("RepositoryType").GetString());
+        var packages = result.RootElement.GetProperty("Items").GetProperty("PackageReference").EnumerateArray().ToArray();
+        var native = Assert.Single(packages, package => package.GetProperty("Identity").GetString() == "Microsoft.Windows.Console.ConPTY");
+        Assert.Equal("all", native.GetProperty("PrivateAssets").GetString());
+        Assert.Contains(packages, package => package.GetProperty("Identity").GetString() == "Tomlyn");
+        Assert.Contains(packages, package => package.GetProperty("Identity").GetString() == "ZLinq");
+    }
+
+    [Fact]
     public void TerminalPropagatesTheSelectedRuntimeToItsDependencies()
     {
         foreach (var (project, reference) in new[]
@@ -230,19 +257,30 @@ public sealed class TerminalPublishTests
         }
 
         using var result = JsonDocument.Parse(RunMsbuild("src/Kaze.Terminal.VT/Kaze.Terminal.VT.csproj", [.. arguments]));
-        var items = result.RootElement.GetProperty("Items").GetProperty("None").EnumerateArray()
-            .Select(item => item.TryGetProperty("Link", out var link) ? link.GetString()?.Replace('\\', '/') : null)
-            .OfType<string>()
-            .Where(path => path.StartsWith("runtimes/", StringComparison.Ordinal))
-            .Order(StringComparer.Ordinal)
+        var native = result.RootElement.GetProperty("Items").GetProperty("None").EnumerateArray()
+            .Where(item => item.TryGetProperty("Link", out var link) && link.GetString()?.Replace('\\', '/').StartsWith("runtimes/", StringComparison.Ordinal) == true)
             .ToArray();
+        var packed = native.Select(item => item.GetProperty("Link").GetString()!.Replace('\\', '/')).Order(StringComparer.Ordinal).ToArray();
+        var expectedPacked = new[] { "win-x64", "win-arm64", "win-x86" }
+            .SelectMany(runtime => new[] { $"runtimes/{runtime}/native/OpenConsole.exe", $"runtimes/{runtime}/native/conpty.dll" })
+            .Order(StringComparer.Ordinal).ToArray();
+        Assert.Equal(expectedPacked, packed);
+        Assert.All(native, item =>
+        {
+            var path = item.GetProperty("Link").GetString()!.Replace('\\', '/');
+            Assert.Equal("true", item.GetProperty("Pack").GetString());
+            Assert.Equal(path[..(path.LastIndexOf('/') + 1)], item.GetProperty("PackagePath").GetString());
+        });
+        var copied = native.Where(item => item.TryGetProperty("CopyToOutputDirectory", out var copy) && copy.GetString() == "PreserveNewest").ToArray();
+        Assert.All(copied, item => Assert.Equal("PreserveNewest", item.GetProperty("CopyToPublishDirectory").GetString()));
+        var paths = copied.Select(item => item.GetProperty("Link").GetString()!.Replace('\\', '/')).Order(StringComparer.Ordinal).ToArray();
         if (expected is null)
         {
-            Assert.Empty(items);
+            Assert.Empty(paths);
             return;
         }
 
-        Assert.Equal(new[] { $"runtimes/{expected}/native/OpenConsole.exe", $"runtimes/{expected}/native/conpty.dll" }, items);
+        Assert.Equal(new[] { $"runtimes/{expected}/native/OpenConsole.exe", $"runtimes/{expected}/native/conpty.dll" }, paths);
     }
 
     private static string RunMsbuild(string project, params string[] arguments)

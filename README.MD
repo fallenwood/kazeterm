@@ -127,11 +127,17 @@ The standalone terminal publishes as `kazeterm` or `kazeterm.exe`. The packaging
 
 The Kaze project and namespace names are canonical. The root solution contains only the standalone terminal and its dependencies. See [architecture](docs/architecture.md), [Kitty graphics](docs/kitty-graphics.md), and [the repository map](codemap.md).
 
-The headless `Kaze.Terminal.VT` package can be packed independently:
+The headless `Kaze.Terminal.VT` package can be installed or packed independently:
 
 ```powershell
-dotnet pack src/Kaze.Terminal.VT/Kaze.Terminal.VT.csproj -c Release
+dotnet add package Kaze.Terminal.VT
+dotnet pack src/Kaze.Terminal.VT/Kaze.Terminal.VT.csproj -c Release -o dists
+pwsh -NoProfile -File scripts/test-vt-package.ps1 -PackageDirectory dists
 ```
+
+The package targets .NET 8, 10 and 11 and includes Windows ConPTY assets for x64, ARM64 and x86; it does not depend on the GUI. The dedicated [VT NuGet workflow](.github/workflows/vt-nuget.yaml) builds and tests the package independently of the standalone terminal pipeline. It uploads the `.nupkg` as a GitHub Actions artifact for master pushes, pull requests and manual runs. To publish to NuGet.org, set the `Version` in `src/Kaze.Terminal.VT/Kaze.Terminal.VT.csproj`, then push a separate `vt-v<Version>` tag (for example, `vt-v0.1.0`). The tag must match the project version and triggers only the VT pipeline; ordinary terminal release tags do not publish the VT package.
+
+Configure [NuGet.org Trusted Publishing](https://learn.microsoft.com/en-us/nuget/nuget-org/trusted-publishing) before the first release. Create a GitHub Actions policy for repository owner `fallenwood`, repository `kazeterm`, workflow file `vt-nuget.yaml` (filename only), and leave the environment blank. Select the NuGet.org owner that controls `Kaze.Terminal.VT` and use a package scope that includes `Kaze.Terminal.VT`. Set the GitHub Actions secret `NUGET_USER` to that NuGet.org profile name, not an email address. The publish job requests GitHub OIDC and exchanges it for a temporary NuGet credential immediately before pushing; no long-lived API key is stored in GitHub.
 
 See [the VT package README](src/Kaze.Terminal.VT/README.md) for its API and the [terminal benchmark instructions](benchmarks/README.md).
 

@@ -3,7 +3,7 @@ name: CI
 on:
   push:
     branches: [ master ]
-    tags: [ "*" ]
+    tags: [ "*", "!vt-v*" ]
 
 env:
   KAZETERM_RELEASE_TAG: ${{ github.ref_type == 'tag' && github.ref_name || 'wip' }}
