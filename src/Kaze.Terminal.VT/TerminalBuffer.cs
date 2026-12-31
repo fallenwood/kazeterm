@@ -7,18 +7,51 @@ using System.Text;
 
 public readonly record struct TerminalColor(byte R, byte G, byte B)
 {
+    // Zero denotes an explicit RGB value; indexed colors retain their palette identity internally.
+    private readonly ushort paletteIndex;
+
+    internal int PaletteIndex => this.paletteIndex == 0 ? -1 : this.paletteIndex - 1;
+
+    private TerminalColor(byte r, byte g, byte b, int index) : this(r, g, b)
+        => this.paletteIndex = index is >= 0 and <= 255 ? (ushort)(index + 1) : (ushort)0;
+
+    internal static TerminalColor Indexed(int index, TerminalColor color) => new(color.R, color.G, color.B, index);
+
+    public bool Equals(TerminalColor other) => this.R == other.R && this.G == other.G && this.B == other.B;
+    public override int GetHashCode() => HashCode.Combine(this.R, this.G, this.B);
+
     public static TerminalColor FromIndex(int index) => index < 16
         ? Ansi[index]
         : index < 232
-            ? new((byte)((index - 16) / 36 * 51), (byte)((index - 16) / 6 % 6 * 51), (byte)((index - 16) % 6 * 51))
-            : new((byte)(8 + (index - 232) * 10), (byte)(8 + (index - 232) * 10), (byte)(8 + (index - 232) * 10));
+            ? Indexed(index, new((byte)((index - 16) / 36 * 51), (byte)((index - 16) / 6 % 6 * 51), (byte)((index - 16) % 6 * 51)))
+            : Indexed(index, new((byte)(8 + (index - 232) * 10), (byte)(8 + (index - 232) * 10), (byte)(8 + (index - 232) * 10)));
+
+    // Most indexed colors can be reconstructed from their RGB without storing extra metadata in each cell.
+    internal static int FindIndex(TerminalColor color)
+    {
+        for (var index = 0; index < Ansi.Length; index++) if (Ansi[index] == color) return index;
+        if (color.R % 51 == 0 && color.G % 51 == 0 && color.B % 51 == 0)
+            return 16 + color.R / 51 * 36 + color.G / 51 * 6 + color.B / 51;
+        if (color.R == color.G && color.R == color.B && color.R is >= 8 and <= 238 && (color.R - 8) % 10 == 0)
+            return 232 + (color.R - 8) / 10;
+        return -1;
+    }
+
+    internal static TerminalColor Reconstruct(byte r, byte g, byte b, byte metadata)
+    {
+        var color = new TerminalColor(r, g, b);
+        if (metadata == 1) return color;
+        if (metadata > 1) return Indexed(metadata - 2, color);
+        var index = FindIndex(color);
+        return index < 0 ? color : Indexed(index, color);
+    }
 
     public static readonly TerminalColor[] Ansi =
     [
-        new(0, 0, 0), new(205, 49, 49), new(13, 188, 121), new(229, 229, 16),
-        new(36, 114, 200), new(188, 63, 188), new(17, 168, 178), new(229, 229, 229),
-        new(102, 102, 102), new(241, 76, 76), new(35, 209, 139), new(245, 245, 67),
-        new(59, 142, 234), new(180, 0, 158), new(41, 184, 219), new(255, 255, 255)
+        Indexed(0, new(0, 0, 0)), Indexed(1, new(205, 49, 49)), Indexed(2, new(13, 188, 121)), Indexed(3, new(229, 229, 16)),
+        Indexed(4, new(36, 114, 200)), Indexed(5, new(188, 63, 188)), Indexed(6, new(17, 168, 178)), Indexed(7, new(229, 229, 229)),
+        Indexed(8, new(102, 102, 102)), Indexed(9, new(241, 76, 76)), Indexed(10, new(35, 209, 139)), Indexed(11, new(245, 245, 67)),
+        Indexed(12, new(59, 142, 234)), Indexed(13, new(180, 0, 158)), Indexed(14, new(41, 184, 219)), Indexed(15, new(255, 255, 255))
     ];
 }
 
@@ -55,7 +88,16 @@ public readonly record struct TerminalStyle(
     TerminalColor? Background = null,
     TerminalAttributes Attributes = TerminalAttributes.None,
     TerminalUnderlineStyle UnderlineStyle = TerminalUnderlineStyle.None,
-    TerminalColor? UnderlineColor = null);
+    TerminalColor? UnderlineColor = null)
+{
+    internal static bool SameColor(TerminalColor? left, TerminalColor? right)
+        => left == right && left?.PaletteIndex == right?.PaletteIndex;
+
+    internal static bool Same(TerminalStyle left, TerminalStyle right)
+        => left == right && SameColor(left.Foreground, right.Foreground) && SameColor(left.Background, right.Background) && SameColor(left.UnderlineColor, right.UnderlineColor);
+
+    internal static int ColorIdentity(TerminalColor? color) => color?.PaletteIndex ?? -1;
+}
 
 public readonly record struct TerminalCell(string Text, TerminalStyle Style, int Width = 1, string? Hyperlink = null);
 
@@ -509,7 +551,7 @@ public sealed class TerminalBuffer
     {
         var link = hyperlinkId == 0 ? null : this.hyperlinks.Get(hyperlinkId);
         var style = cell.HasExtendedStyle
-            ? cell.GetStyle(extendedStyle.UnderlineColor, extendedStyle.UnderlineStyle, extendedStyle.ExtendedAttributes)
+            ? cell.GetStyle(extendedStyle)
             : cell.Style;
         return new(this.ResolveText(cell), style, cell.Width, link);
     }
@@ -792,7 +834,7 @@ public sealed class TerminalBuffer
                     if (!entry.Extended.IsDefault) current.SetExtendedStyle(col, entry.Extended);
                     if (width == 2)
                     {
-                        var style = entry.Cell.GetStyle(entry.Extended.UnderlineColor, entry.Extended.UnderlineStyle, entry.Extended.ExtendedAttributes);
+                        var style = entry.Cell.GetStyle(entry.Extended);
                         current.Cells[col + 1] = CompactCell.Empty(in style, 0);
                         if (entry.Cell.HasExtendedStyle) current.SetExtendedStyle(col + 1, entry.Extended);
                     }
@@ -2111,7 +2153,7 @@ public sealed class TerminalBuffer
     }
 
     private TerminalColor ResolveIndexedColor(int index)
-        => this.Protocols.PaletteOverrides.TryGetValue(index, out var overridden) ? overridden : TerminalColor.FromIndex(index);
+        => this.Protocols.TryGetPaletteOverride(index, out var overridden) ? TerminalColor.Indexed(index, overridden) : TerminalColor.FromIndex(index);
 
     private static int RectParam(ReadOnlySpan<int> values, int index, int fallback)
         => index < values.Length && values[index] > 0 ? values[index] : fallback;

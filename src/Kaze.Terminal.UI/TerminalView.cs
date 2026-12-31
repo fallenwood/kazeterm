@@ -25,6 +25,7 @@ public sealed class TerminalView : IDisposable
     private readonly Dictionary<long, SKPicture> reusableRowPictures = [];
     private long lastSelectionOrigin = long.MinValue;
     private TerminalPalette cachePalette;
+    private int cachePaletteVersion;
     private float cacheWidth;
     private (float X, float Y) cacheScale;
     private (float X, float Y) cacheOffset;
@@ -65,6 +66,7 @@ public sealed class TerminalView : IDisposable
     private float cellWidthScale = 1f;
     private float baselineOffset;
     private float minimumContrast = 1f;
+    private bool boldAsBright = true;
     private bool ligaturesEnabled = true;
     private bool customBoxDrawing;
     private string[] fallbackFamilies = [];
@@ -76,7 +78,8 @@ public sealed class TerminalView : IDisposable
     public string CursorShape { get; set; } = "block";
     public bool CustomBoxDrawing { get => this.customBoxDrawing; set { if (this.customBoxDrawing != value) { this.customBoxDrawing = value; this.InvalidateRows(); } } }
     public bool FontLigatures { get => this.ligaturesEnabled; set { if (this.ligaturesEnabled != value) { this.ligaturesEnabled = value; this.shaper.SetFeatures(value, this.fontFeatures); this.InvalidateRows(); } } }
-    public float MinimumContrast { get => this.minimumContrast; set { var clamped = float.IsFinite(value) ? Math.Clamp(value, 1f, 21f) : 1f; if (this.minimumContrast != clamped) { this.minimumContrast = clamped; this.InvalidateRows(); } } }
+    public float MinimumContrast { get => this.minimumContrast; set { var clamped = TerminalConfiguration.NormalizeMinimumContrast(value); if (this.minimumContrast != clamped) { this.minimumContrast = clamped; this.InvalidateRows(); } } }
+    public bool BoldAsBright { get => this.boldAsBright; set { if (this.boldAsBright != value) { this.boldAsBright = value; this.InvalidateRows(); } } }
     public float LineHeight { get => this.lineHeight; set { var clamped = float.IsFinite(value) ? Math.Clamp(value, 0.8f, 3f) : 1.45f; if (this.lineHeight != clamped) { this.lineHeight = clamped; this.InvalidateRows(); } } }
     public float CellWidthScale { get => this.cellWidthScale; set { var clamped = float.IsFinite(value) ? Math.Clamp(value, 0.5f, 2f) : 1f; if (this.cellWidthScale != clamped) { this.cellWidthScale = clamped; this.InvalidateRows(); } } }
     public float BaselineOffset { get => this.baselineOffset; set { var clamped = float.IsFinite(value) ? Math.Clamp(value, -20f, 20f) : 0f; if (this.baselineOffset != clamped) { this.baselineOffset = clamped; this.InvalidateRows(); } } }
@@ -210,6 +213,7 @@ public sealed class TerminalView : IDisposable
         this.CellWidthScale = config.CellWidthScale;
         this.BaselineOffset = config.BaselineOffset;
         this.MinimumContrast = config.MinimumContrast;
+        this.BoldAsBright = config.BoldAsBright;
         this.CursorShape = config.Cursor;
         this.SemanticEscapeChars = config.SemanticEscapeChars;
         this.HintRules = config.HintRules;
@@ -476,12 +480,13 @@ public sealed class TerminalView : IDisposable
         if (useBitmapCache || usePictureCache)
         {
             if (this.cacheWidth != rect.Width || this.cacheScale != scale || this.cacheOffset != offset || !SamePalette(this.cachePalette, palette) || this.cacheHover != hyperlinkHover
-                || (this.matchesByRow.Count > 0 && this.lastSelectionOrigin != selectionOrigin))
+                || this.cachePaletteVersion != buffer.Protocols.PaletteVersion || (this.matchesByRow.Count > 0 && this.lastSelectionOrigin != selectionOrigin))
             {
                 this.cacheWidth = rect.Width;
                 this.cacheScale = scale;
                 this.cacheOffset = offset;
                 this.cachePalette = palette with { Ansi = palette.Ansi?.ToArray() };
+                this.cachePaletteVersion = buffer.Protocols.PaletteVersion;
                 this.cacheHover = hyperlinkHover;
                 this.lastSelectionOrigin = selectionOrigin;
                 this.InvalidateRows();
@@ -911,9 +916,9 @@ public sealed class TerminalView : IDisposable
         {
             var cell = this.snapshot.GetCompactCell(column, row);
             if (cell.Width == 0) continue;
-            var style = cell.Style;
-            var foreground = style.Foreground is { } fg ? Color(fg, palette.Ansi) : palette.Foreground;
-            var background = style.Background is { } bg ? Color(bg, palette.Ansi) : palette.Background;
+            var style = cell.HasExtendedStyle ? this.snapshot.GetStyle(column, row) : cell.Style;
+            var foreground = this.Foreground(style, palette, buffer.Protocols);
+            var background = style.Background is { } bg ? Color(bg, palette.Ansi, buffer.Protocols) : palette.Background;
             if ((style.Attributes & TerminalAttributes.Inverse) != 0) background = foreground;
             if (column >= selection.Start && column < selection.End) background = palette.Selection;
             if (matches is not null)
@@ -969,14 +974,13 @@ public sealed class TerminalView : IDisposable
             if (cell.IsEmpty && !underline && !strike && !overline) continue;
             if ((style.Attributes & TerminalAttributes.Hidden) != 0) continue;
             var left = x + column * this.CellWidth;
-            var foreground = style.Foreground is { } fg ? Color(fg, palette.Ansi) : palette.Foreground;
-            var background = style.Background is { } bg ? Color(bg, palette.Ansi) : palette.Background;
+            var foreground = this.Foreground(style, palette, buffer.Protocols);
+            var background = style.Background is { } bg ? Color(bg, palette.Ansi, buffer.Protocols) : palette.Background;
             if ((style.Attributes & TerminalAttributes.Inverse) != 0)
             {
                 (foreground, background) = (background, foreground);
             }
             var attributes = style.Attributes;
-            if ((attributes & TerminalAttributes.Bold) != 0 && style.Foreground is null) foreground = new SKColor((byte)Math.Min(255, foreground.Red + 35), (byte)Math.Min(255, foreground.Green + 35), (byte)Math.Min(255, foreground.Blue + 35));
             if (this.minimumContrast > 1.01f) foreground = TerminalColorContrast.Enforce(foreground, background, this.minimumContrast);
             if ((attributes & TerminalAttributes.Dim) != 0) foreground = foreground.WithAlpha((byte)(foreground.Alpha * 165 / 255));
             var font = (attributes & TerminalAttributes.Bold) != 0
@@ -992,7 +996,7 @@ public sealed class TerminalView : IDisposable
                 TerminalBoxDrawing.TryDraw(canvas, (int)cell.Code, left, y, this.CellWidth * Math.Max(1, cell.Width), this.CellHeight, foreground, this.paint);
                 if (hasDecorations)
                 {
-                    this.DrawDecorations(canvas, left, y, this.CellWidth * Math.Max(1, cell.Width), foreground, style.UnderlineColor, underline ? (underlineStyle == TerminalUnderlineStyle.None ? TerminalUnderlineStyle.Single : underlineStyle) : TerminalUnderlineStyle.None, strike, overline, palette.Ansi);
+                    this.DrawDecorations(canvas, left, y, this.CellWidth * Math.Max(1, cell.Width), foreground, style.UnderlineColor, underline ? (underlineStyle == TerminalUnderlineStyle.None ? TerminalUnderlineStyle.Single : underlineStyle) : TerminalUnderlineStyle.None, strike, overline, palette.Ansi, buffer.Protocols);
                 }
                 continue;
             }
@@ -1022,7 +1026,7 @@ public sealed class TerminalView : IDisposable
                         var next = this.snapshot.GetCompactCell(runEnd, row);
                         if (next.IsGrapheme || next.Width != 1 || next.Code is < ' ' or > '~') break;
                         var nextStyle = this.snapshot.GetStyle(runEnd, row);
-                        if (nextStyle != style) break;
+                        if (!TerminalStyle.Same(nextStyle, style)) break;
                         var nextHover = range is { } lnk && runEnd >= lnk.Start && runEnd < lnk.End;
                         if (nextHover != hoveredLink) break;
                         if (this.fontFeatures.Length == 0 && !TerminalTextShaper.IsLigatureTrigger((char)next.Code)) break;
@@ -1062,7 +1066,7 @@ public sealed class TerminalView : IDisposable
                 if (hasDecorations)
                 {
                     this.FlushRun(canvas, ref runFont, ref runColor);
-                    this.DrawDecorations(canvas, left, y, this.CellWidth * Math.Max(1, cell.Width), foreground, style.UnderlineColor, underline ? (underlineStyle == TerminalUnderlineStyle.None ? TerminalUnderlineStyle.Single : underlineStyle) : TerminalUnderlineStyle.None, strike, overline, palette.Ansi);
+                    this.DrawDecorations(canvas, left, y, this.CellWidth * Math.Max(1, cell.Width), foreground, style.UnderlineColor, underline ? (underlineStyle == TerminalUnderlineStyle.None ? TerminalUnderlineStyle.Single : underlineStyle) : TerminalUnderlineStyle.None, strike, overline, palette.Ansi, buffer.Protocols);
                 }
                 continue;
             }
@@ -1086,7 +1090,7 @@ public sealed class TerminalView : IDisposable
                         {
                             var next = this.snapshot.GetCompactCell(end, row);
                             if (next.Width == 0) { end++; continue; }
-                            if (next.IsEmpty || this.snapshot.GetStyle(end, row) != style || range is { } link && end >= link.Start && end < link.End) break;
+                            if (next.IsEmpty || !TerminalStyle.Same(this.snapshot.GetStyle(end, row), style) || range is { } link && end >= link.Start && end < link.End) break;
                             var nextText = this.snapshot.ResolveText(next);
                             if (nextText.Length == 0 || TerminalTextShaper.Script(nextText) != script) break;
                             this.complexCells.Add((nextText, end));
@@ -1123,17 +1127,17 @@ public sealed class TerminalView : IDisposable
             if (hasDecorations)
             {
                 this.FlushRun(canvas, ref runFont, ref runColor);
-                this.DrawDecorations(canvas, left, y, this.CellWidth * Math.Max(1, cell.Width), foreground, style.UnderlineColor, underline ? (underlineStyle == TerminalUnderlineStyle.None ? TerminalUnderlineStyle.Single : underlineStyle) : TerminalUnderlineStyle.None, strike, overline, palette.Ansi);
+                this.DrawDecorations(canvas, left, y, this.CellWidth * Math.Max(1, cell.Width), foreground, style.UnderlineColor, underline ? (underlineStyle == TerminalUnderlineStyle.None ? TerminalUnderlineStyle.Single : underlineStyle) : TerminalUnderlineStyle.None, strike, overline, palette.Ansi, buffer.Protocols);
             }
         }
         this.FlushRun(canvas, ref runFont, ref runColor);
     }
 
-    private void DrawDecorations(SKCanvas canvas, float left, float y, float width, SKColor foreground, TerminalColor? underlineColor, TerminalUnderlineStyle underlineStyle, bool strike, bool overline, SKColor[]? ansi)
+    private void DrawDecorations(SKCanvas canvas, float left, float y, float width, SKColor foreground, TerminalColor? underlineColor, TerminalUnderlineStyle underlineStyle, bool strike, bool overline, SKColor[]? ansi, TerminalProtocols protocols)
     {
         if (underlineStyle != TerminalUnderlineStyle.None)
         {
-            var ulColor = underlineColor is { } c ? Color(c, ansi) : foreground;
+            var ulColor = underlineColor is { } c ? Color(c, ansi, protocols) : foreground;
             var ulY = y + this.CellHeight - 2;
             this.paint.Color = ulColor;
             switch (underlineStyle)
@@ -1350,9 +1354,28 @@ public sealed class TerminalView : IDisposable
         return (first, last);
     }
 
-    private static SKColor Color(TerminalColor color, SKColor[]? ansi)
+    private SKColor Foreground(TerminalStyle style, TerminalPalette palette, TerminalProtocols protocols)
     {
-        if (ansi is not null) for (var index = 0; index < Math.Min(16, ansi.Length); index++) if (TerminalColor.Ansi[index] == color) return ansi[index];
+        var bold = (style.Attributes & TerminalAttributes.Bold) != 0;
+        if (style.Foreground is { } color)
+        {
+            var index = color.PaletteIndex;
+            if (bold && this.boldAsBright && index is >= 0 and < 8) return Color(TerminalColor.FromIndex(index + 8), palette.Ansi, protocols);
+            return Color(color, palette.Ansi, protocols);
+        }
+        var foreground = palette.Foreground;
+        return bold && this.boldAsBright ? new SKColor((byte)Math.Min(255, foreground.Red + 35), (byte)Math.Min(255, foreground.Green + 35), (byte)Math.Min(255, foreground.Blue + 35)) : foreground;
+    }
+
+    private static SKColor Color(TerminalColor color, SKColor[]? ansi, TerminalProtocols protocols)
+    {
+        var index = color.PaletteIndex;
+        if (index >= 0)
+        {
+            if (protocols.TryGetPaletteOverride(index, out var overridden)) return new(overridden.R, overridden.G, overridden.B);
+            if (index < 16 && ansi is not null && index < ansi.Length) return ansi[index];
+            color = TerminalColor.FromIndex(index);
+        }
         return new(color.R, color.G, color.B);
     }
 

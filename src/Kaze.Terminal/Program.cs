@@ -215,6 +215,7 @@ internal static class Program
         sb.AppendLine(CultureInfo.InvariantCulture, $"font.cell_width = {config.CellWidthScale:G}");
         sb.AppendLine(CultureInfo.InvariantCulture, $"font.baseline = {config.BaselineOffset:G}");
         sb.AppendLine(CultureInfo.InvariantCulture, $"colors.minimum_contrast = {config.MinimumContrast:G}");
+        sb.AppendLine(CultureInfo.InvariantCulture, $"colors.bold_as_bright = {config.BoldAsBright.ToString().ToLowerInvariant()}");
         sb.AppendLine(CultureInfo.InvariantCulture, $"cursor.shape = \"{config.Cursor}\"");
         sb.AppendLine(CultureInfo.InvariantCulture, $"cursor.blink = {config.BlinkingCursor.ToString().ToLowerInvariant()}");
         sb.AppendLine(CultureInfo.InvariantCulture, $"terminal.scrollback_lines = {config.Scrollback}");

@@ -145,7 +145,7 @@ internal sealed class TerminalPageScrollback(int limit, int columns) : ITerminal
         if (this.pool.Count < PooledPages) this.pool.Push(page);
     }
 
-    private readonly record struct PackedStyle(TerminalStyle Style, int HyperlinkId);
+    private readonly record struct PackedStyle(TerminalStyle Style, int HyperlinkId, int ForegroundIndex, int BackgroundIndex, int UnderlineIndex);
 
     private sealed class Page
     {
@@ -218,7 +218,8 @@ internal sealed class TerminalPageScrollback(int limit, int columns) : ITerminal
                 var cell = line.Cells[column];
                 var style = line.GetStyle(column);
                 var linkId = cell.HasLink ? line.GetHyperlink(column) : 0;
-                var styleId = style == default && linkId == 0 ? 0 : (this.styles ??= new()).Add(new(style, linkId));
+                var styleId = style == default && linkId == 0 ? 0 : (this.styles ??= new()).Add(new(style, linkId,
+                    TerminalStyle.ColorIdentity(style.Foreground), TerminalStyle.ColorIdentity(style.Background), TerminalStyle.ColorIdentity(style.UnderlineColor)));
                 this.cells[start + column] = new(cell.Code, styleId, cell.Width, linkId != 0);
             }
         }

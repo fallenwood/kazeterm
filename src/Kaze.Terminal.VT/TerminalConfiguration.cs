@@ -63,8 +63,18 @@ public sealed class TerminalConfiguration
     public float MinimumContrast
     {
         get => this.minimumContrast;
-        set => this.minimumContrast = float.IsFinite(value) ? Math.Clamp(value, 1f, 21f) : 1f;
+        set => this.minimumContrast = NormalizeMinimumContrast(value);
     }
+    public bool BoldAsBright { get; set; } = true;
+
+    internal static float NormalizeMinimumContrast(float value)
+    {
+        if (!float.IsFinite(value)) return 1f;
+        // Shared legacy settings store ratios in tenths (45 = 4.5); native ratios remain unchanged.
+        if (value > 21f) value /= 10f;
+        return Math.Clamp(value, 1f, 21f);
+    }
+
     public float FontSize { get; set; } = 18;
     public string? UiFontFamily { get; set; }
     public float UiFontSize
