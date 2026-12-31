@@ -41,7 +41,7 @@ public sealed class TerminalBufferSnapshot
         var cell = this.cells[index];
         if (!cell.HasExtendedStyle) return cell.Style;
         var ext = this.extendedStyles[index];
-        return cell.GetStyle(ext.UnderlineColor, ext.UnderlineStyle, ext.ExtendedAttributes);
+        return cell.GetStyle(ext);
     }
 
     internal string ResolveText(CompactCell cell) => this.owner is not null ? this.owner.ResolveText(cell) : string.Empty;

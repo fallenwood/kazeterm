@@ -299,6 +299,7 @@ public sealed class TerminalFeatureTests
                 OLD = "old"
                 """);
             var config = TerminalConfiguration.Load(path);
+            Assert.Equal(41f, config.MinimumContrast);
             config.FontSize = 23;
             config.Environment.Remove("OLD");
             config.Environment["WITH.DOT"] = "x=y";

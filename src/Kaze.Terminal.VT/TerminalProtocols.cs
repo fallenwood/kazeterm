@@ -15,8 +15,11 @@ public sealed class TerminalProtocols
 {
     private readonly Dictionary<string, TerminalProgramStatus> statuses = new(StringComparer.Ordinal);
     private readonly Dictionary<int, TerminalColor> paletteOverrides = [];
+    private readonly object paletteGate = new();
+    private int paletteVersion;
     public IReadOnlyDictionary<string, TerminalProgramStatus> Statuses => this.statuses;
     public IReadOnlyDictionary<int, TerminalColor> PaletteOverrides => this.paletteOverrides;
+    internal int PaletteVersion => Volatile.Read(ref this.paletteVersion);
     public string? WorkingDirectory { get; private set; }
     public string? Clipboard { get; private set; }
     public string? Hyperlink { get; private set; }
@@ -113,9 +116,14 @@ public sealed class TerminalProtocols
         }
     }
 
+    internal bool TryGetPaletteOverride(int index, out TerminalColor color)
+    {
+        lock (this.paletteGate) return this.paletteOverrides.TryGetValue(index, out color);
+    }
+
     public TerminalColor ResolvePaletteColor(int index)
     {
-        if (this.paletteOverrides.TryGetValue(index, out var overridden)) return overridden;
+        if (this.TryGetPaletteOverride(index, out var overridden)) return overridden;
         var palette = this.PaletteProvider?.Invoke();
         if (palette is { Ansi: { } ansi } && index >= 0 && index < ansi.Length) return ansi[index];
         return TerminalColor.FromIndex(Math.Clamp(index, 0, 255));
@@ -129,7 +137,7 @@ public sealed class TerminalProtocols
     public void Reset()
     {
         this.statuses.Clear();
-        this.paletteOverrides.Clear();
+        this.ResetPalette(string.Empty);
         this.Hyperlink = null;
         this.Prompt = false;
         this.Bell = false;
@@ -145,7 +153,7 @@ public sealed class TerminalProtocols
     {
         switch (code)
         {
-            case 104: this.paletteOverrides.Clear(); return true;
+            case 104: this.ResetPalette(string.Empty); return true;
             case 110: this.ForegroundColorOverride = null; return true;
             case 111: this.BackgroundColorOverride = null; return true;
             case 112: this.CursorColorOverride = null; return true;
@@ -196,7 +204,14 @@ public sealed class TerminalProtocols
             }
             else if (TryParseX11Color(spec, out var parsed))
             {
-                this.paletteOverrides[colorIndex] = parsed;
+                lock (this.paletteGate)
+                {
+                    if (!this.paletteOverrides.TryGetValue(colorIndex, out var previous) || previous != parsed)
+                    {
+                        this.paletteOverrides[colorIndex] = parsed;
+                        Interlocked.Increment(ref this.paletteVersion);
+                    }
+                }
             }
         }
         return true;
@@ -204,14 +219,18 @@ public sealed class TerminalProtocols
 
     private void ResetPalette(string data)
     {
-        if (string.IsNullOrEmpty(data))
+        lock (this.paletteGate)
         {
-            this.paletteOverrides.Clear();
-            return;
-        }
-        foreach (var part in data.Split(';', StringSplitOptions.RemoveEmptyEntries))
-        {
-            if (int.TryParse(part, out var index)) this.paletteOverrides.Remove(index);
+            if (string.IsNullOrEmpty(data))
+            {
+                if (this.paletteOverrides.Count > 0) Interlocked.Increment(ref this.paletteVersion);
+                this.paletteOverrides.Clear();
+                return;
+            }
+            foreach (var part in data.Split(';', StringSplitOptions.RemoveEmptyEntries))
+            {
+                if (int.TryParse(part, out var index) && this.paletteOverrides.Remove(index)) Interlocked.Increment(ref this.paletteVersion);
+            }
         }
     }
 

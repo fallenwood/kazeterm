@@ -12,7 +12,7 @@ internal struct CompactCell
     internal const byte HasBackground = 0x08;
     internal const byte HasHyperlink = 0x10;
     internal const byte HasUnderlineColor = 0x20;
-    internal const byte HasExtendedAttr = 0x40;
+    internal const byte HasExtendedData = 0x40;
 
     internal uint Code;
     internal byte FgR;
@@ -30,18 +30,19 @@ internal struct CompactCell
     internal readonly bool IsEmpty => this.Code == 0;
     internal readonly bool HasLink => (this.Flags & HasHyperlink) != 0;
     internal readonly bool HasUnderlineColorFlag => (this.Flags & HasUnderlineColor) != 0;
-    internal readonly bool HasExtendedStyle => (this.Flags & (HasUnderlineColor | HasExtendedAttr)) != 0;
+    internal readonly bool HasExtendedStyle => (this.Flags & (HasUnderlineColor | HasExtendedData)) != 0;
 
-    internal readonly TerminalStyle Style => this.GetStyle(null, TerminalUnderlineStyle.None, TerminalAttributes.None);
+    internal readonly TerminalStyle Style => this.GetStyle(default);
 
-    internal readonly TerminalStyle GetStyle(TerminalColor? underlineColor, TerminalUnderlineStyle underlineStyle, TerminalAttributes extendedAttributes)
+    internal readonly TerminalStyle GetStyle(CompactExtendedStyle extended)
     {
-        TerminalColor? fg = (this.Flags & HasForeground) != 0 ? new TerminalColor(this.FgR, this.FgG, this.FgB) : null;
-        TerminalColor? bg = (this.Flags & HasBackground) != 0 ? new TerminalColor(this.BgR, this.BgG, this.BgB) : null;
-        var attrs = (TerminalAttributes)this.Attributes | extendedAttributes;
+        TerminalColor? fg = (this.Flags & HasForeground) != 0 ? TerminalColor.Reconstruct(this.FgR, this.FgG, this.FgB, extended.ForegroundIndex) : null;
+        TerminalColor? bg = (this.Flags & HasBackground) != 0 ? TerminalColor.Reconstruct(this.BgR, this.BgG, this.BgB, extended.BackgroundIndex) : null;
+        var attrs = (TerminalAttributes)this.Attributes | extended.ExtendedAttributes;
+        var underlineStyle = extended.UnderlineStyle;
         if (underlineStyle == TerminalUnderlineStyle.None && (attrs & TerminalAttributes.Underline) != 0)
             underlineStyle = TerminalUnderlineStyle.Single;
-        return new(fg, bg, attrs, underlineStyle, underlineColor);
+        return new(fg, bg, attrs, underlineStyle, extended.UnderlineColor);
     }
 
     internal static CompactCell Blank => new() { Flags = 1 };
@@ -98,7 +99,7 @@ internal struct CompactCell
         if (style.UnderlineColor is not null) flags |= HasUnderlineColor;
         var extraAttrs = (int)style.Attributes & ~0x7f;
         var nonSingleUnderline = style.UnderlineStyle is not (TerminalUnderlineStyle.None or TerminalUnderlineStyle.Single);
-        if (extraAttrs != 0 || nonSingleUnderline) flags |= HasExtendedAttr;
+        if (extraAttrs != 0 || nonSingleUnderline || CompactExtendedStyle.RequiresColorMetadata(style.Foreground) || CompactExtendedStyle.RequiresColorMetadata(style.Background)) flags |= HasExtendedData;
         var attrs = (byte)((int)style.Attributes & 0x7f);
         if (style.UnderlineStyle != TerminalUnderlineStyle.None) attrs |= (byte)TerminalAttributes.Underline;
         this.Attributes = attrs;
@@ -106,30 +107,45 @@ internal struct CompactCell
     }
 }
 
-/// <summary>Packed extended cell style stored lazily per line when underline color, fancy underline, blink, or overline is used.</summary>
+/// <summary>Packed extended cell style stored lazily per line when attributes or color identity need it.</summary>
 [StructLayout(LayoutKind.Sequential, Pack = 1)]
-internal readonly struct CompactExtendedStyle(TerminalColor? underlineColor, TerminalUnderlineStyle underlineStyle, TerminalAttributes extendedAttributes)
+internal readonly struct CompactExtendedStyle(TerminalColor? underlineColor, TerminalUnderlineStyle underlineStyle, TerminalAttributes extendedAttributes, byte foregroundIndex = 0, byte backgroundIndex = 0)
 {
     internal readonly byte UnderlineR = underlineColor?.R ?? 0;
     internal readonly byte UnderlineG = underlineColor?.G ?? 0;
     internal readonly byte UnderlineB = underlineColor?.B ?? 0;
     internal readonly byte Meta = (byte)(((int)underlineStyle & 0x07) | ((((int)extendedAttributes >> 7) & 0x0f) << 3) | (underlineColor is not null ? 0x80 : 0));
+    internal readonly byte ForegroundIndex = foregroundIndex;
+    internal readonly byte BackgroundIndex = backgroundIndex;
+    internal readonly byte UnderlineIndex = ColorMetadata(underlineColor);
 
     internal TerminalUnderlineStyle UnderlineStyle => (TerminalUnderlineStyle)(this.Meta & 0x07);
     internal TerminalAttributes ExtendedAttributes => (TerminalAttributes)(((this.Meta >> 3) & 0x0f) << 7);
     internal bool HasUnderlineColor => (this.Meta & 0x80) != 0;
     internal TerminalColor? UnderlineColor => this.HasUnderlineColor
-        ? new TerminalColor(this.UnderlineR, this.UnderlineG, this.UnderlineB)
+        ? TerminalColor.Reconstruct(this.UnderlineR, this.UnderlineG, this.UnderlineB, this.UnderlineIndex)
         : null;
-    internal bool IsDefault => this.Meta == 0;
+    internal bool IsDefault => this.Meta == 0 && this.ForegroundIndex == 0 && this.BackgroundIndex == 0 && this.UnderlineIndex == 0;
+
+    internal static bool RequiresColorMetadata(TerminalColor? color) => ColorMetadata(color) != 0;
+
+    private static byte ColorMetadata(TerminalColor? color)
+    {
+        if (color is not { } value) return 0;
+        var index = value.PaletteIndex;
+        var inferred = TerminalColor.FindIndex(value);
+        return index == inferred ? (byte)0 : index < 0 ? (byte)1 : (byte)(index + 2);
+    }
 
     internal static CompactExtendedStyle FromStyle(in TerminalStyle style)
     {
         var underline = style.UnderlineStyle == TerminalUnderlineStyle.Single ? TerminalUnderlineStyle.None : style.UnderlineStyle;
         var extra = (TerminalAttributes)((int)style.Attributes & ~0x7f);
-        if (style.UnderlineColor is null && underline == TerminalUnderlineStyle.None && extra == TerminalAttributes.None)
+        var fg = ColorMetadata(style.Foreground);
+        var bg = ColorMetadata(style.Background);
+        if (style.UnderlineColor is null && underline == TerminalUnderlineStyle.None && extra == TerminalAttributes.None && fg == 0 && bg == 0)
             return default;
-        return new(style.UnderlineColor, underline, extra);
+        return new(style.UnderlineColor, underline, extra, fg, bg);
     }
 }
 
@@ -201,7 +217,7 @@ internal sealed class CompactLine
         var cell = this.Cells[column];
         if (!cell.HasExtendedStyle) return cell.Style;
         var ext = this.GetExtendedStyle(column);
-        return cell.GetStyle(ext.UnderlineColor, ext.UnderlineStyle, ext.ExtendedAttributes);
+        return cell.GetStyle(ext);
     }
 
     internal void Clear()

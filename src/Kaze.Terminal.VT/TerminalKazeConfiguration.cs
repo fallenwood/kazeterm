@@ -112,6 +112,7 @@ internal static class TerminalKazeConfiguration
         config.CellWidthScale = Number(effective, config.CellWidthScale, "font", "cell_width");
         config.BaselineOffset = Number(effective, config.BaselineOffset, "font", "baseline");
         config.MinimumContrast = Number(effective, config.MinimumContrast, "colors", "minimum_contrast");
+        config.BoldAsBright = Boolean(effective, config.BoldAsBright, "colors", "bold_as_bright");
         config.FontSize = Number(effective, config.FontSize, "font", "size");
         config.UiFontFamily = String(effective, "kaze", "ui_font_family") is { Length: > 0 } uiFamily ? uiFamily : null;
         if (Get(effective, "kaze", "ui_font_size") is { } uiSize)
@@ -243,7 +244,7 @@ internal static class TerminalKazeConfiguration
         var (theme, mode) = TerminalThemeIds.ToShared(config.Theme, config.ThemeMode);
         return new(StringComparer.Ordinal)
         {
-            ["colors.theme"] = theme, ["colors.theme_mode"] = mode, ["colors.minimum_contrast"] = config.MinimumContrast,
+            ["colors.theme"] = theme, ["colors.theme_mode"] = mode, ["colors.minimum_contrast"] = config.MinimumContrast, ["colors.bold_as_bright"] = config.BoldAsBright,
             ["font.family"] = config.FontFamily, ["font.size"] = config.FontSize,
             ["font.bold_family"] = config.BoldFontFamily, ["font.italic_family"] = config.ItalicFontFamily, ["font.bold_italic_family"] = config.BoldItalicFontFamily,
             ["font.fallback"] = config.FallbackFontFamilies.ToArray(), ["font.features"] = config.FontFeatures.ToArray(),
@@ -865,7 +866,8 @@ internal static class TerminalKazeConfiguration
         config.LineHeight = snapshot.TryGetValue("font.line_height", out var lh) && lh is float lhv ? lhv : 1.45f;
         config.CellWidthScale = snapshot.TryGetValue("font.cell_width", out var cw) && cw is float cwv ? cwv : 1f;
         config.BaselineOffset = snapshot.TryGetValue("font.baseline", out var bl) && bl is float blv ? blv : 0f;
-        config.MinimumContrast = snapshot.TryGetValue("colors.minimum_contrast", out var mc) && mc is float mcv ? mcv : 1f;
+        config.MinimumContrast = snapshot.TryGetValue("colors.minimum_contrast", out var mc) && mc is float mcv ? mcv : TerminalConfiguration.DefaultMinimumContrast;
+        config.BoldAsBright = !snapshot.TryGetValue("colors.bold_as_bright", out var boldBright) || boldBright is not false;
         config.FontSize = (float)snapshot["font.size"]!;
         config.UiFontFamily = snapshot.TryGetValue("kaze.ui_font_family", out var uiFamily) ? uiFamily as string : null;
         config.UiFontSize = snapshot.TryGetValue("kaze.ui_font_size", out var uiSize) && uiSize is float size ? size : TerminalConfiguration.DefaultUiFontSize;

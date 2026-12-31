@@ -183,18 +183,50 @@ public sealed class TerminalShellIntegrationAndRenderingTests
     }
 
     [Fact]
-    public void MinimumContrastEnforcesWcagRatioForLowContrastText()
+    public void MinimumContrastEnforcesApcaForLowContrastText()
     {
         var darkBg = new SKColor(20, 20, 24);
         var dimFg = new SKColor(45, 45, 50);
-        Assert.True(TerminalColorContrast.ContrastRatio(dimFg, darkBg) < 2f);
+        Assert.True(MathF.Abs(TerminalColorContrast.ApcaContrast(dimFg, darkBg)) < 20f);
 
-        var adjusted = TerminalColorContrast.Enforce(dimFg, darkBg, 4.5f);
-        Assert.True(TerminalColorContrast.ContrastRatio(adjusted, darkBg) >= 4.5f);
+        var adjusted = TerminalColorContrast.Enforce(dimFg, darkBg, 45f);
+        Assert.True(MathF.Abs(TerminalColorContrast.ApcaContrast(adjusted, darkBg)) >= 45f);
+        Assert.True(adjusted.Red > dimFg.Red);
+        Assert.Equal(dimFg, TerminalColorContrast.Enforce(dimFg, darkBg, 0f));
+        Assert.Equal(SKColors.White, TerminalColorContrast.Enforce(SKColors.White, darkBg, 45f));
 
-        // Already high-contrast colors stay untouched
-        var white = SKColors.White;
-        Assert.Equal(white, TerminalColorContrast.Enforce(white, darkBg, 4.5f));
+        var lightBg = new SKColor(230, 230, 230);
+        var lightFg = new SKColor(210, 210, 210);
+        adjusted = TerminalColorContrast.Enforce(lightFg, lightBg, 45f);
+        Assert.True(TerminalColorContrast.ApcaContrast(adjusted, lightBg) >= 45f);
+        Assert.True(adjusted.Red < lightFg.Red);
+    }
+
+    [Fact]
+    public void ApcaIsPolarityAwareAndPreservesColorWherePossible()
+    {
+        var blackOnWhite = TerminalColorContrast.ApcaContrast(SKColors.Black, SKColors.White);
+        var whiteOnBlack = TerminalColorContrast.ApcaContrast(SKColors.White, SKColors.Black);
+        Assert.True(blackOnWhite > 100f && blackOnWhite < 108f);
+        Assert.True(whiteOnBlack < -100f && whiteOnBlack > -109f);
+        Assert.NotEqual(blackOnWhite, -whiteOnBlack);
+        Assert.Equal(0f, TerminalColorContrast.ApcaContrast(SKColors.Gray, SKColors.Gray));
+
+        var foreground = new SKColor(120, 30, 30, 128);
+        var background = new SKColor(20, 20, 24);
+        var adjusted = TerminalColorContrast.Enforce(foreground, background, 75f);
+        Assert.True(MathF.Abs(TerminalColorContrast.ApcaContrast(adjusted, background)) >= 75f);
+        Assert.True(adjusted.Red > adjusted.Green && adjusted.Green == adjusted.Blue);
+        Assert.Equal((byte)128, adjusted.Alpha);
+        Assert.Equal(SKColors.White, TerminalColorContrast.Enforce(foreground, new SKColor(48, 48, 48), 106f).WithAlpha(255));
+
+        Assert.True(TerminalColorContrast.IsDecorative(0x2500));
+        Assert.True(TerminalColorContrast.IsDecorative(0x2588));
+        Assert.True(TerminalColorContrast.IsDecorative(0x25D7));
+        Assert.True(TerminalColorContrast.IsDecorative(0x1FB3B));
+        Assert.True(TerminalColorContrast.IsDecorative(0xE0B0));
+        Assert.False(TerminalColorContrast.IsDecorative(0xF00C));
+        Assert.False(TerminalColorContrast.IsDecorative(0x2800));
     }
 
     [Fact]
@@ -323,7 +355,7 @@ half4 main(float2 coord) {
                 LineHeight = 1.6f,
                 CellWidthScale = 1.1f,
                 BaselineOffset = 1.5f,
-                MinimumContrast = 4.5f,
+                MinimumContrast = 60f,
                 BackgroundImage = "wallpaper.png",
                 BackgroundImageOpacity = 0.35f,
                 BackgroundImageFit = "contain",
@@ -343,7 +375,7 @@ half4 main(float2 coord) {
             Assert.Equal(1.6f, loaded.LineHeight, 2);
             Assert.Equal(1.1f, loaded.CellWidthScale, 2);
             Assert.Equal(1.5f, loaded.BaselineOffset, 2);
-            Assert.Equal(4.5f, loaded.MinimumContrast, 2);
+            Assert.Equal(60f, loaded.MinimumContrast, 2);
             Assert.Equal("wallpaper.png", loaded.BackgroundImage);
             Assert.Equal(0.35f, loaded.BackgroundImageOpacity, 2);
             Assert.Equal("contain", loaded.BackgroundImageFit);
