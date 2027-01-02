@@ -425,6 +425,11 @@ internal sealed class TerminalMouseController(Application app) : TerminalApplica
             return true;
         }
 
+        if (OperatingSystem.IsLinux() && WaylandWindowMove.IsWayland(this.app.window.Native?.Glfw ?? 0))
+        {
+            this.State.windowResize = edge;
+            return true;
+        }
         var screen = this.app.ScreenPosition(point.X, point.Y);
         var window = this.app.window;
         this.State.windowResize = edge;
@@ -619,6 +624,11 @@ internal sealed class TerminalMouseController(Application app) : TerminalApplica
         if (this.State.windowResize != NativeWindowChrome.ResizeEdge.None)
         {
             if (!mouse.IsButtonPressed(MouseButton.Left)) { this.State.windowResize = NativeWindowChrome.ResizeEdge.None; this.UpdateCursor(mouse, point); }
+            else if (OperatingSystem.IsLinux() && WaylandWindowMove.IsWayland(this.app.window.Native?.Glfw ?? 0))
+            {
+                if (WaylandWindowMove.BeginResize(this.app.window.Native?.Glfw ?? 0, this.State.windowResize))
+                    this.State.windowResize = NativeWindowChrome.ResizeEdge.None;
+            }
             else
             {
                 var screen = this.app.ScreenPosition(point.X, point.Y);
@@ -633,8 +643,11 @@ internal sealed class TerminalMouseController(Application app) : TerminalApplica
         if (this.State.windowDragging)
         {
             if (!mouse.IsButtonPressed(MouseButton.Left)) this.State.windowDragging = false;
+            else if (OperatingSystem.IsLinux() && WaylandWindowMove.BeginMove(this.app.window.Native?.Glfw ?? 0))
+                this.State.windowDragging = false;
             else
             {
+                if (OperatingSystem.IsLinux() && WaylandWindowMove.IsWayland(this.app.window.Native?.Glfw ?? 0)) return;
                 var window = this.app.window.Position;
                 this.app.window.Position = new Vector2D<int>(window.X + TerminalDisplayScale.Pixels(point.X - this.State.windowDragOrigin.X, this.app.LayoutScale), window.Y + TerminalDisplayScale.Pixels(point.Y - this.State.windowDragOrigin.Y, this.app.LayoutScale));
             }

@@ -78,15 +78,12 @@ internal sealed partial class UnixPseudoTerminal(string shell, string[] argument
             var variables = new Dictionary<string, string>(StringComparer.Ordinal);
             foreach (System.Collections.DictionaryEntry entry in Environment.GetEnvironmentVariables()) variables[(string)entry.Key] = (string)entry.Value!;
             var terminfoDir = TerminalTerminfo.DefaultTerminfoDirectory;
+            // Nested shells inherit TERM too; .NET/PowerShell only enables cursor movement for recognized names.
+            variables["TERM"] = TerminalTerminfo.FallbackTermName;
             if (TerminalTerminfo.TryCompileLocal(terminfoDir))
             {
-                variables["TERM"] = TerminalTerminfo.TermName;
                 var existingTerminfo = variables.TryGetValue("TERMINFO_DIRS", out var cur) ? cur : string.Empty;
                 variables["TERMINFO_DIRS"] = string.IsNullOrEmpty(existingTerminfo) ? terminfoDir + ":" : terminfoDir + ":" + existingTerminfo;
-            }
-            else
-            {
-                variables["TERM"] = TerminalTerminfo.FallbackTermName;
             }
             variables["COLORTERM"] = TerminalTerminfo.ColorTerm;
             variables["TERM_PROGRAM"] = TerminalTerminfo.TermProgram;

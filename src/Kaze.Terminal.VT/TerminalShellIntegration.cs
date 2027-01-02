@@ -204,7 +204,6 @@ public sealed class TerminalShellIntegrationState
 public static class TerminalShellIntegration
 {
     public const string DisableEnvVar = "KAZETERM_SHELL_INTEGRATION_DISABLED";
-    private const string ScriptVersion = "1";
 
     public static string? DetectShellKind(string? shellPath)
     {
@@ -221,7 +220,7 @@ public static class TerminalShellIntegration
         };
     }
 
-    public static string GetScript(string shellKind) => shellKind.ToLowerInvariant() switch
+    public static string GetScript(string shellKind) => (shellKind.ToLowerInvariant() switch
     {
         "bash" => BashScript,
         "zsh" => ZshScript,
@@ -229,7 +228,7 @@ public static class TerminalShellIntegration
         "elvish" => ElvishScript,
         "pwsh" => PwshScript,
         _ => string.Empty
-    };
+    }).ReplaceLineEndings("\n");
 
     /// <summary>
     /// Prepares arguments and environment variables to automatically inject shell integration
@@ -286,18 +285,18 @@ public static class TerminalShellIntegration
     {
         Directory.CreateDirectory(directory);
         WriteIfChanged(Path.Combine(directory, "kazeterm.terminfo"), TerminalTerminfo.Source);
-        WriteIfChanged(Path.Combine(directory, "bash.sh"), BashScript);
+        WriteIfChanged(Path.Combine(directory, "bash.sh"), GetScript("bash"));
         var zshDir = Path.Combine(directory, "zsh");
         Directory.CreateDirectory(zshDir);
-        WriteIfChanged(Path.Combine(zshDir, ".zshenv"), ZshEnvWrapper);
-        WriteIfChanged(Path.Combine(zshDir, "kazeterm.zsh"), ZshScript);
+        WriteIfChanged(Path.Combine(zshDir, ".zshenv"), ZshEnvWrapper.ReplaceLineEndings("\n"));
+        WriteIfChanged(Path.Combine(zshDir, "kazeterm.zsh"), GetScript("zsh"));
         var fishDir = Path.Combine(directory, "fish", "vendor_conf.d");
         Directory.CreateDirectory(fishDir);
-        WriteIfChanged(Path.Combine(fishDir, "kazeterm-shell-integration.fish"), FishScript);
+        WriteIfChanged(Path.Combine(fishDir, "kazeterm-shell-integration.fish"), GetScript("fish"));
         var elvishDir = Path.Combine(directory, "elvish", "lib");
         Directory.CreateDirectory(elvishDir);
-        WriteIfChanged(Path.Combine(elvishDir, "kazeterm.elv"), ElvishScript);
-        WriteIfChanged(Path.Combine(directory, "pwsh.ps1"), PwshScript);
+        WriteIfChanged(Path.Combine(elvishDir, "kazeterm.elv"), GetScript("elvish"));
+        WriteIfChanged(Path.Combine(directory, "pwsh.ps1"), GetScript("pwsh"));
     }
 
     private static bool IsInteractiveLaunch(string kind, string[] arguments)
@@ -384,12 +383,13 @@ public static class TerminalShellIntegration
 
     private static void WriteIfChanged(string path, string content)
     {
+        content = content.ReplaceLineEndings("\n");
         if (File.Exists(path) && string.Equals(File.ReadAllText(path), content, StringComparison.Ordinal)) return;
         File.WriteAllText(path, content, new UTF8Encoding(false));
     }
 
     private const string BashScript = """
-# Kazeterm shell integration for bash (v1)
+# Kazeterm shell integration for bash (v3)
 if [ -n "$KAZETERM_BASH_LOGIN" ]; then
   unset KAZETERM_BASH_LOGIN
   [ -r /etc/profile ] && . /etc/profile
@@ -429,8 +429,8 @@ if [ -z "$KAZETERM_BASH_INTEGRATED" ]; then
   }
 
   # Wrap ssh/sudo to auto-sync Kazeterm terminfo on remote hosts (or fall back cleanly to xterm-256color)
-  if ! declare -F ssh >/dev/null 2>&1; then
-    ssh() {
+  if ! declare -F ssh >/dev/null 2>&1 && ! alias ssh >/dev/null 2>&1; then
+    function ssh {
       local ti="${KAZETERM_RESOURCES_DIR}/kazeterm.terminfo"
       if [ "${TERM:-}" = "xterm-kazeterm" ] && [ -r "$ti" ] && [ -z "${KAZETERM_SSH_NO_SYNC:-}" ]; then
         command ssh "$@"
@@ -439,8 +439,8 @@ if [ -z "$KAZETERM_BASH_INTEGRATED" ]; then
       fi
     }
   fi
-  if ! declare -F sudo >/dev/null 2>&1; then
-    sudo() { command sudo TERM="${TERM:-xterm-256color}" TERMINFO_DIRS="${TERMINFO_DIRS:-}" "$@"; }
+  if ! declare -F sudo >/dev/null 2>&1 && ! alias sudo >/dev/null 2>&1; then
+    function sudo { command sudo TERM="${TERM:-xterm-256color}" TERMINFO_DIRS="${TERMINFO_DIRS:-}" "$@"; }
   fi
 
   trap '__kazeterm_preexec' DEBUG
@@ -468,7 +468,7 @@ fi
 """;
 
     private const string ZshScript = """
-# Kazeterm shell integration for zsh (v1)
+# Kazeterm shell integration for zsh (v2)
 if [ -z "$KAZETERM_ZSH_INTEGRATED" ]; then
   KAZETERM_ZSH_INTEGRATED=1
   autoload -Uz add-zsh-hook
@@ -509,7 +509,7 @@ fi
 """;
 
     private const string FishScript = """
-# Kazeterm shell integration for fish (v1)
+# Kazeterm shell integration for fish (v2)
 status is-interactive; or exit
 if not set -q __kazeterm_integrated
   set -g __kazeterm_integrated 1
@@ -536,7 +536,7 @@ end
 """;
 
     private const string ElvishScript = """
-# Kazeterm shell integration for elvish (v1)
+# Kazeterm shell integration for elvish (v2)
 set edit:before-readline = (conj $edit:before-readline {
   printf "\e]7;file://localhost%s\e\\" $pwd
   printf "\e]133;A;click_events=1\e\\"
@@ -552,7 +552,7 @@ set edit:after-command = (conj $edit:after-command {|m|
 """;
 
     private const string PwshScript = """
-# Kazeterm shell integration for PowerShell (v1)
+# Kazeterm shell integration for PowerShell (v2)
 if (-not $global:__KazetermIntegrated) {
     $global:__KazetermIntegrated = $true
     $global:__KazetermOrigPrompt = $function:prompt
@@ -561,20 +561,21 @@ if (-not $global:__KazetermIntegrated) {
     function global:prompt {
         $lastSuccess = $?
         $rc = if ($lastSuccess) { 0 } elseif ($null -ne $global:LASTEXITCODE -and $global:LASTEXITCODE -ne 0) { $global:LASTEXITCODE } else { 1 }
-        $esc = [char]27
+        $esc = [string][char]27
+        $end = [string][char]7
         $out = ""
         if ($global:__KazetermInCmd) {
-            $out += "$esc]133;D;$rc$esc\"
+            $out += "$esc]133;D;$rc$end"
         }
         $global:__KazetermInCmd = $true
         $path = $executionContext.SessionState.Path.CurrentLocation.ProviderPath
         if ($path) {
-            $uri = [System.Uri]::new($path).AbsoluteUri
-            $out += "$esc]7;$uri$esc\"
+            $uri = [System.UriBuilder]::new([System.Uri]::new($path)).Uri.AbsoluteUri
+            $out += "$esc]7;$uri$end"
         }
-        $out += "$esc]133;A;click_events=1$esc\"
+        $out += "$esc]133;A;click_events=1$end"
         $inner = if ($global:__KazetermOrigPrompt) { & $global:__KazetermOrigPrompt } else { "PS $($executionContext.SessionState.Path.CurrentLocation)> " }
-        return "$out$inner$esc]133;B$esc\"
+        return "$out$inner$esc]133;B$end"
     }
 }
 """;

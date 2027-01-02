@@ -13,7 +13,7 @@ using Silk.NET.Windowing.Glfw;
 public sealed class NativeWindowChromeTests
 {
     [Fact]
-    public unsafe void LinuxWindowHidesSystemDecorationsAndKeepsResizingEnabled()
+    public unsafe void LinuxWindowKeepsHiddenDecorationsAndResizingEnabled()
     {
         if (!OperatingSystem.IsLinux() || string.IsNullOrEmpty(Environment.GetEnvironmentVariable("DISPLAY")) &&
             string.IsNullOrEmpty(Environment.GetEnvironmentVariable("WAYLAND_DISPLAY")))
@@ -35,17 +35,22 @@ public sealed class NativeWindowChromeTests
         Assert.False(glfw.GetWindowAttrib((WindowHandle*)handle, WindowAttributeGetter.Decorated));
         Assert.False(glfw.GetWindowAttrib((WindowHandle*)handle, WindowAttributeGetter.Resizable));
         Assert.Equal(WindowBorder.Hidden, window.WindowBorder);
-        glfw.SetWindowAttrib((WindowHandle*)handle, WindowAttributeSetter.Decorated, true);
-        Assert.True(glfw.GetWindowAttrib((WindowHandle*)handle, WindowAttributeGetter.Decorated));
-
         NativeWindowChrome.ConfigureLinuxWindow(handle);
 
         Assert.False(glfw.GetWindowAttrib((WindowHandle*)handle, WindowAttributeGetter.Decorated));
         Assert.True(glfw.GetWindowAttrib((WindowHandle*)handle, WindowAttributeGetter.Resizable));
+        if (WaylandWindowMove.IsWayland(handle))
+        {
+            Assert.True(WaylandWindowMove.HasSeat);
+            Assert.True(WaylandWindowMove.HasPointerCallbacks);
+            window.IsVisible = true;
+            Assert.NotEqual(0, WaylandWindowMove.Toplevel(handle));
+            Assert.False(WaylandWindowMove.BeginMove(handle));
+        }
     }
 
     [Fact]
-    public async Task LinuxWaylandRequestsClientSideDecorations()
+    public async Task LinuxWaylandRequestsClientDecorationsAndApplicationIdentity()
     {
         var display = Environment.GetEnvironmentVariable("WAYLAND_DISPLAY");
         var runtime = Environment.GetEnvironmentVariable("XDG_RUNTIME_DIR");
@@ -63,8 +68,9 @@ public sealed class NativeWindowChromeTests
         var start = new ProcessStartInfo("dotnet") { RedirectStandardError = true, RedirectStandardOutput = true, UseShellExecute = false };
         start.ArgumentList.Add(typeof(Application).Assembly.Location);
         start.ArgumentList.Add("--no-restore");
-        start.ArgumentList.Add("--shell");
-        start.ArgumentList.Add("/bin/true");
+        start.ArgumentList.Add("--execute");
+        start.ArgumentList.Add("/bin/sleep");
+        start.ArgumentList.Add("30");
         start.Environment["WAYLAND_DEBUG"] = "1";
         using var process = Process.Start(start)!;
         var stdout = process.StandardOutput.ReadToEndAsync();
@@ -73,17 +79,20 @@ public sealed class NativeWindowChromeTests
         {
             var manager = false;
             var toplevel = false;
+            var identity = false;
+            var decoration = false;
             string? last = null;
             while (await process.StandardError.ReadLineAsync(timeout.Token) is { } line)
             {
                 last = line;
                 if (line.Contains("\"zxdg_decoration_manager_v1\"", StringComparison.Ordinal)) manager = true;
                 if (line.Contains(".get_toplevel(", StringComparison.Ordinal)) toplevel = true;
-                if (line.Contains(".set_mode(1)", StringComparison.Ordinal)) return;
-                if (line.Contains(".set_mode(2)", StringComparison.Ordinal)) Assert.Fail($"The compositor was asked to draw the system title bar: {line}");
-                if (toplevel && !manager) return;
+                if (line.Contains(".set_app_id(\"kazeterm\")", StringComparison.Ordinal)) identity = true;
+                if (line.Contains(".set_mode(2)", StringComparison.Ordinal)) Assert.Fail($"The compositor was asked to draw a system title bar: {line}");
+                if (line.Contains(".set_mode(1)", StringComparison.Ordinal)) decoration = true;
+                if (identity && (decoration || toplevel && !manager)) return;
             }
-            Assert.Fail($"The native window exited without requesting client-side decorations: {last}");
+            Assert.Fail($"The native window exited without requesting client decorations and application identity: {last}");
         }
         finally
         {

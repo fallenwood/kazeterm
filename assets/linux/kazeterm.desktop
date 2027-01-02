@@ -3,6 +3,7 @@ Name=Kazeterm
 Comment=A modern GPU-accelerated terminal emulator
 Exec=kazeterm
 Icon=kazeterm
+StartupNotify=true
 Terminal=false
 Type=Application
 Categories=System;TerminalEmulator;

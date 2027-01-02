@@ -9,7 +9,7 @@
     <PackageId>Kaze.Terminal.VT</PackageId>
     <Authors>Kazeterm contributors</Authors>
     <Description>Cross-platform terminal emulation and pseudo-terminal sessions</Description>
-    <Version>0.1.0</Version>
+    <Version>0.1.1</Version>
     <PackageLicenseExpression>BSD-3-Clause</PackageLicenseExpression>
     <PackageReadmeFile>README.md</PackageReadmeFile>
     <PackageIcon>kazeterm.png</PackageIcon>

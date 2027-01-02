@@ -38,6 +38,7 @@
     <PackageReference Include="Silk.NET.Windowing" />
     <PackageReference Include="SkiaSharp.NativeAssets.Linux.NoDependencies" />
     <PackageReference Include="HarfBuzzSharp.NativeAssets.Linux" />
+    <PackageReference Include="Tmds.DBus.Protocol" />
     <PackageReference Include="ZLinq" />
     <PackageReference Include="ZLinq.DropInGenerator" PrivateAssets="all" />
   </ItemGroup>
