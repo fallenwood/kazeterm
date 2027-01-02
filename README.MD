@@ -17,7 +17,7 @@ dotnet run --project src/Kaze.Terminal/Kaze.Terminal.csproj
 
 Windows defaults to Direct3D 12. Use `--backend directx12` or `--backend d3d12` explicitly, or select wgpu with `--backend wgpu`. Linux and macOS use wgpu. `KAZE_BACKEND` is also supported; an explicit `--backend` takes precedence. The `KAZE_UI_SCALE` environment variable overrides automatic display scaling; values from `0.75` to `3` are accepted, including percentages such as `125%`. Linux also accepts `KAZE_LINUX_IME_BACKEND`.
 
-On Linux/Wayland, Kazeterm draws its own title bar; drag an empty part of it to move the window. Linux desktops with a StatusNotifierItem host (such as COSMIC) can display Kazeterm in the tray; clicking it restores the most recently focused window. To make the launcher available to the dock, install `assets/linux/kazeterm.desktop` to `~/.local/share/applications/kazeterm.desktop` and place `assets/icons/kazeterm.png` at `~/.local/share/icons/hicolor/608x608/apps/kazeterm.png`. The executable must be on `PATH`.
+On Linux/Wayland, Kazeterm draws its own title bar; drag an empty part of it to move the window. Kazeterm appears in the dock/taskbar, not in the system tray. To make the launcher available to the dock, install `assets/linux/kazeterm.desktop` to `~/.local/share/applications/kazeterm.desktop` and place `assets/icons/kazeterm.png` at `~/.local/share/icons/hicolor/608x608/apps/kazeterm.png`. The executable must be on `PATH`.
 
 Unix terminals advertise `TERM=xterm-256color` so nested shells, including PowerShell started from Bash, get reliable cursor movement and completion redraws. Kazeterm's extended terminfo is still installed locally when `tic` is available and can be selected explicitly with `TERM=xterm-kazeterm`.
 
