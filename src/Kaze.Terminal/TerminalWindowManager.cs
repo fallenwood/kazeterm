@@ -6,9 +6,7 @@ using Kaze.Terminal.VT;
 internal sealed class TerminalWindowManager
 {
     private readonly List<Application> applications = [];
-    private LinuxTray? tray;
     internal TerminalConfigurationWatcher? ConfigurationWatcher { get; private set; }
-    internal Application? Focused { get; set; }
     public IReadOnlyList<Application> Applications => this.applications;
     public Application? Primary => this.applications.FirstOrDefault();
     public int Count => this.applications.Count;
@@ -17,30 +15,13 @@ internal sealed class TerminalWindowManager
     public void Remove(Application application)
     {
         this.applications.Remove(application);
-        if (this.Focused == application) this.Focused = null;
         if (this.Drag?.Source == application) this.Drag = null;
         else if (this.Drag?.Target == application) { this.Drag.Target = null; this.Drag.Drop = default; }
         if (this.applications.Count == 0)
         {
             this.ConfigurationWatcher?.Dispose();
             this.ConfigurationWatcher = null;
-            this.tray?.Dispose();
-            this.tray = null;
         }
-    }
-
-    internal void StartTray()
-    {
-        if (this.tray is not null) return;
-        this.tray = new LinuxTray(() =>
-        {
-            var target = this.Focused ?? this.Primary;
-            if (target is not null) target.actions.Enqueue(target.RestoreFromTray);
-            target?.Invalidate();
-        }, message =>
-        {
-            if (this.Primary is { } target) target.actions.Enqueue(() => { target.State.error = message; target.Invalidate(); });
-        });
     }
 
     internal void Watch(TerminalConfiguration configuration, string path)

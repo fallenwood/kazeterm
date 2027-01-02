@@ -106,7 +106,6 @@ internal sealed partial class Application : IDisposable
         {
             this.inputController.Keyboard.StopRepeat();
             this.layout.SetWindowFocus(focused);
-            if (focused) this.manager.Focused = this;
         };
         this.window.Closing += this.Close;
         this.manager.Add(this);
@@ -158,7 +157,6 @@ internal sealed partial class Application : IDisposable
         if (this.options.Restore && this.config.RestoreWorkspace && TerminalWorkspaceState.Load() is { Tabs.Count: > 0 } state) this.layout.Restore(state, this.config.Environment);
         if (this.layout.Tabs.Count == 0) this.sessions.NewTab(this.options.Profile);
         if (this.manager.Primary == this) this.services.StartRemote();
-        if (this.manager.Primary == this && OperatingSystem.IsLinux()) this.manager.StartTray();
         if (this.manager.Primary == this && this.config.AutoUpdate) this.services.CheckUpdate();
         if (this.config.Transitions)
         {
@@ -284,13 +282,6 @@ internal sealed partial class Application : IDisposable
     internal bool WindowsBlurUnavailable => this.config.BackgroundBlur && this.config.BackgroundOpacity < 1 && this.transparency.WindowsBlurUnavailable;
     internal void Reset() => this.window.Reset();
     internal void Focus() => this.window.Focus();
-    internal void RestoreFromTray()
-    {
-        if (this.window.WindowState == WindowState.Minimized) this.window.WindowState = WindowState.Normal;
-        if (!this.window.IsVisible) this.window.IsVisible = true;
-        this.window.Focus();
-        this.Invalidate();
-    }
     internal void ToggleMaximize()
     {
         var handle = this.WindowHandle;
