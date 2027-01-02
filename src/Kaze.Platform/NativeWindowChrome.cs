@@ -25,6 +25,7 @@ internal static class NativeWindowChrome
     private const nint HtCaption = 2;
     // GLFW 3.4's GLFW_WAYLAND_LIBDECOR hint is absent from Silk.NET's InitHint enum.
     private const InitHint WaylandLibdecor = (InitHint)0x00053001;
+    private const int WaylandAppId = 0x00026001;
 
     internal enum ResizeEdge
     {
@@ -143,6 +144,15 @@ internal static class NativeWindowChrome
         }
     }
 
+    internal static void SetLinuxWindowIdentity()
+    {
+        if (!OperatingSystem.IsLinux()) return;
+        var glfw = Glfw.GetApi();
+        glfw.WindowHintString((int)WindowHintString.X11ClassName, "kazeterm");
+        glfw.WindowHintString((int)WindowHintString.X11InstanceName, "kazeterm");
+        glfw.WindowHintString(WaylandAppId, "kazeterm");
+    }
+
     internal static unsafe void ConfigureLinuxWindow(nint window)
     {
         if (!OperatingSystem.IsLinux() || window == 0)
@@ -155,6 +165,7 @@ internal static class NativeWindowChrome
         glfw.SetWindowAttrib((WindowHandle*)window, WindowAttributeSetter.Resizable, true);
         // Reapply after creation so native backends that initialize decoration lazily also honor it.
         glfw.SetWindowAttrib((WindowHandle*)window, WindowAttributeSetter.Decorated, false);
+        WaylandWindowMove.Initialize(window);
     }
 
     public static void Minimize(nint hwnd)

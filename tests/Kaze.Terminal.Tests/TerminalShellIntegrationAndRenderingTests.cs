@@ -1,5 +1,6 @@
 namespace Kaze.Terminal.Tests;
 
+using System.Diagnostics;
 using System.Text;
 using Kaze.Terminal.UI;
 using Kaze.Terminal.VT;
@@ -121,6 +122,164 @@ public sealed class TerminalShellIntegrationAndRenderingTests
         finally
         {
             if (Directory.Exists(tempDir)) Directory.Delete(tempDir, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void ShellScriptsReplaceWindowsLineEndingsAndPowerShellUsesBelMarkers()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), "kazeterm-si-newlines-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            TerminalShellIntegration.EnsureScriptsMaterialized(directory);
+            var paths = Directory.GetFiles(directory, "*", SearchOption.AllDirectories);
+            foreach (var path in paths)
+            {
+                var content = File.ReadAllText(path);
+                Assert.DoesNotContain("\r", content);
+                File.WriteAllText(path, content.Replace("\n", "\r\n", StringComparison.Ordinal), new UTF8Encoding(false));
+            }
+            TerminalShellIntegration.EnsureScriptsMaterialized(directory);
+            foreach (var path in paths)
+            {
+                Assert.DoesNotContain("\r", File.ReadAllText(path));
+            }
+            foreach (var shell in new[] { "bash", "zsh", "fish", "elvish", "pwsh" })
+            {
+                Assert.DoesNotContain("\r", TerminalShellIntegration.GetScript(shell));
+            }
+
+            var bash = Path.Combine(directory, "bash.sh");
+            if (OperatingSystem.IsLinux() && File.Exists("/bin/bash"))
+            {
+                var start = new ProcessStartInfo("/bin/bash") { RedirectStandardError = true, UseShellExecute = false };
+                start.ArgumentList.Add("-n");
+                start.ArgumentList.Add(bash);
+                using var process = Process.Start(start)!;
+                var error = process.StandardError.ReadToEnd();
+                process.WaitForExit();
+                Assert.True(process.ExitCode == 0, error);
+            }
+
+            var pwsh = TerminalShellIntegration.GetScript("pwsh");
+            Assert.Contains("$end = [string][char]7", pwsh);
+            Assert.Contains("133;A;click_events=1$end", pwsh);
+            Assert.Contains("133;B$end", pwsh);
+            Assert.DoesNotContain("$esc\\\"", pwsh);
+        }
+        finally
+        {
+            if (Directory.Exists(directory)) Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Theory]
+    [InlineData("alias sudo='sudo env PATH=$PATH'; alias ssh='ssh -v';", "alias", "alias", "sudo env PATH=$PATH", "ssh -v")]
+    [InlineData("function sudo { :; }; function ssh { :; };", "function", "function", "sudo ()", "ssh ()")]
+    [InlineData("", "function", "function", "sudo ()", "ssh ()")]
+    public void BashIntegrationPreservesUserAliasesAndFunctions(string setup, string sudoKind, string sshKind, string sudoText, string sshText)
+    {
+        if (!OperatingSystem.IsLinux() || !File.Exists("/bin/bash")) return;
+        var directory = Path.Combine(Path.GetTempPath(), "kazeterm-si-bash-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            Directory.CreateDirectory(directory);
+            var script = Path.Combine(directory, "bash.sh");
+            File.WriteAllText(script, "# Kazeterm shell integration for bash (v2)\n");
+            TerminalShellIntegration.EnsureScriptsMaterialized(directory);
+            Assert.StartsWith("# Kazeterm shell integration for bash (v3)", File.ReadAllText(script));
+            var start = new ProcessStartInfo("/bin/bash") { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false };
+            start.ArgumentList.Add("--noprofile");
+            start.ArgumentList.Add("--norc");
+            start.ArgumentList.Add("-O");
+            start.ArgumentList.Add("expand_aliases");
+            start.ArgumentList.Add("-c");
+            start.ArgumentList.Add(setup + "\nsource \"$1\"\nprintf 'integrated=%s sudo=%s ssh=%s\\n' \"$KAZETERM_BASH_INTEGRATED\" \"$(type -t sudo)\" \"$(type -t ssh)\"\nif alias sudo >/dev/null 2>&1; then alias sudo; else declare -f sudo; fi\nif alias ssh >/dev/null 2>&1; then alias ssh; else declare -f ssh; fi");
+            start.ArgumentList.Add("bash");
+            start.ArgumentList.Add(script);
+            start.Environment["HOME"] = directory;
+            using var process = Process.Start(start)!;
+            var output = process.StandardOutput.ReadToEnd();
+            var error = process.StandardError.ReadToEnd();
+            process.WaitForExit();
+            Assert.True(process.ExitCode == 0, error);
+            Assert.DoesNotContain("syntax error", error);
+            Assert.Contains($"integrated=1 sudo={sudoKind} ssh={sshKind}", output);
+            Assert.Contains(sudoText, output);
+            Assert.Contains(sshText, output);
+        }
+        finally
+        {
+            if (Directory.Exists(directory)) Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void PowerShellPredictionRedrawKeepsOnlyTheCurrentCompletion()
+    {
+        var buffer = new TerminalBuffer(80, 8);
+        buffer.Write("\u001b]133;A;click_events=1\a> \u001b]133;B\a");
+        buffer.Write("\u001b[?25l\u001b[1;3H\u001b[0m\u001b[93me\u001b[0m\u001b[97;2;3mxit\u001b[0m\u001b[39;49m\u001b[0m\u001b[1;4H\u001b[?25h");
+        buffer.Write("\u001b[?25l\u001b[1;3H\u001b[0m\u001b[93mex\u001b[0m\u001b[97;2;3mit\u001b[0m\u001b[39;49m\u001b[0m\u001b[1;5H\u001b[?25h");
+        buffer.Write("\u001b[?25l\u001b[1;3H\u001b[0m\u001b[93mexi\u001b[0m\u001b[97;2;3mt\u001b[0m\u001b[39;49m\u001b[0m\u001b[1;6H\u001b[?25h");
+        Assert.Equal("exit", buffer.GetText(0, 0)[2..6]);
+        Assert.Equal(TerminalAttributes.Dim | TerminalAttributes.Italic, buffer.GetCell(5, 0).Style.Attributes);
+        buffer.Write("\u001b[?25l\u001b[1;3H\u001b[0m\u001b[92mexit\u001b[39;49m\u001b[0m\u001b[1;7H\u001b[?25h");
+        Assert.Equal("exit", buffer.GetText(0, 0)[2..6]);
+        Assert.Equal(' ', buffer.GetText(0, 0)[6]);
+        Assert.Equal(6, buffer.CursorX);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void PowerShellShellIntegrationPreservesPromptAndPredictionRedraws(bool fromBash)
+    {
+        if (OperatingSystem.IsWindows()) return;
+        if (fromBash && !File.Exists("/bin/bash")) return;
+        var shell = (Environment.GetEnvironmentVariable("PATH") ?? "").Split(Path.PathSeparator)
+            .Select(directory => Path.Combine(directory, "pwsh")).FirstOrDefault(File.Exists);
+        if (shell is null) return;
+        var directory = Path.Combine(Path.GetTempPath(), "kazeterm-si-pwsh-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            TerminalShellIntegration.EnsureScriptsMaterialized(directory);
+            var script = Path.Combine(directory, "pwsh.ps1").Replace("'", "''");
+            var setup = Path.Combine(directory, "setup.ps1");
+            File.WriteAllText(setup, $"function global:prompt {{ 'PS> ' }}; {(fromBash ? "" : $". '{script}'; ")}Import-Module PSReadLine; Set-PSReadLineOption -PredictionSource History; [Microsoft.PowerShell.PSConsoleReadLine]::AddToHistory('exit')");
+            using var session = new TerminalSession { ShellIntegration = false };
+            var raw = new StringBuilder();
+            session.Output += data => { lock (raw) raw.Append(System.Text.Encoding.UTF8.GetString(data).Replace("\u001b", "<ESC>")); };
+            session.Buffer.Response += value => { lock (raw) raw.Append("[response:" + value.Replace("\u001b", "<ESC>") + "]"); };
+            session.Resize(120, 24);
+            if (fromBash)
+            {
+                session.Start("/bin/bash", ["--noprofile", "--norc", "-i"]);
+                Assert.True(SpinWait.SpinUntil(() => session.Buffer.GetText().Contains("bash-", StringComparison.Ordinal), 8000), raw.ToString());
+                session.Write("printf 'BASH_TERM=%s\\n' \"$TERM\"\r");
+                Assert.True(SpinWait.SpinUntil(() => session.Buffer.GetText().Contains("BASH_TERM=xterm-256color", StringComparison.Ordinal), 8000), raw.ToString());
+                session.Write($"'{shell.Replace("'", "'\\''")}' -NoLogo -NoProfile\r");
+            }
+            else session.Start(shell, ["-NoLogo", "-NoProfile"]);
+            Assert.True(SpinWait.SpinUntil(() => session.Buffer.GetText().Contains("PS ", StringComparison.Ordinal), 8000), raw.ToString());
+            session.Write($". '{setup.Replace("'", "''")}'\r");
+            Assert.True(SpinWait.SpinUntil(() => session.Buffer.GetText(session.Buffer.CursorY, session.Buffer.CursorY).TrimEnd() == "PS>"
+                && (fromBash || session.Buffer.Protocols.ShellIntegration.InCommandInput), 8000),
+                $"cursor={session.Buffer.CursorX},{session.Buffer.CursorY} line={session.Buffer.GetText(session.Buffer.CursorY, session.Buffer.CursorY)} zone={session.Buffer.Protocols.ShellIntegration.CurrentZone} raw={raw}");
+            var row = session.Buffer.CursorY;
+            session.Write("ex");
+            Assert.True(SpinWait.SpinUntil(() => session.Buffer.GetText(row, row).Contains("PS> exit", StringComparison.Ordinal), 4000));
+            Assert.Equal(TerminalAttributes.Dim | TerminalAttributes.Italic, session.Buffer.GetCell(6, row).Style.Attributes);
+            session.Write("i");
+            Assert.True(SpinWait.SpinUntil(() => session.Buffer.CursorX == 7, 4000), $"cursor={session.Buffer.CursorX} row={row} text={session.Buffer.GetText()} raw={raw}");
+            session.Write("t");
+            Assert.True(SpinWait.SpinUntil(() => session.Buffer.CursorX == 8, 4000), $"cursor={session.Buffer.CursorX} row={row} text={session.Buffer.GetText()} raw={raw}");
+            Assert.Equal("PS> exit", session.Buffer.GetText(row, row).TrimEnd());
+            Assert.Equal(TerminalAttributes.None, session.Buffer.GetCell(7, row).Style.Attributes);
+        }
+        finally
+        {
+            if (Directory.Exists(directory)) Directory.Delete(directory, recursive: true);
         }
     }
 

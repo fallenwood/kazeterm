@@ -636,6 +636,24 @@ public sealed partial class TerminalUiTests
     }
 
     [Fact]
+    public void CustomTitleBarKeepsWindowControlsAndDragsFromEmptySpace()
+    {
+        using var application = MouseApplication();
+        using var bitmap = new SKBitmap(800, 600);
+        using var canvas = new SKCanvas(bitmap);
+        var bounds = new UiRect(0, 0, 800, 600);
+        application.ui.Render(canvas, bounds);
+        Assert.Equal(new SKRect(0, 0, 800, TerminalChrome.TitleHeight), application.State.titleDrag);
+        foreach (var label in new[] { TerminalIds.Minimize, TerminalIds.Maximize, TerminalIds.CloseWindow })
+            Assert.Contains(application.State.settingsRects, value => value.Label == label);
+        var empty = new SKPoint(500, 15);
+        application.inputController.Mouse.MouseDown(MouseAt(empty.X, empty.Y), MouseButton.Left);
+        Assert.True(application.State.windowDragging);
+        application.inputController.Mouse.MouseUp(MouseAt(empty.X, empty.Y), MouseButton.Left);
+        Assert.False(application.State.windowDragging);
+    }
+
+    [Fact]
     public void SettingsTitleDragsWithoutCommittingFieldsOrStealingWindowControls()
     {
         using var application = MouseApplication();
